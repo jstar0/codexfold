@@ -1,0 +1,19 @@
+$ codexfold scan --all --layers field,record,cdc
+sessions=8 corpus=48.69 MiB processed=48.69 MiB skipped=0 appended=0 duration=440ms index=1.00 MiB missing=0 changed=0
+
+LAYER   OBJECTS    UNIQUE     DUPLICATES  DUPLICATE BYTES  CORPUS SHARE
+cdc     594        594        0           0 B                0.00%
+field   1472       513        959         31.14 MiB         63.97%
+record  1960       1480       480         15.56 MiB         31.97%
+
+$ codexfold fold 6a04b768-cdfd-c692-70ce-f666db3df52f
+session=6a04b768-cdfd-c692-70ce-f666db3df52f verified=true dry_run=true parts=495 records=0 fields=247 residual=248 new=683.28 KiB removed=false manifest=~/.codex/fold-store/manifests/6a04b768-cdfd-c692-70ce-f666db3df52f.json
+
+$ codexfold fold 6a04b768-cdfd-c692-70ce-f666db3df52f --apply
+session=6a04b768-cdfd-c692-70ce-f666db3df52f verified=true dry_run=false parts=495 records=0 fields=247 residual=248 new=683.28 KiB removed=false manifest=~/.codex/fold-store/manifests/6a04b768-cdfd-c692-70ce-f666db3df52f.json
+
+$ codexfold doctor
+manifests=1 verified=1 objects=274 issues=0 store=~/.codex/fold-store
+
+$ codexfold unfold 6a04b768-cdfd-c692-70ce-f666db3df52f --to restored.jsonl
+session=6a04b768-cdfd-c692-70ce-f666db3df52f verified=true bytes=8.17 MiB target=restored.jsonl

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{meta.title}}</title>
+<meta name="description" content="{{meta.description}}">
+<link rel="canonical" href="{{canonical}}">
+{{alternates}}
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{meta.title}}">
+<meta property="og:description" content="{{meta.description}}">
+<meta property="og:url" content="{{canonical}}">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1117" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/{{css}}">
+<script src="/assets/{{js}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">{{nav.skip}}</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="{{home}}" aria-label="CodexFold">
+      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5" class="mark-bg"/><rect x="5" y="6" width="14" height="4" rx="1.2" class="mark-a"/><rect x="5" y="11.5" width="9" height="2.2" rx="1" class="mark-b"/><rect x="5" y="15.2" width="5" height="2.8" rx="1" class="mark-c"/></svg>
+      <span>CodexFold</span>
+    </a>
+    <nav class="links" aria-label="CodexFold">
+      <a href="#how">{{nav.how}}</a>
+      <a href="#results">{{nav.results}}</a>
+      <a href="#platforms">{{nav.install}}</a>
+      <a href="https://github.com/samekind/codexfold">GitHub</a>
+    </nav>
+    <details class="lang">
+      <summary aria-label="{{nav.lang}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 0c1.7 1.8 2.6 4 2.6 6.5S9.7 12.7 8 14.5M8 1.5C6.3 3.3 5.4 5.5 5.4 8s.9 4.7 2.6 6.5M1.8 6h12.4M1.8 10h12.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>{{lang_name}}</summary>
+      <ul>{{langmenu}}</ul>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <div class="hero-text">
+      <h1>{{hero.title}}</h1>
+      <p class="lede">{{hero.lede}}</p>
+      <div class="install">
+        <span class="install-label" id="install-label">{{hero.install}}</span>
+        <div class="install-box">
+          <code aria-labelledby="install-label">go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.2</code>
+          <button type="button" class="copy" data-copy="go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.2" data-done="{{hero.copied}}">{{hero.copy}}</button>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/samekind/codexfold/releases/tag/v0.4.0-beta.2">{{hero.cta}}</a>
+        <a class="btn" href="https://github.com/samekind/codexfold">{{hero.source}}</a>
+      </div>
+      <p class="status">{{hero.status}}</p>
+    </div>
+
+    <figure class="viz" aria-label="{{viz.label}}">
+      {{viz}}
+      <figcaption>
+        <p class="viz-state" aria-live="polite" data-before="{{viz.before}}" data-after="{{viz.after}}">{{viz.before}}</p>
+        <button type="button" class="toggle" data-fold="{{viz.fold}}" data-unfold="{{viz.unfold}}" aria-pressed="false">{{viz.fold}}</button>
+      </figcaption>
+      <ul class="legend">
+        <li><i class="o1"></i>{{viz.o1}}</li>
+        <li><i class="o2"></i>{{viz.o2}}</li>
+        <li><i class="o3"></i>{{viz.o3}}</li>
+        <li><i class="o4"></i>{{viz.o4}}</li>
+        <li><i class="u"></i>{{viz.unique}}</li>
+      </ul>
+      <p class="viz-note">{{viz.note}}</p>
+    </figure>
+  </section>
+
+  <section class="band" id="results" aria-labelledby="results-title">
+    <div class="wrap split">
+      <div class="split-text">
+        <h2 id="results-title">{{results.title}}</h2>
+        <p>{{results.lede}}</p>
+        <p class="fine">{{results.note}} <a href="https://github.com/samekind/codexfold/blob/main/docs/validation-real-corpus-v0.3.md">{{results.source}}</a></p>
+      </div>
+      <div class="split-body">
+        <dl class="bars">
+          <div class="bar" style="--p:100"><dt>{{results.bar1}}</dt><dd>{{results.v1}}</dd><span class="track"><span class="fill src"></span></span></div>
+          <div class="bar" style="--p:49.91"><dt>{{results.bar2}}</dt><dd>{{results.v2}}</dd><span class="track"><span class="fill"></span></span></div>
+          <div class="bar" style="--p:28.19"><dt>{{results.bar3}}</dt><dd>{{results.v3}}</dd><span class="track"><span class="fill"></span></span></div>
+        </dl>
+        <ul class="facts">
+          <li>{{results.f1}}</li>
+          <li>{{results.f2}}</li>
+          <li>{{results.f3}}</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap split" id="how" aria-labelledby="how-title">
+    <div class="split-text">
+      <h2 id="how-title">{{how.title}}</h2>
+      <ol class="steps">
+        <li><h3>{{how.s1t}}</h3><p>{{how.s1}}</p></li>
+        <li><h3>{{how.s2t}}</h3><p>{{how.s2}}</p></li>
+        <li><h3>{{how.s3t}}</h3><p>{{how.s3}}</p></li>
+      </ol>
+    </div>
+    <figure class="split-body terminal">
+      <pre tabindex="0"><code>{{terminal}}</code></pre>
+      <figcaption>{{how.caption}}</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" aria-labelledby="safety-title">
+    <div class="wrap split">
+      <div class="split-text"><h2 id="safety-title">{{safety.title}}</h2></div>
+      <ul class="split-body promises">
+        <li>{{safety.1}}</li>
+        <li>{{safety.2}}</li>
+        <li>{{safety.3}}</li>
+        <li>{{safety.4}}</li>
+        <li>{{safety.5}}</li>
+        <li>{{safety.6}}</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap" id="platforms" aria-labelledby="platforms-title">
+    <div class="platforms-head">
+      <h2 id="platforms-title">{{platforms.title}}</h2>
+      <p>{{platforms.lede}}</p>
+    </div>
+    <div class="platforms">
+      <article>
+        <h3>macOS 27 <span class="tag">{{platforms.status}}</span></h3>
+        <p>{{platforms.mac}}</p>
+        <a href="https://github.com/samekind/codexfold/blob/main/docs/maintainer-guide.md">{{platforms.mac_link}}</a>
+      </article>
+      <article>
+        <h3>Linux <span class="tag">{{platforms.status}}</span></h3>
+        <p>{{platforms.linux}}</p>
+        <a href="https://github.com/samekind/codexfold/blob/main/docs/validation-linux-fuse3.md">{{platforms.linux_link}}</a>
+      </article>
+      <article>
+        <h3>Windows <span class="tag">{{platforms.status}}</span></h3>
+        <p>{{platforms.win}}</p>
+        <a href="https://github.com/samekind/codexfold/blob/main/docs/windows-preview.md">{{platforms.win_link}}</a>
+      </article>
+    </div>
+    <a class="btn primary wide" href="https://github.com/samekind/codexfold/releases">{{platforms.cta}}</a>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <p>{{footer.disclaimer}}</p>
+    <p class="foot-links"><a href="https://github.com/samekind/codexfold/blob/main/LICENSE">{{footer.license}}</a><a href="https://github.com/samekind/codexfold">{{footer.source}}</a></p>
+  </div>
+</footer>
+</body>
+</html>
