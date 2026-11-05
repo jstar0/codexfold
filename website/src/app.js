@@ -1,4 +1,17 @@
 (() => {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  // Hero: press the menu-bar item, open the popover, then fold the log backdrop.
+  const stage = document.querySelector('.stage')
+  if (stage) {
+    if (reduce) {
+      stage.classList.add('open', 'folded')
+    } else {
+      setTimeout(() => stage.classList.add('open'), 450)
+      setTimeout(() => stage.classList.add('folded'), 1350)
+    }
+  }
+
   const viz = document.querySelector('.viz')
   if (viz) {
     const button = viz.querySelector('.toggle')
@@ -14,7 +27,7 @@
       touched = true
       set(!viz.classList.contains('folded'))
     })
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (reduce) {
       set(true)
     } else if ('IntersectionObserver' in window) {
       // Fold once, the first time the illustration is on screen.
