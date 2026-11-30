@@ -1,4 +1,4 @@
-# codexfold.jstar.vip
+# codexfold.jstar0.com
 
 Static landing page in four locales (`en`, `zh-cn`, `zh-tw`, `fr`). The root page sends visitors to their stored or browser language.
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = path.join(here, 'src')
 const out = path.join(here, 'dist')
-const origin = 'https://codexfold.jstar.vip'
+const origin = 'https://codexfold.jstar0.com'
 const locales = ['en', 'zh-cn', 'zh-tw', 'fr']
 
 // Illustration rows: [kind, width]. "u" is content unique to that session;
