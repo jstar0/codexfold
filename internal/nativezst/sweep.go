@@ -37,6 +37,16 @@ type Scan struct {
 	// file whose marker was lost.
 	Unmarked  map[uint64][]NativeFile
 	Footprint Footprint
+	// Contents holds every file's decoded size by its path under the root,
+	// with forward slashes.
+	Contents map[string]Content
+}
+
+// Content is what one native file decodes to.
+type Content struct {
+	Bytes int64
+	// Compressed is set for a folded file too: the mount serves it compressed.
+	Compressed bool
 }
 
 // Footprint is what the native tree holds, decoded and on disk.
@@ -54,7 +64,13 @@ type Footprint struct {
 // ScanNative walks the served directories under root. A marker that
 // cannot be read fails the scan: a sweep must never act on a partial view.
 func ScanNative(ctx context.Context, root string) (Scan, error) {
-	scan := Scan{References: make(map[string][]string), Unmarked: make(map[uint64][]NativeFile)}
+	scan := Scan{References: make(map[string][]string), Unmarked: make(map[uint64][]NativeFile), Contents: make(map[string]Content)}
+	count := func(path string, content Content) {
+		scan.Footprint.LogicalBytes += content.Bytes
+		if relative, err := filepath.Rel(root, path); err == nil {
+			scan.Contents[filepath.ToSlash(relative)] = content
+		}
+	}
 	for _, directory := range nsroots.Names() {
 		err := filepath.WalkDir(filepath.Join(root, directory), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -91,7 +107,7 @@ func ScanNative(ctx context.Context, root string) (Scan, error) {
 			file := NativeFile{Path: path, Info: info, Marker: marker, Folded: folded}
 			if !folded && (strings.HasPrefix(entry.Name(), ".") || !IsCompressed(path)) {
 				scan.Unmarked[inode(info)] = append(scan.Unmarked[inode(info)], file)
-				scan.Footprint.LogicalBytes += info.Size()
+				count(path, Content{Bytes: info.Size()})
 				return nil
 			}
 			if folded {
@@ -101,14 +117,14 @@ func ScanNative(ctx context.Context, root string) (Scan, error) {
 				scan.Footprint.FoldedFiles++
 				scan.Footprint.FoldedLogicalBytes += marker.ContentBytes
 				scan.Footprint.FoldedEncodedBytes += marker.EncodedBytes
-				scan.Footprint.LogicalBytes += marker.ContentBytes
+				count(path, Content{Bytes: marker.ContentBytes, Compressed: true})
 				return nil
 			}
 			scan.Candidates = append(scan.Candidates, file)
 			scan.Unmarked[inode(info)] = append(scan.Unmarked[inode(info)], file)
 			scan.Footprint.CompressedFiles++
 			scan.Footprint.CompressedBytes += info.Size()
-			scan.Footprint.LogicalBytes += decodedSize(path, info)
+			count(path, Content{Bytes: decodedSize(path, info), Compressed: true})
 			return nil
 		})
 		if err != nil {

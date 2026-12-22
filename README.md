@@ -12,9 +12,9 @@ Codex keeps every session as a log, and the same instructions, files and tool ou
 
 ## What it saves
 
-On the maintainer's Mac, 115.0 GB of session content takes 32.6 GB of disk, 72% less (December 22, 2026).
+On the maintainer's Mac, CodexFold stores the 3,111 sessions it has folded in 15.3 GB instead of 53.5 GB, 71% less. Everything in Codex's session folders, including files and copies that are not folded, comes to 76.4 GB and takes 30.1 GB of disk. Each session is counted once, even where Codex keeps a compressed or archived copy as well (December 23, 2026).
 
-Codex already compresses sessions that have been idle for a week. CodexFold goes further because it also finds what different sessions have in common. For the same 3,280 idle sessions:
+Codex already compresses sessions that have been idle for a week. CodexFold goes further because it also finds what different sessions have in common. For the same 3,280 idle sessions (November 2, 2026):
 
 | | Size |
 |---|---|

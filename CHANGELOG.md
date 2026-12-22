@@ -10,6 +10,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - `fs service stop` on macOS no longer fails with "not currently mounted" when
   the system has already detached the mount by the time CodexFold asks for it.
+- The storage report counts each session once. A session with a second copy,
+  left by Codex when it compressed or archived it, was counted twice, so the
+  App's "Space saved" was too high: on one Mac 113.9 GB of session content
+  instead of 76.4 GB. If the copies differ in length, the longest one counts.
+  The disk space figure was right.
 
 ## [0.4.0-beta.4] - 2026-12-22
 
