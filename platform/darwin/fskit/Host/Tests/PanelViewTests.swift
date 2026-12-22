@@ -1,0 +1,54 @@
+import SwiftUI
+import XCTest
+
+@MainActor
+final class PanelViewTests: XCTestCase {
+    func testStripIsDrawnToScale() {
+        // Nothing saved: the strip is flat and fills the whole width.
+        XCTAssertEqual(FoldStrip.foldedWidth(100, 100, in: 500), 500)
+        XCTAssertEqual(FoldStrip.pleats(0, open: 34), 0)
+        // The flat part is what is on disk; the pleats take a quarter of what they hold.
+        XCTAssertEqual(FoldStrip.foldedWidth(100, 32, in: 500), 160 + 10 * 34 / 4, accuracy: 0.001)
+        // More saved means more pleats, and even a sliver gets one that fits its room.
+        XCTAssertLessThan(FoldStrip.pleats(100, open: 34), FoldStrip.pleats(400, open: 34))
+        XCTAssertEqual(FoldStrip.pleats(1, open: 34), 1)
+        XCTAssertLessThanOrEqual(FoldStrip.foldedWidth(1000, 999, in: 500), 500)
+        XCTAssertEqual(FoldStrip.foldedWidth(0, 0, in: 500), 500)
+    }
+
+    func testMonthOfHistoryIsThinnedWithoutLosingItsEnds() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let samples = (0 ..< 43_200).map { i in
+            StorageHistorySample(
+                capturedAt: start.addingTimeInterval(Double(i) * 60), health: .healthy, managedSessions: nil,
+                logicalBytes: Int64(i), physicalBytes: Int64(i / 2),
+                readBytesPerSecond: i.isMultiple(of: 2) ? 100 : 300, writtenBytesPerSecond: nil
+            )
+        }
+        let drawn = thinned(samples)
+        XCTAssertEqual(drawn.count, 240)
+        XCTAssertEqual(drawn.last?.capturedAt, samples.last?.capturedAt)
+        XCTAssertEqual(drawn.last?.logicalBytes, 43_199)
+        XCTAssertEqual(drawn, drawn.sorted { $0.capturedAt < $1.capturedAt })
+        XCTAssertTrue(drawn.allSatisfy { $0.readBytesPerSecond == 200 && $0.writtenBytesPerSecond == nil })
+        XCTAssertEqual(thinned(Array(samples.prefix(60))).count, 60)
+        XCTAssertTrue(thinned([]).isEmpty)
+    }
+
+    func testOnlyAnApprovalTheUserCanGiveBecomesARow() {
+        let store = StatusStore(appGroupURL: nil, recordsHistory: false)
+        XCTAssertNil(store.pendingApproval)
+        store.reportHostNotice(L10n.text(.loginItemRequiresApproval))
+        XCTAssertEqual(store.pendingApproval, .panelLoginItem)
+        store.reportHostNotice(L10n.text(.incidentMonitorRequiresApproval))
+        XCTAssertEqual(store.pendingApproval, .panelAlerts)
+        store.reportHostNotice(L10n.text(.incidentMonitorUnavailable))
+        XCTAssertNil(store.pendingApproval)
+    }
+
+    func testSizesReadAsNumbers() {
+        XCTAssertFalse(byteText(0).contains("Zero"))
+        XCTAssertTrue(byteText(0).contains("0"))
+        XCTAssertEqual(byteText(-5), byteText(0))
+    }
+}

@@ -70,7 +70,7 @@ The script prints the install command. Run it. If macOS asks, turn on CodexFold 
 "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
 ```
 
-The menu bar shows the state of the service, the space saved, and the folding settings.
+The menu bar shows the space saved, a switch for automatic folding, and anything that needs your attention. The main window has the folding settings, the history and the state of the service.
 
 ### Windows
 

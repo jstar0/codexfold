@@ -66,7 +66,7 @@ git clone https://github.com/jstar0/codexfold && cd codexfold
 "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
 ```
 
-菜单栏里可以看到运行状态、已节省的空间和折叠设置。
+菜单栏里可以看到省下的空间和自动折叠的开关，有事要处理时也会在这里提醒。折叠设置、历史记录和运行状态在主窗口里。
 
 ### Windows
 
