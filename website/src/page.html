@@ -50,12 +50,12 @@
       <div class="install">
         <span class="install-label" id="install-label">{{hero.install}}</span>
         <div class="install-box">
-          <!--email_off--><code aria-labelledby="install-label">go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.2</code><!--/email_off-->
-          <button type="button" class="copy" data-copy="go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.2" data-done="{{hero.copied}}">{{hero.copy}}</button>
+          <!--email_off--><code aria-labelledby="install-label">go install github.com/samekind/codexfold/cmd/codexfold@{{version}}</code><!--/email_off-->
+          <button type="button" class="copy" data-copy="go install github.com/samekind/codexfold/cmd/codexfold@{{version}}" data-done="{{hero.copied}}">{{hero.copy}}</button>
         </div>
       </div>
       <div class="actions">
-        <a class="btn primary" href="https://github.com/samekind/codexfold/releases/tag/v0.4.0-beta.2">{{hero.cta}}</a>
+        <a class="btn primary" href="https://github.com/samekind/codexfold/releases/tag/{{version}}">{{hero.cta}}</a>
         <a class="btn" href="https://github.com/samekind/codexfold">{{hero.source}}</a>
       </div>
       <p class="status">{{hero.status}}</p>
@@ -133,13 +133,13 @@
     <div class="split-text">
       <h2 id="results-title">{{results.title}}</h2>
       <p>{{results.lede}}</p>
-      <p class="fine">{{results.note}} <a href="https://github.com/samekind/codexfold/blob/main/docs/validation-real-corpus-v0.3.md">{{results.source}}</a></p>
+      <p class="fine">{{results.note}} <a href="https://github.com/samekind/codexfold/blob/main/CHANGELOG.md">{{results.source}}</a></p>
     </div>
     <div class="split-body">
       <dl class="bars">
         <div class="bar" style="--p:100"><dt>{{results.bar1}}</dt><dd>{{results.v1}}</dd><span class="track"><span class="fill src"></span></span></div>
-        <div class="bar" style="--p:49.91"><dt>{{results.bar2}}</dt><dd>{{results.v2}}</dd><span class="track"><span class="fill"></span></span></div>
-        <div class="bar" style="--p:28.19"><dt>{{results.bar3}}</dt><dd>{{results.v3}}</dd><span class="track"><span class="fill"></span></span></div>
+        <div class="bar" style="--p:34.93"><dt>{{results.bar2}}</dt><dd>{{results.v2}}</dd><span class="track"><span class="fill"></span></span></div>
+        <div class="bar" style="--p:23.99"><dt>{{results.bar3}}</dt><dd>{{results.v3}}</dd><span class="track"><span class="fill"></span></span></div>
       </dl>
       <ul class="facts">
         <li>{{results.f1}}</li>
@@ -230,12 +230,12 @@
       <article>
         <h3>macOS 27 <span class="tag">{{platforms.status}}</span></h3>
         <p>{{platforms.mac}}</p>
-        <a href="https://github.com/samekind/codexfold/blob/main/docs/maintainer-guide.md">{{platforms.mac_link}}</a>
+        <a href="https://github.com/samekind/codexfold/blob/main/{{readme}}#macos">{{platforms.mac_link}}</a>
       </article>
       <article>
         <h3>Linux <span class="tag">{{platforms.status}}</span></h3>
         <p>{{platforms.linux}}</p>
-        <a href="https://github.com/samekind/codexfold/blob/main/docs/validation-linux-fuse3.md">{{platforms.linux_link}}</a>
+        <a href="https://github.com/samekind/codexfold/blob/main/{{readme}}#linux">{{platforms.linux_link}}</a>
       </article>
       <article>
         <h3>Windows <span class="tag">{{platforms.status}}</span></h3>

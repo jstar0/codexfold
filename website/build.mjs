@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const src = path.join(here, 'src')
 const out = path.join(here, 'dist')
+// The site always names the version in the repository's VERSION file.
+const version = `v${(await readFile(path.join(here, '..', 'VERSION'), 'utf8')).trim()}`
 const origin = 'https://codexfold.jstar0.com'
 const locales = ['en', 'zh-cn', 'zh-tw', 'fr']
 
@@ -185,7 +187,7 @@ const terminal = renderTerminal(await readFile(path.join(src, 'terminal.txt'), '
 
 for (const code of locales) {
   const t = Object.fromEntries(Object.entries(strings[code]).map(([key, value]) =>
-    [key, key.startsWith('meta.') || attributeKeys.has(key) ? value : value.replace(/SHA-256|v0\.4\.0-beta\.2/g, '<span class="nb">$&</span>')]))
+    [key, key.startsWith('meta.') || attributeKeys.has(key) ? value : value.replaceAll('{{version}}', version).replace(/SHA-256|v\d+\.\d+\.\d+(-[\w.]+)?/g, '<span class="nb">$&</span>')]))
   const langmenu = locales.map((other) =>
     `<li><a href="/${other}/" hreflang="${strings[other].lang}" lang="${strings[other].lang}" data-lang="${other}"${other === code ? ' aria-current="page"' : ''}>${strings[other].lang_name}</a></li>`).join('')
   const spark = sparkPaths(steadySaved(), 300, 40)
@@ -207,6 +209,8 @@ for (const code of locales) {
     'win.physical': history.physical,
     'win.area': history.area,
     'win.a11y': `CodexFold, Windows: ${summary}`,
+    version,
+    readme: code.startsWith('zh') ? 'README.zh-CN.md' : 'README.md',
     canonical: `${origin}/${code}/`,
     home: `/${code}/`,
     alternates,
