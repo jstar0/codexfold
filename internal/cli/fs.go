@@ -30,9 +30,11 @@ import (
 	"github.com/samekind/codexfold/internal/fskitstatus"
 	"github.com/samekind/codexfold/internal/mountfs"
 	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/samekind/codexfold/internal/nsroots"
 	"github.com/samekind/codexfold/internal/pack"
 	"github.com/samekind/codexfold/internal/scan"
 	"github.com/samekind/codexfold/internal/service"
+	"github.com/samekind/codexfold/internal/sessionns"
 	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
@@ -641,6 +643,16 @@ func newFSServeCommand() *cobra.Command {
 					return err
 				}
 			}
+			if apply && canonicalNamespace {
+				if err := sessionns.UnlinkRetiredMount(home); err != nil {
+					return fmt.Errorf("prepare the mount point: %w", err)
+				}
+				go func() {
+					if err := sessionns.RemoveLegacyTriggers(home); err != nil {
+						_, _ = fmt.Fprintf(command.ErrOrStderr(), "remove CodexFold's old triggers from Codex's database: %v\n", err)
+					}
+				}()
+			}
 			if frontend == "windows-proxy" && apply {
 				return serveWindowsResidentHost(command, home, store, mount, foreground)
 			}
@@ -715,7 +727,7 @@ func newFSServeCommand() *cobra.Command {
 				defer closer.Close()
 			}
 			if canonicalNamespace {
-				for _, directory := range []string{"sessions", "archived_sessions"} {
+				for _, directory := range nsroots.Names() {
 					if err := os.MkdirAll(filepath.Join(nativeRoot, directory), 0o700); err != nil {
 						return err
 					}
@@ -755,19 +767,6 @@ func newFSServeCommand() *cobra.Command {
 				}
 				if err := filesystem.RecoverNativeAppendTransactions(); err != nil {
 					return fmt.Errorf("recover native append transactions: %w", err)
-				}
-				// A damaged rollout must never keep the mount down: repair it,
-				// and report anything that cannot be repaired rather than exit.
-				preflight, err := filesystem.RepairNativeWriterRollouts(command.Context())
-				if err != nil {
-					return fmt.Errorf("validate native writer rollouts: %w", err)
-				}
-				for _, repair := range preflight.Repairs {
-					_, _ = fmt.Fprintf(command.ErrOrStderr(), "native writer preflight repaired %s: removed %d damaged range(s), %d byte(s) from offset %d, added_final_newline=%t; original bytes kept in %s\n",
-						repair.Path, repair.RemovedRanges, repair.RemovedBytes, repair.FirstDamagedAt, repair.AddedFinalLF, repair.QuarantinePath)
-				}
-				for _, issue := range preflight.Issues {
-					_, _ = fmt.Fprintf(command.ErrOrStderr(), "native writer preflight could not fix %s: %s; serving it unchanged\n", issue.Path, issue.Message)
 				}
 			}
 			// Session-load incidents are the only place a client I/O error can be
@@ -1465,11 +1464,10 @@ func newFSServeCommand() *cobra.Command {
 				mountErr = mountfs.ServeNativeFSKit(ctx, filesystem, mountfs.NativeFSKitServerOptions{
 					SocketPath: nativeFSKitSocket, ResourcePath: nativeFSKitResource,
 					StatusPath: service.FSKitStatusPath(nativeFSKitResource, "daemon"), MountPoint: mount,
-					Recorder:                   operationRecorder,
-					StallDiagnosticPath:        filepath.Join(store, "service", "logs", "blocked-io.txt"),
-					Activity:                   activityCounter,
-					PrewarmSharedMemoryWindows: 4,
-					OnReady:                    startEnrollment,
+					Recorder:            operationRecorder,
+					StallDiagnosticPath: filepath.Join(store, "service", "logs", "blocked-io.txt"),
+					Activity:            activityCounter,
+					OnReady:             startEnrollment,
 				})
 			} else {
 				stopStatus := startPlatformDaemonStatus(ctx, store, mount, activityCounter, command.ErrOrStderr())
@@ -1913,7 +1911,7 @@ func defaultNativeFSKitSocket(home string, resourcePath string) string {
 	digest := sha256.Sum256([]byte(filepath.Clean(home)))
 	userHome, err := os.UserHomeDir()
 	if err == nil && runtime.GOOS == "darwin" {
-		return filepath.Join(userHome, "Library", "Containers", "vip.jstar.codexfold.fskitprofileprobe.module", "Data", "tmp", fmt.Sprintf("cf-%s.sock", hex.EncodeToString(digest[:4])))
+		return filepath.Join(userHome, "Library", "Containers", service.FSKitModuleIdentifier, "Data", "tmp", fmt.Sprintf("cf-%s.sock", hex.EncodeToString(digest[:4])))
 	}
 	return filepath.Join("/private/tmp", fmt.Sprintf("codexfold-fskit-%d-%s.sock", os.Getuid(), hex.EncodeToString(digest[:4])))
 }
@@ -2152,9 +2150,6 @@ func newFSMigrateCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-			}
-			if _, err := mountfs.ValidateNativeRollout(command.Context(), sourcePath); err != nil {
-				return fmt.Errorf("native rollout is not eligible for transparent routing: %w", err)
 			}
 			// Shadow compares every byte and re-hashes the source afterwards.
 			// Random-access stress belongs in filesystem tests, not every cutover.
@@ -3681,7 +3676,9 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 	checks = append(checks, stateCheck(fsctl.ComponentDelta), stateCheck(fsctl.ComponentBacking))
 	checks = append(checks,
 		fsctl.Check{Component: fsctl.ComponentRoute, Run: func(context.Context) error {
-			sessions, err := codex.LoadSessions(home)
+			// Only CodexFold's own files count: a client may keep records of
+			// files it deleted, and that says nothing about the store.
+			sessions, err := managedRouteLoader(mount, store)(home)
 			if err != nil {
 				return err
 			}

@@ -23,6 +23,7 @@ import (
 
 	"github.com/samekind/codexfold/internal/dirsync"
 	"github.com/samekind/codexfold/internal/fold"
+	"github.com/samekind/codexfold/internal/nsroots"
 	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
 )
@@ -117,8 +118,7 @@ type nativeRenameIntent struct {
 }
 
 func namespaceFilePath(name string) bool {
-	return cleanPath(name) == name && name != "" &&
-		(strings.HasPrefix(name, "/sessions/") || strings.HasPrefix(name, "/archived_sessions/"))
+	return cleanPath(name) == name && nsroots.Contains(name)
 }
 
 func readManagedNamespace(store string) (managedNamespace, error) {
@@ -588,7 +588,7 @@ func (f *Filesystem) ResolveManagedRoute(id, route string) error {
 	if _, ok := f.managedNamespace.Unresolved[id]; !ok {
 		return fmt.Errorf("managed session %s has no unresolved route", id)
 	}
-	if !namespaceFilePath(route) || !strings.HasSuffix(route, ".jsonl") {
+	if !namespaceFilePath(route) {
 		return errors.New("unsafe managed route")
 	}
 	for other, entry := range f.managedNamespace.Names {
@@ -746,9 +746,6 @@ func (f *Filesystem) renameManagedLocked(id, oldPath, newPath string) syscall.Er
 	if f.namespaceStore == "" {
 		// Legacy in-memory fixtures and nonpersistent adapters still support
 		// archive/unarchive, but never pretend arbitrary backups are durable.
-		if !canonicalSessionPath(newPath) {
-			return syscall.ENOTSUP
-		}
 		if _, exists := f.paths[newPath]; exists {
 			return syscall.EEXIST
 		}
@@ -783,7 +780,6 @@ func (f *Filesystem) renameManagedLocked(id, oldPath, newPath string) syscall.Er
 			return errnoFor(err)
 		}
 		if cleanup != nil {
-			delete(f.nativeAppends, filepath.Clean(nativePathFromRoot(f.nativeRoot, newPath)))
 			if err := f.cleanupRenamedNativeLocked(newPath, *cleanup); err == nil {
 				n = f.cloneManagedNamespaceLocked()
 				delete(n.Cleanup, newPath)
@@ -897,13 +893,7 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	if err := f.publishManagedNamespaceLocked(n); err != nil {
 		return errnoFor(err)
 	}
-	state := f.nativeAppends[filepath.Clean(source)]
-	if state != nil {
-		err = state.Relocate(target)
-	} else {
-		err = os.Rename(source, target)
-	}
-	if err != nil {
+	if err := os.Rename(source, target); err != nil {
 		n.Move = nil
 		_ = f.publishManagedNamespaceLocked(n)
 		return errnoFor(err)
@@ -915,11 +905,6 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 		f.managedNamespace = n
 	}
 	delete(f.paths, newPath)
-	delete(f.nativeAppends, filepath.Clean(source))
-	delete(f.nativeAppends, filepath.Clean(target))
-	if state != nil {
-		f.nativeAppends[filepath.Clean(target)] = state
-	}
 	for _, h := range f.handles {
 		if h.nativePath == source {
 			h.nativePath = target
@@ -1086,7 +1071,6 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			durable = false
 		}
 		f.sessions[id], f.owners[id], f.paths[name] = session, owner, id
-		delete(f.nativeAppends, filepath.Clean(source))
 		f.ensureDirectoryChainLocked(path.Dir(name))
 		f.bumpNamespaceVersion()
 		if durable {

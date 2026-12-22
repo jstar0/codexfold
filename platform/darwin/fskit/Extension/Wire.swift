@@ -39,17 +39,11 @@ private let wireHeaderSize = 40
 private let defaultMaxPayload = 32 * 1024 * 1024
 private let capabilityNativeReadFD: UInt32 = 1 << 0
 private let capabilitySharedReadFD: UInt32 = 1 << 1
-private let capabilitySharedWindow: UInt32 = 1 << 2
-private let capabilitySharedFileWindow: UInt32 = 1 << 3
 private let capabilityContentGeneration: UInt32 = 1 << 4
 private let flagNativeReadFD: UInt32 = 1 << 0
 private let flagSharedReadFD: UInt32 = 1 << 1
-private let flagSharedWindow: UInt32 = 1 << 2
-private let flagSharedFileWindow: UInt32 = 1 << 3
 private let nativeReadFDMarker: UInt8 = 0x46
 private let sharedReadFDMarker: UInt8 = 0x53
-private let sharedWindowFDMarker: UInt8 = 0x57
-private let sharedFileWindowFDMarker: UInt8 = 0x52
 private let socketBufferBytes: Int32 = 4 * 1024 * 1024
 private let socketIdleTimeout: TimeInterval = 2
 private let frontendAppGroupIdentifier = "group.vip.jstar.codexfold"
@@ -132,28 +126,6 @@ private func transportErrorSummary(_ error: any Error) -> String {
         return "POSIX \(cocoa.code): \(cocoa.localizedDescription)"
     }
     return String(describing: error)
-}
-
-enum WireWriteRecoveryDecision: Equatable {
-    case alreadyCommitted
-    case replaySnapshot
-    case conflict
-}
-
-func wireWriteRecoveryDecision(
-    existing: Data,
-    requested: Data,
-    supportsSnapshotReplay: Bool
-) -> WireWriteRecoveryDecision {
-    if existing == requested {
-        return .alreadyCommitted
-    }
-    if supportsSnapshotReplay,
-       existing.count < requested.count,
-       requested.starts(with: existing) {
-        return .replaySnapshot
-    }
-    return .conflict
 }
 
 struct FrontendRecoveryStatus {
@@ -259,7 +231,7 @@ final class FrontendStatusWriter {
 }
 
 final class BackendRecoveryCoordinator {
-    typealias Reconnect = (_ deadline: Date) throws -> UInt64
+    typealias Reconnect = (_ deadline: AwakeDeadline) throws -> UInt64
 
     private let condition = NSCondition()
     private let mountID: String
@@ -314,13 +286,13 @@ final class BackendRecoveryCoordinator {
 
     @discardableResult
     func recover(
-        noLaterThan callerDeadline: Date,
+        noLaterThan callerDeadline: AwakeDeadline,
         after transportError: any Error,
         reconnect: Reconnect
     ) throws -> UInt64 {
         let runID: UInt64
         let startedAt: Date
-        let deadline: Date
+        let deadline: AwakeDeadline
         let incidentID: String
         var leader = false
 
@@ -345,7 +317,7 @@ final class BackendRecoveryCoordinator {
                 startedAt = attemptStartedAt
                 incidentID = UUID().uuidString.lowercased()
             }
-            deadline = min(callerDeadline, attemptStartedAt.addingTimeInterval(timeout))
+            deadline = min(callerDeadline, .after(timeout))
             leader = true
         }
         condition.unlock()
@@ -354,10 +326,11 @@ final class BackendRecoveryCoordinator {
             // Followers share the leader's bounded attempt. A caller whose
             // own deadline is far away must not stay parked in an FSKit reply
             // after that attempt has already failed or been forgotten.
-            return try waitForCompletion(of: runID, noLaterThan: min(callerDeadline, Date().addingTimeInterval(timeout)))
+            return try waitForCompletion(of: runID, noLaterThan: min(callerDeadline, .after(timeout)))
         }
 
         let initialError = transportErrorSummary(transportError)
+        let recoveryDeadlineAt = Date().addingTimeInterval(deadline.remaining)
         publishStatus(FrontendRecoveryStatus(
             state: .recovering,
             updatedAt: startedAt,
@@ -366,14 +339,14 @@ final class BackendRecoveryCoordinator {
             mountID: mountID,
             generation: currentGeneration(),
             recoveryStartedAt: startedAt,
-            recoveryDeadlineAt: deadline,
+            recoveryDeadlineAt: recoveryDeadlineAt,
             elapsedMilliseconds: 0,
             lastTransportError: initialError,
             incidentID: incidentID
         ))
 
         var lastError: any Error = transportError
-        while Date() < deadline {
+        while !deadline.hasPassed {
             do {
                 let recoveredGeneration = try reconnect(deadline)
                 let finishedAt = Date()
@@ -385,7 +358,7 @@ final class BackendRecoveryCoordinator {
                     mountID: mountID,
                     generation: recoveredGeneration,
                     recoveryStartedAt: startedAt,
-                    recoveryDeadlineAt: deadline,
+                    recoveryDeadlineAt: recoveryDeadlineAt,
                     elapsedMilliseconds: Self.elapsedMilliseconds(from: startedAt, to: finishedAt),
                     lastTransportError: initialError,
                     incidentID: incidentID
@@ -396,9 +369,9 @@ final class BackendRecoveryCoordinator {
                 lastError = error
             }
 
-            let now = Date()
-            guard now < deadline else { break }
-            Thread.sleep(forTimeInterval: min(retryDelay, deadline.timeIntervalSince(now)))
+            let remaining = deadline.remaining
+            guard remaining > 0 else { break }
+            Thread.sleep(forTimeInterval: min(retryDelay, remaining))
         }
 
         let failedAt = Date()
@@ -410,7 +383,7 @@ final class BackendRecoveryCoordinator {
             mountID: mountID,
             generation: currentGeneration(),
             recoveryStartedAt: startedAt,
-            recoveryDeadlineAt: deadline,
+            recoveryDeadlineAt: recoveryDeadlineAt,
             elapsedMilliseconds: Self.elapsedMilliseconds(from: startedAt, to: failedAt),
             lastTransportError: transportErrorSummary(lastError),
             incidentID: incidentID
@@ -426,13 +399,14 @@ final class BackendRecoveryCoordinator {
         condition.unlock()
     }
 
-    private func waitForCompletion(of runID: UInt64, noLaterThan deadline: Date) throws -> UInt64 {
+    private func waitForCompletion(of runID: UInt64, noLaterThan deadline: AwakeDeadline) throws -> UInt64 {
         condition.lock()
         defer { condition.unlock() }
         while completed[runID] == nil {
-            guard condition.wait(until: deadline) else {
+            guard !deadline.hasPassed else {
                 throw POSIXError(.ETIMEDOUT)
             }
+            _ = condition.wait(until: Date().addingTimeInterval(deadline.remaining))
         }
         return try completed[runID]!.get()
     }
@@ -727,165 +701,17 @@ struct WireResponse {
     let payload: Data
     let nativeReadFD: Int32?
     let sharedReadFD: Int32?
-    let sharedWindowFD: Int32?
 }
 
 struct WireOpenResult {
     let handle: UInt64
     let nativeReadFD: Int32?
-    let sharedReadWindow: WireSharedReadWindow?
 }
 
 struct DaemonOpenBinding {
     let connection: WireConnection
     let opened: WireOpenResult
     let clientEpoch: UInt64
-}
-
-enum WireReadResult {
-    case copied(Data)
-    case sharedWindow(count: Int)
-}
-
-final class WireSharedReadWindow {
-    let capacity: Int
-    let wireFlag: UInt32
-
-    private enum Storage {
-        case mapped(UnsafeMutableRawPointer, Int)
-        case mappedFile(UnsafeMutableRawPointer, Int, Int32)
-    }
-
-    private let storage: Storage
-
-    init(descriptor: Int32, capacity: Int) throws {
-        guard descriptor >= 0, capacity > 0 else {
-            if descriptor >= 0 {
-                Darwin.close(descriptor)
-            }
-            throw POSIXError(.EINVAL)
-        }
-        defer { Darwin.close(descriptor) }
-
-        let pageSize = Int64(Darwin.getpagesize())
-        let requestedBytes = Int64(capacity)
-        let roundedBytes = ((requestedBytes + pageSize - 1) / pageSize) * pageSize
-        guard roundedBytes > 0, roundedBytes <= Int64(Int.max) else {
-            throw POSIXError(.EOVERFLOW)
-        }
-        var metadata = stat()
-        guard Darwin.fstat(descriptor, &metadata) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        guard Int64(metadata.st_size) == roundedBytes else {
-            throw POSIXError(.EPROTO)
-        }
-        let mappingLength = Int(roundedBytes)
-        let mapped = Darwin.mmap(nil, mappingLength, PROT_READ, MAP_SHARED, descriptor, 0)
-        let mapError = errno
-        guard mapped != MAP_FAILED, let mapped else {
-            throw POSIXError(POSIXErrorCode(rawValue: mapError) ?? .EIO)
-        }
-        Self.prefaultReadMapping(mapped, length: mappingLength)
-        self.capacity = capacity
-        self.wireFlag = flagSharedWindow
-        self.storage = .mapped(mapped, mappingLength)
-    }
-
-    init(fileDescriptor descriptor: Int32, capacity: Int) throws {
-        guard descriptor >= 0, capacity > 0 else {
-            if descriptor >= 0 {
-                Darwin.close(descriptor)
-            }
-            throw POSIXError(.EINVAL)
-        }
-        var metadata = stat()
-        guard Darwin.fstat(descriptor, &metadata) == 0 else {
-            let code = errno
-            Darwin.close(descriptor)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
-        let pageSize = Int64(Darwin.getpagesize())
-        let requestedBytes = Int64(capacity)
-        let roundedBytes = ((requestedBytes + pageSize - 1) / pageSize) * pageSize
-        guard roundedBytes > 0,
-              roundedBytes <= Int64(Int.max),
-              Int64(metadata.st_size) == roundedBytes else {
-            Darwin.close(descriptor)
-            throw POSIXError(.EPROTO)
-        }
-        let mappingLength = Int(roundedBytes)
-        let mapped = Darwin.mmap(nil, mappingLength, PROT_READ, MAP_SHARED, descriptor, 0)
-        let mapError = errno
-        guard mapped != MAP_FAILED, let mapped else {
-            Darwin.close(descriptor)
-            throw POSIXError(POSIXErrorCode(rawValue: mapError) ?? .EIO)
-        }
-        Self.prefaultReadMapping(mapped, length: mappingLength)
-        self.capacity = capacity
-        self.wireFlag = flagSharedFileWindow
-        self.storage = .mappedFile(mapped, mappingLength, descriptor)
-    }
-
-    deinit {
-        switch storage {
-        case .mapped(let mapping, let mappingLength):
-            _ = Darwin.munmap(mapping, mappingLength)
-        case .mappedFile(let mapping, let mappingLength, let descriptor):
-            _ = Darwin.munmap(mapping, mappingLength)
-            Darwin.close(descriptor)
-        }
-    }
-
-    func copyData(count: Int) throws -> Data {
-        guard count >= 0, count <= capacity else {
-            throw POSIXError(.EPROTO)
-        }
-        switch storage {
-        case .mapped(let mapping, _):
-            return Data(bytes: mapping, count: count)
-        case .mappedFile(let mapping, _, _):
-            return Data(bytes: mapping, count: count)
-        }
-    }
-
-    func copyBytes(
-        from sourceOffset: Int,
-        count requestedCount: Int,
-        to destination: UnsafeMutableRawPointer
-    ) -> Bool {
-        guard sourceOffset >= 0,
-              requestedCount >= 0,
-              sourceOffset <= capacity,
-              requestedCount <= capacity - sourceOffset else {
-            return false
-        }
-        guard requestedCount > 0 else { return true }
-        switch storage {
-        case .mapped(let mapping, _):
-            Darwin.memcpy(
-                destination,
-                mapping.advanced(by: sourceOffset),
-                requestedCount
-            )
-            return true
-        case .mappedFile(let mapping, _, _):
-            Darwin.memcpy(
-                destination,
-                mapping.advanced(by: sourceOffset),
-                requestedCount
-            )
-            return true
-        }
-    }
-
-    private static func prefaultReadMapping(_ mapping: UnsafeMutableRawPointer, length: Int) {
-        guard length > 0 else { return }
-        _ = Darwin.madvise(mapping, length, MADV_WILLNEED)
-        if Darwin.mlock(mapping, length) == 0 {
-            _ = Darwin.munlock(mapping, length)
-        }
-    }
 }
 
 final class WireConnection {
@@ -915,15 +741,12 @@ final class WireConnection {
         hello.uint32(
             capabilityNativeReadFD |
             capabilitySharedReadFD |
-            capabilitySharedWindow |
-            capabilitySharedFileWindow |
             capabilityContentGeneration
         )
         let response = try requestLocked(operation: .hello, generation: 0, payload: hello.data)
         if response.flags != 0 ||
             response.nativeReadFD != nil ||
-            response.sharedReadFD != nil ||
-            response.sharedWindowFD != nil {
+            response.sharedReadFD != nil {
             Self.closeDescriptors(response)
             throw POSIXError(.EPROTO)
         }
@@ -948,8 +771,7 @@ final class WireConnection {
         let response = try requestLocked(operation: operation, generation: descriptor.generation, payload: payload)
         guard response.flags == 0,
               response.nativeReadFD == nil,
-              response.sharedReadFD == nil,
-              response.sharedWindowFD == nil else {
+              response.sharedReadFD == nil else {
             Self.closeDescriptors(response)
             throw POSIXError(.EPROTO)
         }
@@ -962,42 +784,7 @@ final class WireConnection {
         return try requestLocked(operation: operation, generation: descriptor.generation, payload: payload)
     }
 
-    func requestRead(
-        payload: Data,
-        requestedLength: Int,
-        sharedWindow: WireSharedReadWindow?
-    ) throws -> Data {
-        let result = try requestReadResult(
-            payload: payload,
-            requestedLength: requestedLength,
-            sharedWindow: sharedWindow,
-            borrowSharedWindow: false
-        )
-        guard case .copied(let data) = result else {
-            throw POSIXError(.EPROTO)
-        }
-        return data
-    }
-
-    func requestReadBorrowingSharedWindow(
-        payload: Data,
-        requestedLength: Int,
-        sharedWindow: WireSharedReadWindow
-    ) throws -> WireReadResult {
-        try requestReadResult(
-            payload: payload,
-            requestedLength: requestedLength,
-            sharedWindow: sharedWindow,
-            borrowSharedWindow: true
-        )
-    }
-
-    private func requestReadResult(
-        payload: Data,
-        requestedLength: Int,
-        sharedWindow: WireSharedReadWindow?,
-        borrowSharedWindow: Bool
-    ) throws -> WireReadResult {
+    func requestRead(payload: Data, requestedLength: Int) throws -> Data {
         guard requestedLength >= 0 else { throw POSIXError(.EINVAL) }
         lock.lock()
         defer { lock.unlock() }
@@ -1008,30 +795,9 @@ final class WireConnection {
         )
         let nativeReadFD = response.nativeReadFD
         var sharedReadFD = response.sharedReadFD
-        let sharedWindowFD = response.sharedWindowFD
         do {
-            guard nativeReadFD == nil, sharedWindowFD == nil else {
+            guard nativeReadFD == nil else {
                 throw POSIXError(.EPROTO)
-            }
-            if response.flags & (flagSharedWindow | flagSharedFileWindow) != 0 {
-                guard let sharedWindow,
-                      response.flags == sharedWindow.wireFlag,
-                      sharedReadFD == nil,
-                      response.flags == flagSharedWindow || response.flags == flagSharedFileWindow else {
-                    throw POSIXError(.EPROTO)
-                }
-                var reader = WireReader(response.payload)
-                let count = Int(try reader.uint32())
-                try reader.finish()
-                guard count <= requestedLength else {
-                    throw POSIXError(.EPROTO)
-                }
-                if borrowSharedWindow {
-                    return .sharedWindow(count: count)
-                }
-                // Keep the connection lock until the bytes are copied. A later
-                // read on this handle may immediately overwrite the same window.
-                return .copied(try sharedWindow.copyData(count: count))
             }
             if let descriptor = sharedReadFD {
                 guard response.flags == flagSharedReadFD else {
@@ -1045,11 +811,11 @@ final class WireConnection {
                 guard count > 0, count <= requestedLength else {
                     throw POSIXError(.EPROTO)
                 }
-                return .copied(try Self.mapSharedReadFD(
+                return try Self.mapSharedReadFD(
                     descriptor,
                     count: count,
                     maximumCount: requestedLength
-                ))
+                )
             }
             guard response.flags == 0 else {
                 throw POSIXError(.EPROTO)
@@ -1060,16 +826,13 @@ final class WireConnection {
             guard data.count <= requestedLength else {
                 throw POSIXError(.EPROTO)
             }
-            return .copied(data)
+            return data
         } catch {
             if let nativeReadFD {
                 Darwin.close(nativeReadFD)
             }
             if let sharedReadFD {
                 Darwin.close(sharedReadFD)
-            }
-            if let sharedWindowFD {
-                Darwin.close(sharedWindowFD)
             }
             throw error
         }
@@ -1215,9 +978,8 @@ final class WireConnection {
         let responsePayload = try readExact(count: payloadLength)
         var nativeReadFD: Int32?
         var sharedReadFD: Int32?
-        var sharedWindowFD: Int32?
         do {
-            let knownFlags = flagNativeReadFD | flagSharedReadFD | flagSharedWindow | flagSharedFileWindow
+            let knownFlags = flagNativeReadFD | flagSharedReadFD
             let transferFlags = flags & knownFlags
             guard flags & ~knownFlags == 0,
                   transferFlags.nonzeroBitCount <= 1 else {
@@ -1235,30 +997,9 @@ final class WireConnection {
                 }
                 sharedReadFD = try readReadFD(expectedMarker: sharedReadFDMarker)
             }
-            if flags & flagSharedWindow != 0 {
-                guard status == 0 else {
-                    throw POSIXError(.EPROTO)
-                }
-                if operation == .open {
-                    sharedWindowFD = try readReadFD(expectedMarker: sharedWindowFDMarker)
-                } else if operation != .read {
-                    throw POSIXError(.EPROTO)
-                }
-            }
-            if flags & flagSharedFileWindow != 0 {
-                guard status == 0 else {
-                    throw POSIXError(.EPROTO)
-                }
-                if operation == .open {
-                    sharedWindowFD = try readReadFD(expectedMarker: sharedFileWindowFDMarker)
-                } else if operation != .read {
-                    throw POSIXError(.EPROTO)
-                }
-            }
         } catch {
             if let nativeReadFD { Darwin.close(nativeReadFD) }
             if let sharedReadFD { Darwin.close(sharedReadFD) }
-            if let sharedWindowFD { Darwin.close(sharedWindowFD) }
             throw error
         }
         return WireResponse(
@@ -1269,8 +1010,7 @@ final class WireConnection {
             status: status,
             payload: responsePayload,
             nativeReadFD: nativeReadFD,
-            sharedReadFD: sharedReadFD,
-            sharedWindowFD: sharedWindowFD
+            sharedReadFD: sharedReadFD
         )
     }
 
@@ -1280,9 +1020,6 @@ final class WireConnection {
         }
         if let sharedReadFD = response.sharedReadFD {
             Darwin.close(sharedReadFD)
-        }
-        if let sharedWindowFD = response.sharedWindowFD {
-            Darwin.close(sharedWindowFD)
         }
     }
 
@@ -1527,11 +1264,11 @@ final class DaemonClient {
         stateLock.withLock { epoch }
     }
 
-    func openBinding(_ path: String, flags: Int32, noLaterThan deadline: Date? = nil) throws -> DaemonOpenBinding {
+    func openBinding(_ path: String, flags: Int32, noLaterThan deadline: AwakeDeadline? = nil) throws -> DaemonOpenBinding {
         guard flags & (O_CREAT | O_EXCL | O_TRUNC) == 0 else {
             throw POSIXError(.EINVAL)
         }
-        let operationDeadline = deadline ?? Date().addingTimeInterval(frontendRecoveryTimeout)
+        let operationDeadline = deadline ?? .after(frontendRecoveryTimeout)
         var attempts = 0
         while attempts < 8 {
             let connectionSnapshot = try makeConnection(noLaterThan: operationDeadline)
@@ -1572,7 +1309,7 @@ final class DaemonClient {
     func recover(
         after error: any Error,
         observedEpoch: UInt64,
-        noLaterThan deadline: Date
+        noLaterThan deadline: AwakeDeadline
     ) throws {
         guard isWireTransportError(error) || (error as? POSIXError)?.code == .EBADF else {
             throw error
@@ -1629,52 +1366,23 @@ final class DaemonClient {
         let response = try connection.requestWithReadFD(.open, payload: writer.data)
         var nativeReadFD = response.nativeReadFD
         let sharedReadFD = response.sharedReadFD
-        var sharedWindowFD = response.sharedWindowFD
         do {
             var reader = WireReader(response.payload)
             let handle = try reader.uint64()
-            var sharedReadWindow: WireSharedReadWindow?
             switch response.flags {
             case 0:
-                guard nativeReadFD == nil,
-                      sharedReadFD == nil,
-                      sharedWindowFD == nil else {
+                guard nativeReadFD == nil, sharedReadFD == nil else {
                     throw POSIXError(.EPROTO)
                 }
             case flagNativeReadFD:
-                guard nativeReadFD != nil,
-                      sharedReadFD == nil,
-                      sharedWindowFD == nil else {
+                guard nativeReadFD != nil, sharedReadFD == nil else {
                     throw POSIXError(.EPROTO)
-                }
-            case flagSharedWindow, flagSharedFileWindow:
-                guard nativeReadFD == nil,
-                      sharedReadFD == nil,
-                      let descriptor = sharedWindowFD else {
-                    throw POSIXError(.EPROTO)
-                }
-                let capacity = Int(try reader.uint32())
-                sharedWindowFD = nil
-                if response.flags == flagSharedFileWindow {
-                    sharedReadWindow = try WireSharedReadWindow(
-                        fileDescriptor: descriptor,
-                        capacity: capacity
-                    )
-                } else {
-                    sharedReadWindow = try WireSharedReadWindow(
-                        descriptor: descriptor,
-                        capacity: capacity
-                    )
                 }
             default:
                 throw POSIXError(.EPROTO)
             }
             try reader.finish()
-            let result = WireOpenResult(
-                handle: handle,
-                nativeReadFD: nativeReadFD,
-                sharedReadWindow: sharedReadWindow
-            )
+            let result = WireOpenResult(handle: handle, nativeReadFD: nativeReadFD)
             nativeReadFD = nil
             return result
         } catch {
@@ -1684,15 +1392,12 @@ final class DaemonClient {
             if let sharedReadFD {
                 Darwin.close(sharedReadFD)
             }
-            if let sharedWindowFD {
-                Darwin.close(sharedWindowFD)
-            }
             throw error
         }
     }
 
     func create(_ path: String, flags: Int32) throws -> (WireConnection, UInt64, WireEntry) {
-        let deadline = Date().addingTimeInterval(frontendRecoveryTimeout)
+        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
         let connectionSnapshot = try makeConnection(noLaterThan: deadline)
         let connection = connectionSnapshot.connection
         var writer = WireWriter()
@@ -1725,8 +1430,7 @@ final class DaemonClient {
         handle: UInt64,
         offset: Int64,
         length: Int,
-        connection: WireConnection,
-        sharedWindow: WireSharedReadWindow? = nil
+        connection: WireConnection
     ) throws -> Data {
         guard offset >= 0, length >= 0 else { throw POSIXError(.EINVAL) }
         guard length > 0 else { return Data() }
@@ -1737,8 +1441,7 @@ final class DaemonClient {
                 handle: handle,
                 offset: offset,
                 length: length,
-                connection: connection,
-                sharedWindow: sharedWindow
+                connection: connection
             )
         }
         var result = Data(capacity: length)
@@ -1749,8 +1452,7 @@ final class DaemonClient {
                 handle: handle,
                 offset: offset + Int64(completed),
                 length: chunkLength,
-                connection: connection,
-                sharedWindow: sharedWindow
+                connection: connection
             )
             result.append(chunk)
             completed += chunk.count
@@ -1761,43 +1463,17 @@ final class DaemonClient {
         return result
     }
 
-    func readBorrowingSharedWindow(
-        handle: UInt64,
-        offset: Int64,
-        length: Int,
-        connection: WireConnection,
-        sharedWindow: WireSharedReadWindow
-    ) throws -> WireReadResult {
-        guard offset >= 0, length > 0, length <= connection.maximumReadBytes else {
-            throw POSIXError(.EINVAL)
-        }
-        var writer = WireWriter()
-        writer.uint64(handle)
-        writer.int64(offset)
-        writer.uint32(UInt32(length))
-        return try connection.requestReadBorrowingSharedWindow(
-            payload: writer.data,
-            requestedLength: length,
-            sharedWindow: sharedWindow
-        )
-    }
-
     private func readChunk(
         handle: UInt64,
         offset: Int64,
         length: Int,
-        connection: WireConnection,
-        sharedWindow: WireSharedReadWindow?
+        connection: WireConnection
     ) throws -> Data {
         var writer = WireWriter()
         writer.uint64(handle)
         writer.int64(offset)
         writer.uint32(UInt32(length))
-        return try connection.requestRead(
-            payload: writer.data,
-            requestedLength: length,
-            sharedWindow: sharedWindow
-        )
+        return try connection.requestRead(payload: writer.data, requestedLength: length)
     }
 
     func write(handle: UInt64, offset: Int64, data: Data, connection: WireConnection) throws -> Int {
@@ -1957,10 +1633,10 @@ final class DaemonClient {
     private func withReadOnlyControl<T>(
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
-        let deadline = Date().addingTimeInterval(frontendRecoveryTimeout)
+        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
         var attempts = 0
         var lastTransportError: (any Error)?
-        while attempts < 8, Date() <= deadline {
+        while attempts < 8, !deadline.hasPassed {
             let current = snapshot()
             do {
                 let result = try operation(current.control)
@@ -1982,7 +1658,7 @@ final class DaemonClient {
     private func withMutationControl<T>(
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
-        let deadline = Date().addingTimeInterval(frontendRecoveryTimeout)
+        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
         let current = snapshot()
         do {
             return try operation(current.control)
@@ -1994,10 +1670,10 @@ final class DaemonClient {
         }
     }
 
-    private func makeConnection(noLaterThan deadline: Date) throws -> (connection: WireConnection, epoch: UInt64) {
+    private func makeConnection(noLaterThan deadline: AwakeDeadline) throws -> (connection: WireConnection, epoch: UInt64) {
         var attempts = 0
         var lastTransportError: (any Error)?
-        while attempts < 8, Date() <= deadline {
+        while attempts < 8, !deadline.hasPassed {
             let current = snapshot()
             do {
                 let connection = try WireConnection(descriptor: current.descriptor)
@@ -2023,9 +1699,9 @@ final class DaemonClient {
         }
     }
 
-    private func reconnect(noLaterThan deadline: Date) throws -> UInt64 {
+    private func reconnect(noLaterThan deadline: AwakeDeadline) throws -> UInt64 {
         guard let resourceURL else { throw POSIXError(.ENOTRECOVERABLE) }
-        let remaining = deadline.timeIntervalSinceNow
+        let remaining = deadline.remaining
         guard remaining > 0 else { throw POSIXError(.ETIMEDOUT) }
         let refreshedDescriptor = try WireDescriptor(resourceURL: resourceURL)
         let refreshedControl = try WireConnection(
