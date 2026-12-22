@@ -6,6 +6,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `fs service stop` on macOS no longer fails with "not currently mounted" when
+  the system has already detached the mount by the time CodexFold asks for it.
+
 ## [0.4.0-beta.4] - 2026-12-22
 
 ### Added
