@@ -9,7 +9,6 @@ private enum BackendRecoveryTests {
         try testDirectoryEnumerationContinuation()
         try testTransportClassification()
         try testConnectErrorClassification()
-        try testWriteRecoveryDecisions()
         try testRecoveryRetriesBeforeSuccess()
         try testRecoveryRereadsDescriptor()
         try testConcurrentCallersShareRecovery()
@@ -67,42 +66,6 @@ private enum BackendRecoveryTests {
         )
     }
 
-    private static func testWriteRecoveryDecisions() throws {
-        let request = Data("{\"ok\":true}\n".utf8)
-        try require(
-            wireWriteRecoveryDecision(
-                existing: request,
-                requested: request,
-                supportsSnapshotReplay: true
-            ) == .alreadyCommitted,
-            "identical bytes must prove that a write committed"
-        )
-        try require(
-            wireWriteRecoveryDecision(
-                existing: request.prefix(4),
-                requested: request,
-                supportsSnapshotReplay: true
-            ) == .replaySnapshot,
-            "a matching snapshot prefix may be replayed"
-        )
-        try require(
-            wireWriteRecoveryDecision(
-                existing: request.prefix(4),
-                requested: request,
-                supportsSnapshotReplay: false
-            ) == .conflict,
-            "ordinary writes must not replay an uncertain prefix"
-        )
-        try require(
-            wireWriteRecoveryDecision(
-                existing: Data("DIFFERENT".utf8),
-                requested: request,
-                supportsSnapshotReplay: true
-            ) == .conflict,
-            "divergent bytes must stop recovery"
-        )
-    }
-
     private static func testRecoveryRetriesBeforeSuccess() throws {
         let coordinator = BackendRecoveryCoordinator(
             mountID: "test-mount",
@@ -113,7 +76,7 @@ private enum BackendRecoveryTests {
         )
         var attempts = 0
         let generation = try coordinator.recover(
-            noLaterThan: Date().addingTimeInterval(0.5),
+            noLaterThan: .after(0.5),
             after: POSIXError(.ECONNRESET)
         ) { _ in
             attempts += 1
@@ -143,7 +106,7 @@ private enum BackendRecoveryTests {
         )
         var observedGenerations: [UInt64] = []
         let generation = try coordinator.recover(
-            noLaterThan: Date().addingTimeInterval(0.5),
+            noLaterThan: .after(0.5),
             after: POSIXError(.ECONNRESET)
         ) { _ in
             let descriptor = try WireDescriptor(resourceURL: root)
@@ -179,7 +142,7 @@ private enum BackendRecoveryTests {
                 start.wait()
                 do {
                     let generation = try coordinator.recover(
-                        noLaterThan: Date().addingTimeInterval(1),
+                        noLaterThan: .after(1),
                         after: POSIXError(.EPIPE)
                     ) { _ in
                         lock.withLock { reconnects += 1 }
@@ -211,7 +174,7 @@ private enum BackendRecoveryTests {
         let startedAt = Date()
         do {
             _ = try coordinator.recover(
-                noLaterThan: startedAt.addingTimeInterval(0.05),
+                noLaterThan: .after(0.05),
                 after: POSIXError(.ECONNRESET)
             ) { _ in
                 throw POSIXError(.ECONNREFUSED)
@@ -246,7 +209,7 @@ private enum BackendRecoveryTests {
         DispatchQueue.global(qos: .userInitiated).async {
             defer { group.leave() }
             _ = try? coordinator.recover(
-                noLaterThan: Date().addingTimeInterval(30),
+                noLaterThan: .after(30),
                 after: POSIXError(.ECONNRESET)
             ) { _ in
                 let attempt = lock.withLock { () -> Int in
@@ -268,7 +231,7 @@ private enum BackendRecoveryTests {
             let startedAt = Date()
             do {
                 _ = try coordinator.recover(
-                    noLaterThan: Date().addingTimeInterval(30),
+                    noLaterThan: .after(30),
                     after: POSIXError(.EPIPE)
                 ) { _ in
                     throw POSIXError(.ECONNREFUSED)
@@ -445,7 +408,7 @@ private enum BackendRecoveryTests {
         )
         do {
             _ = try coordinator.recover(
-                noLaterThan: Date().addingTimeInterval(0.02),
+                noLaterThan: .after(0.02),
                 after: POSIXError(.ECONNRESET)
             ) { _ in
                 throw POSIXError(.ECONNREFUSED)
@@ -499,7 +462,7 @@ private enum BackendRecoveryTests {
         for attempt in 0..<2 {
             do {
                 _ = try coordinator.recover(
-                    noLaterThan: Date().addingTimeInterval(0.02),
+                    noLaterThan: .after(0.02),
                     after: POSIXError(.ECONNRESET)
                 ) { _ in throw POSIXError(.ECONNREFUSED) }
                 throw TestFailure("timed-out recovery unexpectedly succeeded")
