@@ -106,10 +106,10 @@ version=$(tr -d '[:space:]' < "$root/VERSION")
 if commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null); then
   version="$version+$commit"
 fi
-identity_package='github.com/samekind/codexfold/internal/service'
+identity_package='github.com/jstar0/codexfold/internal/service'
 echo "Building $version for team $team"
 (cd "$root" && CGO_ENABLED=1 go build -trimpath -o "$build/codexfold" -ldflags "-s -w \
-  -X github.com/samekind/codexfold/internal/cli.Version=$version \
+  -X github.com/jstar0/codexfold/internal/cli.Version=$version \
   -X $identity_package.FSKitHostBundleIdentifier=$app_id \
   -X $identity_package.FSKitModuleIdentifier=$app_id.module \
   -X $identity_package.FSKitAppGroupIdentifier=$group_id" ./cmd/codexfold) &

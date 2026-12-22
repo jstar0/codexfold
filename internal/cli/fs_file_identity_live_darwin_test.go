@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // TestFileIdentityOnARealFSKitMount drives the per-file model through the

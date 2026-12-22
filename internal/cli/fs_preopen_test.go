@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestPrepareManagedOpensRunsIndependentSessionsConcurrently(t *testing.T) {

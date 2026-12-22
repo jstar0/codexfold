@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // A build links every previous pack file into the new generation, except the

@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 const (

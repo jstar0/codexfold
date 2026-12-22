@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"golang.org/x/sys/unix"
 )
 

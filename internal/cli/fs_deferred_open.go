@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // openManagedSessionDeferred is the owned-loader path. It may serve an exact

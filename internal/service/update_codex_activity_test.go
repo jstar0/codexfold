@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/fsctl"
+	"github.com/jstar0/codexfold/internal/fsctl"
 )
 
 // Grill lock 5.5: while Codex runs, CodexFold is never updated. Preparation,

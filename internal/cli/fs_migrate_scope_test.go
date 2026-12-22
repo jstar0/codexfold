@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/pack"
 )
 
 func TestFSMigrateApplyUsesTargetProofWithUnrelatedUnpackedManifest(t *testing.T) {

@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/codexzstd"
 )
 
 const (

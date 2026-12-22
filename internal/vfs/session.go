@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type SessionOptions struct {

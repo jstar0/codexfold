@@ -3,7 +3,7 @@
 package cli
 
 import (
-	"github.com/samekind/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/enroll"
 	"testing"
 	"time"
 )

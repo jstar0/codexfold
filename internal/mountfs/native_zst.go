@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
 // ErrNativeZstBusy means a handle is open on the file; it is retried later.

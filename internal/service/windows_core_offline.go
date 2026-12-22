@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 )
 
 // An offline frontend update must also select its new engine image. Retain the

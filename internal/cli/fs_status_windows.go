@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/service"
 )
 
 // The tray consumes aggregate status only; it never reads rollout contents.

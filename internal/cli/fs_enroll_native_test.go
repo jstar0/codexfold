@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/pack"
 )
 
 // nativeEnrollmentFixture is fsFixture with the rollout moved where enrollment

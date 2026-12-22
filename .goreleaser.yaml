@@ -14,7 +14,7 @@ builds:
     flags: &flags
       - -trimpath
     ldflags: &ldflags
-      - -s -w -X github.com/samekind/codexfold/internal/cli.Version={{ .Version }}
+      - -s -w -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
 
   # libfuse3 is loaded when a mount starts, so everything else keeps working
   # on a machine without it.
@@ -51,7 +51,7 @@ builds:
     tags: [winfsp]
     flags: *flags
     ldflags: &windows_gui_ldflags
-      - -s -w -H=windowsgui -X github.com/samekind/codexfold/internal/cli.Version={{ .Version }}
+      - -s -w -H=windowsgui -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
 
   - id: windows-tray
     main: ./cmd/codexfold-tray

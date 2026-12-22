@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/mountid"
 )
 
 func TestWindowsMountProbeRejectsOrdinaryDirectory(t *testing.T) {

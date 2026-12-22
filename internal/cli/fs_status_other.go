@@ -4,7 +4,7 @@ package cli
 
 import (
 	"context"
-	"github.com/samekind/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"io"
 )
 

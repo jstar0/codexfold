@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/Microsoft/go-winio"
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 	"golang.org/x/sys/windows"
 )
 

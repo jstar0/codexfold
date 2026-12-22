@@ -13,8 +13,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/samekind/codexfold/internal/service"
-	"github.com/samekind/codexfold/internal/sessionns"
+	"github.com/jstar0/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/sessionns"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"

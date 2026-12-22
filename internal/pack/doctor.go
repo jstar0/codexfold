@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fold"
 )
 
 type DoctorIssue struct {

@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/mountid"
-	"github.com/samekind/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/service"
 	"github.com/spf13/cobra"
 	"os"
 )

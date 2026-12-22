@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/samekind/codexfold/internal/dirsync"
-	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/nsroots"
 )
 
 const (

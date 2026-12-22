@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fold"
 )
 
 func TestSessionStateRecoversFromCheckpoint(t *testing.T) {

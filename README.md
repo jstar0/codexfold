@@ -1,8 +1,8 @@
 # CodexFold
 
-[![CI](https://github.com/samekind/codexfold/actions/workflows/ci.yml/badge.svg)](https://github.com/samekind/codexfold/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/samekind/codexfold?include_prereleases)](https://github.com/samekind/codexfold/releases)
-[![License](https://img.shields.io/github/license/samekind/codexfold)](LICENSE)
+[![CI](https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg)](https://github.com/jstar0/codexfold/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases)](https://github.com/jstar0/codexfold/releases)
+[![License](https://img.shields.io/github/license/jstar0/codexfold)](LICENSE)
 
 English · [简体中文](README.zh-CN.md)
 
@@ -45,7 +45,7 @@ Needs Go, FUSE3 and a systemd user session. Tested on Ubuntu 22.04 and Debian 12
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/samekind/codexfold/cmd/codexfold@main
+CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 Close Codex, then:
@@ -60,7 +60,7 @@ codexfold fs namespace activate --apply
 Needs macOS 27 and Xcode 27. Apple only lets members of the paid Apple Developer Program sign a filesystem extension, so building it yourself needs a paid account that Xcode is signed in to.
 
 ```bash
-git clone https://github.com/samekind/codexfold && cd codexfold
+git clone https://github.com/jstar0/codexfold && cd codexfold
 ./scripts/build-macos.sh
 ```
 
@@ -81,7 +81,7 @@ Needs [WinFsp](https://winfsp.dev), the WebView2 runtime and an NTFS drive. Foll
 The analysis, fold and restore commands work on ordinary files on every platform. The latest prerelease has archives, or install it with Go:
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.4
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 See [using CodexFold without the mount](docs/command-line.md).

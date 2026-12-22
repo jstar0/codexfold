@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codex"
 	"golang.org/x/sys/windows"
 )
 

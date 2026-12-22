@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func writeNamespaceJSON(t *testing.T, store string, value any) {

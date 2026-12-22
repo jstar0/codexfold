@@ -41,7 +41,7 @@ CodexFold 还是预览版。第一次使用前，请先备份 `~/.codex`。
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora：fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/samekind/codexfold/cmd/codexfold@main
+CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 关闭 Codex，然后运行：
@@ -56,7 +56,7 @@ codexfold fs namespace activate --apply
 需要 macOS 27 和 Xcode 27。苹果只允许付费的 Apple Developer Program 成员签名文件系统扩展，所以自己编译需要一个付费账号，并且已在 Xcode 里登录。
 
 ```bash
-git clone https://github.com/samekind/codexfold && cd codexfold
+git clone https://github.com/jstar0/codexfold && cd codexfold
 ./scripts/build-macos.sh
 ```
 
@@ -77,7 +77,7 @@ git clone https://github.com/samekind/codexfold && cd codexfold
 分析、折叠和还原命令在各个平台上都能直接处理普通文件。最新预览版提供了压缩包，也可以用 Go 安装：
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.4
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 用法见[命令行说明](docs/command-line.md)。

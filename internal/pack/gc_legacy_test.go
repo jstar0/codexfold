@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 func TestLegacyPackWithoutPublicationIsRetainedWithoutBlockingGC(t *testing.T) {

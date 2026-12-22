@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/launcher"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/launcher"
 )
 
 func TestNativeFSKitSupervisorStatusTrackerPreservesOutageAcrossPublisherReplacement(t *testing.T) {
