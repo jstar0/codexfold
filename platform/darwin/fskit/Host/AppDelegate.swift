@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -46,17 +47,21 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 360, height: 500)
-        popover.contentViewController = NSHostingController(
+        popover.hasFullSizeContent = true
+        let panel = NSHostingController(
             rootView: StatusPopoverView(
                 store: store,
                 openDashboard: { [weak self] in self?.openDashboard() },
+                openLoginItems: { [weak self] in self?.openLoginItems() },
                 exportDiagnostics: { [weak self] in self?.exportDiagnostics() },
                 copyDiagnostics: { [weak self] in self?.copyDiagnostics() },
                 revealStatusFiles: { [weak self] in self?.revealStatusFiles() },
                 quit: { NSApplication.shared.terminate(nil) }
             )
         )
+        // The panel is as tall as the rows it has to show.
+        panel.sizingOptions = .preferredContentSize
+        popover.contentViewController = panel
         self.popover = popover
         store.start()
         store.reportHostNotice(residency.userNotice)
@@ -85,6 +90,22 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        refreshResidencyNotice()
+    }
+
+    /// The user may have allowed the login item in System Settings since the last look.
+    private func refreshResidencyNotice() {
+        guard let store = statusStore, store.hostNotice != L10n.text(.autoFoldSaveFailed) else { return }
+        let notice = ResidencyConfigurator.live().inspect().userNotice
+        if notice != store.hostNotice { store.reportHostNotice(notice) }
+    }
+
+    private func openLoginItems() {
+        popover?.performClose(nil)
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     @objc private func togglePopover(_ sender: NSStatusBarButton) {
         guard let event = NSApp.currentEvent else { return }
         if event.type == .rightMouseUp {
@@ -96,6 +117,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             popover.performClose(sender)
         } else {
             statusStore?.refresh()
+            refreshResidencyNotice()
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         }
     }
@@ -125,10 +147,6 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private func updateStatusItem() {
         guard let store = statusStore, let button = statusItem?.button else { return }
-        let popoverHeight: CGFloat = store.isRuntimeUnconnected ? 300 : 500
-        if popover?.contentSize.height != popoverHeight {
-            popover?.contentSize = NSSize(width: 360, height: popoverHeight)
-        }
         button.image = statusSymbol(for: store.overallHealth)
         let menuBarTitle = store.menuBarTitle
         button.attributedTitle = Self.menuBarAttributedTitle(menuBarTitle)
@@ -151,32 +169,31 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
         guard let store = statusStore else { return }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 584),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = L10n.text(.productName)
         window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        // The window itself is a stable system surface. Liquid Glass belongs
-        // to the cards and controls inside it, not to an arbitrary desktop
-        // document showing through the entire dashboard.
-        window.backgroundColor = .windowBackgroundColor
-        window.isOpaque = true
-        window.minSize = NSSize(width: 780, height: 650)
-        window.center()
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(
+        let content = NSHostingController(
             rootView: DashboardView(
                 store: store,
+                openLoginItems: { [weak self] in self?.openLoginItems() },
                 exportDiagnostics: { [weak self] in self?.exportDiagnostics() },
                 copyDiagnostics: { [weak self] in self?.copyDiagnostics() },
                 revealStatusFiles: { [weak self] in self?.revealStatusFiles() }
             )
         )
+        content.sizingOptions = []
+        content.sceneBridgingOptions = [.toolbars]
+        window.contentViewController = content
+        window.setContentSize(NSSize(width: 540, height: 584))
+        window.contentMinSize = NSSize(width: 480, height: 420)
+        window.center()
         let controller = NSWindowController(window: window)
         dashboardController = controller
         controller.showWindow(nil)

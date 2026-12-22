@@ -6,6 +6,21 @@ enum L10nKey: String {
     case diskSpaceFreeRecommendation
     case diskSpaceKeepOpenRecommendation
     case productName
+    case pageOverview
+    case pageRecords
+    case foldedSessions
+    case originalNow
+    case onDiskNow
+    case none
+    case panelUsage
+    case panelFoldingLeft
+    case panelWaitingSpace
+    case panelRetryLater
+    case panelSaveFailed
+    case panelReview
+    case panelAllow
+    case panelLoginItem
+    case panelAlerts
     case statusHealthy
     case statusRecovering
     case statusAttention
@@ -50,14 +65,10 @@ enum L10nKey: String {
     case diagnosticsSaved
     case diagnosticsSaveFailed
     case stale
-    case waitingForStatus
     case managedSessions
     case logicalBytes
     case physicalBytes
     case spaceSaved
-    case savingsRate
-    case sessionDataSize
-    case diskUsage
     case storageHistory
     case ioActivity
     case readRate
@@ -65,16 +76,11 @@ enum L10nKey: String {
     case noActivityHistory
     case recentIncidents
     case noStorageHistory
-    case noRecentIncidents
     case rangeOneHour
     case rangeOneDay
     case rangeSevenDays
     case rangeThirtyDays
-    case originalSize
-    case currentUsage
     case incidentOngoing
-    case incidentRecovered
-    case lastUpdatedFormat
     case unknownReason
     case unknownImpact
     case retryRecommendation
@@ -186,6 +192,21 @@ enum L10n {
         .diskSpaceFreeRecommendation: "释放系统盘或 CodexFold 存储盘的空间；不要手动删除 CodexFold 的会话、对象或恢复记录。",
         .diskSpaceKeepOpenRecommendation: "保持 Codex 和 CodexFold 运行。空间恢复后会自动重试，无需重启或重新挂载。",
         .productName: "CodexFold",
+        .pageOverview: "概览",
+        .pageRecords: "记录",
+        .foldedSessions: "已折叠的会话",
+        .originalNow: "原本",
+        .onDiskNow: "现在占",
+        .none: "没有",
+        .panelUsage: "原本 %@，现在占 %@",
+        .panelFoldingLeft: "还剩 %d 个",
+        .panelWaitingSpace: "等待磁盘空间",
+        .panelRetryLater: "稍后重试",
+        .panelSaveFailed: "没保存，请重试",
+        .panelReview: "查看…",
+        .panelAllow: "允许…",
+        .panelLoginItem: "登录后自动启动",
+        .panelAlerts: "故障提醒",
         .statusHealthy: "运行正常",
         .statusRecovering: "正在恢复",
         .statusAttention: "需要处理",
@@ -230,14 +251,10 @@ enum L10n {
         .diagnosticsSaved: "诊断已导出",
         .diagnosticsSaveFailed: "诊断导出失败",
         .stale: "状态已过期",
-        .waitingForStatus: "等待后台状态文件",
         .managedSessions: "已管理会话",
         .logicalBytes: "逻辑数据",
         .physicalBytes: "实际占用",
         .spaceSaved: "已节省",
-        .savingsRate: "节省比例",
-        .sessionDataSize: "会话原始大小",
-        .diskUsage: "当前磁盘占用",
         .storageHistory: "空间变化",
         .ioActivity: "读写速度",
         .readRate: "读取",
@@ -245,16 +262,11 @@ enum L10n {
         .noActivityHistory: "正在收集读写速度，几分钟后会显示趋势。",
         .recentIncidents: "最近故障",
         .noStorageHistory: "正在收集空间变化，几分钟后会显示趋势。",
-        .noRecentIncidents: "最近没有记录到持续 10 秒的故障。",
         .rangeOneHour: "1 小时",
         .rangeOneDay: "24 小时",
         .rangeSevenDays: "7 天",
         .rangeThirtyDays: "30 天",
-        .originalSize: "原始大小",
-        .currentUsage: "磁盘占用",
         .incidentOngoing: "仍在发生",
-        .incidentRecovered: "已恢复",
-        .lastUpdatedFormat: "%@ 更新",
         .unknownReason: "CodexFold 前端持续无法完成健康检查。",
         .unknownImpact: "Codex 可能持续重连，打开或写入会话可能失败。",
         .retryRecommendation: "等待自动恢复，避免强制退出正在写入的 Codex。",
@@ -301,8 +313,8 @@ enum L10n {
         .autoFoldBatch: "每轮折多少",
         .autoFoldBatchAutomatic: "自动",
         .autoFoldBatchCountFormat: "%d 个会话",
-        .autoFoldScopeArchived: "只已归档",
-        .autoFoldScopeArchivedAndIdle: "已归档和闲置中的",
+        .autoFoldScopeArchived: "已归档的",
+        .autoFoldScopeArchivedAndIdle: "已归档和闲置的",
         .autoFoldProgressFoldedFormat: "已折叠 %d · 还剩 %d",
         .autoFoldProgressFoldedOnlyFormat: "已折叠 %d",
         .autoFoldChecking: "正在检查闲置对话",
@@ -332,6 +344,21 @@ enum L10n {
         .diskSpaceFreeRecommendation: "釋放系統碟或 CodexFold 儲存碟的空間；不要手動刪除 CodexFold 的對話、物件或復原紀錄。",
         .diskSpaceKeepOpenRecommendation: "保持 Codex 和 CodexFold 執行。空間恢復後會自動重試，不需重新啟動或掛載。",
         .productName: "CodexFold",
+        .pageOverview: "概覽",
+        .pageRecords: "記錄",
+        .foldedSessions: "已折疊的工作階段",
+        .originalNow: "原本",
+        .onDiskNow: "現在佔",
+        .none: "沒有",
+        .panelUsage: "原本 %@，現在佔 %@",
+        .panelFoldingLeft: "還剩 %d 個",
+        .panelWaitingSpace: "等待磁碟空間",
+        .panelRetryLater: "稍後重試",
+        .panelSaveFailed: "沒儲存，請重試",
+        .panelReview: "檢視…",
+        .panelAllow: "允許…",
+        .panelLoginItem: "登入後自動啟動",
+        .panelAlerts: "故障提醒",
         .statusHealthy: "運作正常",
         .statusRecovering: "正在復原",
         .statusAttention: "需要處理",
@@ -376,14 +403,10 @@ enum L10n {
         .diagnosticsSaved: "診斷已匯出",
         .diagnosticsSaveFailed: "診斷匯出失敗",
         .stale: "狀態已過期",
-        .waitingForStatus: "等待背景狀態檔案",
         .managedSessions: "已管理工作階段",
         .logicalBytes: "邏輯資料",
         .physicalBytes: "實際佔用",
         .spaceSaved: "已節省",
-        .savingsRate: "節省比例",
-        .sessionDataSize: "工作階段原始大小",
-        .diskUsage: "目前磁碟佔用",
         .storageHistory: "空間變化",
         .ioActivity: "讀寫速度",
         .readRate: "讀取",
@@ -391,16 +414,11 @@ enum L10n {
         .noActivityHistory: "正在收集讀寫速度，幾分鐘後會顯示趨勢。",
         .recentIncidents: "最近故障",
         .noStorageHistory: "正在收集空間變化，幾分鐘後會顯示趨勢。",
-        .noRecentIncidents: "最近沒有記錄到持續 10 秒的故障。",
         .rangeOneHour: "1 小時",
         .rangeOneDay: "24 小時",
         .rangeSevenDays: "7 天",
         .rangeThirtyDays: "30 天",
-        .originalSize: "原始大小",
-        .currentUsage: "磁碟佔用",
         .incidentOngoing: "仍在發生",
-        .incidentRecovered: "已復原",
-        .lastUpdatedFormat: "%@ 更新",
         .unknownReason: "CodexFold 前端持續無法完成健康檢查。",
         .unknownImpact: "Codex 可能持續重新連線，開啟或寫入工作階段可能失敗。",
         .retryRecommendation: "等待自動復原，避免強制結束正在寫入的 Codex。",
@@ -444,11 +462,11 @@ enum L10n {
         .autoFoldCheckInterval: "多久檢查一次",
         .autoFoldIdleFor: "閒置多久才折",
         .autoFoldScope: "折哪些",
-        .autoFoldBatch: "每轮折多少",
-        .autoFoldBatchAutomatic: "自动",
-        .autoFoldBatchCountFormat: "%d 个会话",
-        .autoFoldScopeArchived: "只已封存",
-        .autoFoldScopeArchivedAndIdle: "已封存和閒置中的",
+        .autoFoldBatch: "每輪折多少",
+        .autoFoldBatchAutomatic: "自動",
+        .autoFoldBatchCountFormat: "%d 個工作階段",
+        .autoFoldScopeArchived: "已封存的",
+        .autoFoldScopeArchivedAndIdle: "已封存和閒置的",
         .autoFoldProgressFoldedFormat: "已折疊 %d · 還剩 %d",
         .autoFoldProgressFoldedOnlyFormat: "已折疊 %d",
         .autoFoldChecking: "正在檢查閒置對話",
@@ -478,6 +496,21 @@ enum L10n {
         .diskSpaceFreeRecommendation: "Free space on the system or CodexFold storage volume. Do not manually delete CodexFold sessions, objects, or recovery records.",
         .diskSpaceKeepOpenRecommendation: "Keep Codex and CodexFold open. Recovery retries automatically when space is available; no restart or remount is needed.",
         .productName: "CodexFold",
+        .pageOverview: "Overview",
+        .pageRecords: "History",
+        .foldedSessions: "Folded sessions",
+        .originalNow: "Original",
+        .onDiskNow: "On disk",
+        .none: "None",
+        .panelUsage: "Was %@, now %@ on disk",
+        .panelFoldingLeft: "%d left",
+        .panelWaitingSpace: "Waiting for space",
+        .panelRetryLater: "Will retry",
+        .panelSaveFailed: "Not saved, try again",
+        .panelReview: "Review…",
+        .panelAllow: "Allow…",
+        .panelLoginItem: "Launch at login",
+        .panelAlerts: "Problem alerts",
         .statusHealthy: "Running normally",
         .statusRecovering: "Recovering",
         .statusAttention: "Needs attention",
@@ -522,14 +555,10 @@ enum L10n {
         .diagnosticsSaved: "Diagnostics exported",
         .diagnosticsSaveFailed: "Diagnostics export failed",
         .stale: "Status is stale",
-        .waitingForStatus: "Waiting for background status files",
         .managedSessions: "Managed sessions",
         .logicalBytes: "Logical data",
         .physicalBytes: "Physical usage",
         .spaceSaved: "Space saved",
-        .savingsRate: "Savings",
-        .sessionDataSize: "Original session size",
-        .diskUsage: "Current disk usage",
         .storageHistory: "Storage over time",
         .ioActivity: "Read and write speed",
         .readRate: "Read",
@@ -537,16 +566,11 @@ enum L10n {
         .noActivityHistory: "Collecting read and write speed. A trend will appear in a few minutes.",
         .recentIncidents: "Recent incidents",
         .noStorageHistory: "Collecting storage history. A trend will appear in a few minutes.",
-        .noRecentIncidents: "No failure lasting 10 seconds has been recorded recently.",
         .rangeOneHour: "1 hour",
         .rangeOneDay: "24 hours",
         .rangeSevenDays: "7 days",
         .rangeThirtyDays: "30 days",
-        .originalSize: "Original size",
-        .currentUsage: "Disk usage",
         .incidentOngoing: "Ongoing",
-        .incidentRecovered: "Recovered",
-        .lastUpdatedFormat: "Updated %@",
         .unknownReason: "The CodexFold frontend has continuously failed its health check.",
         .unknownImpact: "Codex may keep reconnecting, and opening or writing sessions may fail.",
         .retryRecommendation: "Allow automatic recovery and avoid force-quitting Codex while it is writing.",

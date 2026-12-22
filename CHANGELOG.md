@@ -11,9 +11,18 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The project moved back to `github.com/jstar0/codexfold`, and so did the Go
   module. Versions 0.3.0-beta.1 to 0.4.0-beta.4 keep
   `github.com/samekind/codexfold` as their module path.
+- The macOS menu bar panel and main window are redesigned. The space saved is
+  drawn to scale as a folded strip; pointing at it in the main window unfolds it
+  to the original size. The panel gives every state one line, with a button when
+  there is something to do. The main window has two pages, one for the settings
+  and one for the history.
 
 ### Fixed
 
+- The history charts draw at most 240 points. A month of history was over 40,000,
+  drawn again every second while the window was open.
+- The App notices that its login item was allowed in System Settings without
+  being started again.
 - `fs service stop` on macOS no longer fails with "not currently mounted" when
   the system has already detached the mount by the time CodexFold asks for it.
 - The storage report counts each session once. A session with a second copy,

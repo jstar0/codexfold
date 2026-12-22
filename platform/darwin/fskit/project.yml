@@ -53,7 +53,7 @@ targets:
       - path: Host/IncidentPresentation.swift
       - path: Host/StatusModel.swift
       - path: Host/Localization.swift
-      - path: Host/StatusViews.swift
+      - path: Host/IncidentView.swift
       - path: Host/EnrollmentControl.swift
       - path: Shared/AwakeTime.swift
       - path: Shared/DurableAppGroupFile.swift
@@ -73,7 +73,10 @@ targets:
       - path: Shared/ReadAheadDecision.swift
       - path: Host/StatusModel.swift
       - path: Host/Localization.swift
-      - path: Host/StatusViews.swift
+      - path: Host/IncidentView.swift
+      - path: Host/FoldGauge.swift
+      - path: Host/StatusPopoverView.swift
+      - path: Host/DashboardView.swift
       - path: Host/EnrollmentControl.swift
       - path: Host/IncidentPresentation.swift
       - path: Host/ResidencyConfiguration.swift
