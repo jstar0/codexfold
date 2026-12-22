@@ -23,7 +23,11 @@ func reclaimNativeFSKitMount(context.Context, string, string) error {
 	return nil
 }
 
-func reapIdleCodexFoldFSKitModuleProcesses(context.Context, string) error {
+func fsKitModuleProcessIDs(context.Context, string) ([]int, error) {
+	return nil, nil
+}
+
+func reapIdleCodexFoldFSKitModuleProcesses(context.Context, string, []int) error {
 	return nil
 }
 

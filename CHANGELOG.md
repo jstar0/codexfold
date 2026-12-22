@@ -23,6 +23,11 @@ pre-1.0, so a minor version may contain compatibility changes.
   drawn again every second while the window was open.
 - The App notices that its login item was allowed in System Settings without
   being started again.
+- `fs service install` on macOS starts the new App. The previous one kept running
+  when macOS had started it at login.
+- `fs service install` on macOS no longer drops the mount for a few seconds right
+  after it reports success.
+- `scripts/build-macos.sh` leaves no second copy of the FSKit module registered.
 - `fs service stop` on macOS no longer fails with "not currently mounted" when
   the system has already detached the mount by the time CodexFold asks for it.
 - The storage report counts each session once. A session with a second copy,
