@@ -6,6 +6,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.4.0-beta.4] - 2026-12-22
+
 ### Added
 
 - The Linux archive can mount: it is built with FUSE3 support and loads
@@ -39,7 +41,6 @@ pre-1.0, so a minor version may contain compatibility changes.
   the supervisor runs at normal priority.
 - "Background session refresh is taking longer than usual" on an idle service. A
   check that finds nothing to refresh now counts as a completed one.
-
 - Automatic folding can be stopped, and a full disk stops it. Turning it off
   while a pack was being written killed the work and left the partial pack on
   disk until the service restarted. Free space was only looked at before a step
@@ -584,7 +585,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.3...HEAD
+[Unreleased]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.4...HEAD
+[0.4.0-beta.4]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.3...v0.4.0-beta.4
 [0.4.0-beta.3]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.2...v0.4.0-beta.3
 [0.4.0-beta.2]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.1...v0.4.0-beta.2
 [0.4.0-beta.1]: https://github.com/samekind/codexfold/compare/v0.3.0-beta.2...v0.4.0-beta.1

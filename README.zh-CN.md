@@ -77,7 +77,7 @@ git clone https://github.com/samekind/codexfold && cd codexfold
 分析、折叠和还原命令在各个平台上都能直接处理普通文件。最新预览版提供了压缩包，也可以用 Go 安装：
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.3
+go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.4
 ```
 
 用法见[命令行说明](docs/command-line.md)。
