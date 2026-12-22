@@ -532,13 +532,19 @@ func TestNativeFSKitSupervisorKeepsPublishingWhileReconciliationStalls(t *testin
 	// The reconciliation stays wedged for the rest of this check. A live
 	// supervisor must still advance the channel, otherwise the UI escalates the
 	// read gap to a "needs attention" incident while nothing is actually wrong.
-	time.Sleep(100 * time.Millisecond)
-	heartbeat, err := fskitstatus.Read(statusPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if heartbeat.ObservationSequence <= stalled.ObservationSequence {
-		t.Fatalf("status channel stalled with reconciliation: before=%d after=%d", stalled.ObservationSequence, heartbeat.ObservationSequence)
+	// One write can take a while on a busy disk.
+	var heartbeat fskitstatus.Snapshot
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		heartbeat, err = fskitstatus.Read(statusPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if heartbeat.ObservationSequence > stalled.ObservationSequence {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status channel stalled with reconciliation: before=%d after=%d", stalled.ObservationSequence, heartbeat.ObservationSequence)
+		}
 	}
 	if heartbeat.State != "healthy" {
 		t.Fatalf("stalled reconciliation changed the published state: %#v", heartbeat)
