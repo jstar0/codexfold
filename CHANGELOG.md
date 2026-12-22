@@ -50,6 +50,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   generations are still collected when there is no room for a new one.
 - A cleanup that was killed while it removed an old generation left it in a
   hidden folder for good. The next start finishes the removal or undoes it.
+- On Linux with an older kernel, a folded Codex `.zst` kept its last block on
+  disk and counted as not fully released.
 - A manifest that vanished while the store was being listed ended the list as if
   it were complete. That is now an error.
 
