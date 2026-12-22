@@ -81,7 +81,7 @@ Needs [WinFsp](https://winfsp.dev), the WebView2 runtime and an NTFS drive. Foll
 The analysis, fold and restore commands work on ordinary files on every platform. The latest prerelease has archives, or install it with Go:
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.3
+go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.4
 ```
 
 See [using CodexFold without the mount](docs/command-line.md).
