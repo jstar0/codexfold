@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestManagedStatusReporterSerializesTransitionAndPublication(t *testing.T) {

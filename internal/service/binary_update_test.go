@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 )
 
 func TestBinaryUpdatePromotesAndCommitsAtomically(t *testing.T) {

@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/dirsync"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // Enrollment hands each selected native file to the daemon, which is the only

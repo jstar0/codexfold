@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fsctl"
+	"github.com/jstar0/codexfold/internal/fsctl"
 )
 
 type Options struct {

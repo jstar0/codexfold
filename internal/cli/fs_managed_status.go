@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 const managedRecoveryDeadline = 10 * time.Second

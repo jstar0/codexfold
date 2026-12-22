@@ -7,8 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/samekind/codexfold/internal/cli"
-	"github.com/samekind/codexfold/internal/launcher"
+	"github.com/jstar0/codexfold/internal/cli"
+	"github.com/jstar0/codexfold/internal/launcher"
 )
 
 func main() {

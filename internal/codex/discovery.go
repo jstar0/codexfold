@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/nsroots"
 
 	_ "modernc.org/sqlite"
 )

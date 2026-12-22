@@ -6,6 +6,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Changed
+
+- The project moved back to `github.com/jstar0/codexfold`, and so did the Go
+  module. Versions 0.3.0-beta.1 to 0.4.0-beta.4 keep
+  `github.com/samekind/codexfold` as their module path.
+
 ### Fixed
 
 - `fs service stop` on macOS no longer fails with "not currently mounted" when
@@ -597,13 +603,13 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.4...HEAD
-[0.4.0-beta.4]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.3...v0.4.0-beta.4
-[0.4.0-beta.3]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.2...v0.4.0-beta.3
-[0.4.0-beta.2]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.1...v0.4.0-beta.2
-[0.4.0-beta.1]: https://github.com/samekind/codexfold/compare/v0.3.0-beta.2...v0.4.0-beta.1
-[0.3.0-beta.2]: https://github.com/samekind/codexfold/compare/v0.3.0-beta.1...v0.3.0-beta.2
-[0.3.0-beta.1]: https://github.com/samekind/codexfold/compare/v0.2.1...v0.3.0-beta.1
-[0.2.1]: https://github.com/samekind/codexfold/releases/tag/v0.2.1
-[0.2.0]: https://github.com/samekind/codexfold/releases/tag/v0.2.0
-[0.1.0]: https://github.com/samekind/codexfold/releases/tag/v0.1.0
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.4...HEAD
+[0.4.0-beta.4]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.3...v0.4.0-beta.4
+[0.4.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.2...v0.4.0-beta.3
+[0.4.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.1...v0.4.0-beta.2
+[0.4.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.3.0-beta.2...v0.4.0-beta.1
+[0.3.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.3.0-beta.1...v0.3.0-beta.2
+[0.3.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.2.1...v0.3.0-beta.1
+[0.2.1]: https://github.com/jstar0/codexfold/releases/tag/v0.2.1
+[0.2.0]: https://github.com/jstar0/codexfold/releases/tag/v0.2.0
+[0.1.0]: https://github.com/jstar0/codexfold/releases/tag/v0.1.0

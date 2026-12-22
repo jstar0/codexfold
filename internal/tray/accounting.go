@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type spaceAccounting struct {

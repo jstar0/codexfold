@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samekind/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/dirsync"
 )
 
 const (

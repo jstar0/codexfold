@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // Production reserves several gigabytes of free space so CodexFold can never

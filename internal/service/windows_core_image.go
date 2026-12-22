@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 )
 
 func windowsDefinitionPath(definitionPath, flag string) (string, error) {

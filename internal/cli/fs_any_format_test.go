@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
 // The client owns its files: whatever it renames them to or writes in them,

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestFilesystemIOIdleRequiresNoActiveIOAndCompletedIdleWindow(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/samekind/codexfold/internal/nativezst"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // A client that compresses a session can leave the folded original where it

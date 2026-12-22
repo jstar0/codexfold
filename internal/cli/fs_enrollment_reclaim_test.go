@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestEnrollmentRemainingWaitingExcludesCompletedSessions(t *testing.T) {

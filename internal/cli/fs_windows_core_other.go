@@ -5,7 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
-	"github.com/samekind/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/spf13/cobra"
 )
 

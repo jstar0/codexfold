@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type Capability string

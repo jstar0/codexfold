@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/nsroots"
 )
 
 type nativeNamespaceSnapshotEntry struct {

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
 )
 
 func TestMonitorMissingHealthyStaleAndRestart(t *testing.T) {

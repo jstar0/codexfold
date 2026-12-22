@@ -1,4 +1,4 @@
-module github.com/samekind/codexfold
+module github.com/jstar0/codexfold
 
 go 1.26
 

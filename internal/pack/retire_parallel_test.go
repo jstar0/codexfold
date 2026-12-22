@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fold"
 )
 
 // An optional real rollout supplies bytes only: all storage, packing, deletion,

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestInterruptedCanonicalMigrationOwnerHandoffPrecedesStateRetirement(t *testing.T) {

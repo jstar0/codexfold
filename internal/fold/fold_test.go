@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/cdc"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/cdc"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type duplicateRecordFixture map[[sha256.Size]byte]struct{}

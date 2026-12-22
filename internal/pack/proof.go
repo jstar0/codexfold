@@ -15,8 +15,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // A pack file is never edited after it is written, and a new generation links

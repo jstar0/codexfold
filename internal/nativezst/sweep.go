@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codexzstd"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/nsroots"
 )
 
 // NativeFile is one folded or foldable file found under the native root.

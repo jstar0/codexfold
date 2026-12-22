@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/samekind/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/spf13/cobra"
 )
 

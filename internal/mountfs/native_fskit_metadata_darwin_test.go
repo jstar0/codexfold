@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 )
 
 func TestNativeFSKitServerPersistsMetadataAndExtendedAttributes(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/dirsync"
 )
 
 const nativeAppendJournalVersion = 1

@@ -10,7 +10,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fold"
 )
 
 // View serves a manifest's bytes. It keeps only what reading needs, 48 bytes

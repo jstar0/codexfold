@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type GCResult struct {

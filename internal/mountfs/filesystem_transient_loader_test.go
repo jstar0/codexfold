@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func transientLoadFilesystem(sleep func(time.Duration)) *Filesystem {

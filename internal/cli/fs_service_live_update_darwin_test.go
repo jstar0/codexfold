@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/enroll"
 )
 
 func TestLiveDaemonCandidateProtocolRejectsImmediateExit(t *testing.T) {

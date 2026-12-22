@@ -11,7 +11,7 @@ import (
 	"path"
 	"time"
 
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // NativeIdentity names one native file version across processes: the object

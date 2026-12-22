@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestOpenManagedSessionDeferredReadsExactStateAndRejectsWriter(t *testing.T) {

@@ -21,11 +21,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samekind/codexfold/internal/dirsync"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/nsroots"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 type managedName struct {

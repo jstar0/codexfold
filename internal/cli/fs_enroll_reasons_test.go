@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/samekind/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/enroll"
 )
 
 // A zero selection must explain itself in the text report. Before this, the

@@ -2,7 +2,7 @@ package service
 
 import (
 	"encoding/json"
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 	"os"
 	"path/filepath"
 	"testing"

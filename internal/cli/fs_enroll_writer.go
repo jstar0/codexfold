@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codex"
 )
 
 var enrollmentWriterProbe = detectEnrollmentWriters

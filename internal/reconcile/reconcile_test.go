@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type reconcileRejectingChecker struct {
