@@ -176,7 +176,8 @@ func TestNativeFSKitMountedWritesAndFullSync(t *testing.T) {
 	if err := oldEOFFile.Close(); err != nil {
 		t.Fatal(err)
 	}
-	want := append(append(append(append([]byte(nil), base...), first...), second...), third...)
+	// Every write names the same offset, so the last one stands, as on any disk.
+	want := append(append([]byte(nil), base...), third...)
 	assertNativeFSKitBackingContent(t, oldEOF, want)
 	assertMountedTestContent(t, oldEOF, want)
 }
