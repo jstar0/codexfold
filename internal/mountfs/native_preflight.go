@@ -21,6 +21,9 @@ type NativePreflightReport struct {
 	ValidatedBytes   int64  `json:"validated_bytes"`
 	CachePath        string `json:"cache_path,omitempty"`
 	CacheRebuilt     bool   `json:"cache_rebuilt,omitempty"`
+	// Repairs and Issues are only populated by the repairing preflight.
+	Repairs []NativeRolloutRepair  `json:"repairs,omitempty"`
+	Issues  []NativePreflightIssue `json:"issues,omitempty"`
 }
 
 func (f *Filesystem) ValidateNativeWriterRollouts(ctx context.Context) (NativePreflightReport, error) {
@@ -31,6 +34,20 @@ func (f *Filesystem) ValidateNativeWriterRollouts(ctx context.Context) (NativePr
 		return NativePreflightReport{}, nil
 	}
 	return validateNativeWriterRollouts(ctx, root)
+}
+
+// RepairNativeWriterRollouts backs "fs validate-native --repair". It
+// quarantines records that are not JSON, rewrites the file without them, and
+// reports what it could not fix. The service never calls it: what a file holds
+// is its writer's business. Call it only while nothing writes the native root.
+func (f *Filesystem) RepairNativeWriterRollouts(ctx context.Context) (NativePreflightReport, error) {
+	f.mu.RLock()
+	root := f.nativeRoot
+	f.mu.RUnlock()
+	if root == "" {
+		return NativePreflightReport{}, nil
+	}
+	return preflightNativeWriterRollouts(ctx, root, true)
 }
 
 func validateNativeWriterRollouts(ctx context.Context, nativeRoot string) (NativePreflightReport, error) {

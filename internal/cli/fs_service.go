@@ -18,6 +18,7 @@ import (
 	"github.com/samekind/codexfold/internal/buildid"
 	"github.com/samekind/codexfold/internal/codex"
 	"github.com/samekind/codexfold/internal/mountfs"
+	"github.com/samekind/codexfold/internal/nsroots"
 	"github.com/samekind/codexfold/internal/service"
 	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
@@ -208,15 +209,29 @@ func newFSServiceUpdateBinaryCommand() *cobra.Command {
 					}
 					return errors.Join(fmt.Errorf("promote filesystem service binary: %w", err), rollbackErr, cleanupErr, restartErr)
 				}
+				restoreEngineBinding := func() error { return nil }
+				if platform == service.PlatformWindows {
+					restoreEngineBinding, err = service.PrepareWindowsCoreOfflineUpdate(target)
+					if err != nil {
+						rollbackErr := update.Rollback()
+						var restartErr error
+						if rollbackErr == nil {
+							restartErr = startPlatformService(command.Context(), platform, definition, mount)
+							_ = update.Commit()
+						}
+						return errors.Join(err, rollbackErr, restartErr)
+					}
+				}
 				if err := startPlatformService(command.Context(), platform, definition, mount); err != nil {
 					_ = stopPlatformService(command.Context(), platform, definition)
+					bindingErr := restoreEngineBinding()
 					rollbackErr := update.Rollback()
 					var restartErr error
-					if rollbackErr == nil {
+					if rollbackErr == nil && bindingErr == nil {
 						restartErr = startPlatformService(command.Context(), platform, definition, mount)
 						_ = update.Commit()
 					}
-					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), rollbackErr, restartErr)
+					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), bindingErr, rollbackErr, restartErr)
 				}
 				if err := update.Commit(); err != nil {
 					return fmt.Errorf("remove filesystem binary rollback artifact: %w", err)
@@ -894,15 +909,14 @@ func startPlatformService(ctx context.Context, platform service.Platform, defini
 				_ = manager.Bootout(ctx, definitionPath)
 				return err
 			}
+			// By now the supervisor has mounted. Stopping the jobs alone leaves
+			// that mount behind with no backend, and every read in it fails;
+			// a failed start reclaims it exactly as an explicit stop does.
 			if err := waitLaunchdNativeFSKitHealthy(ctx, manager, label, definitionPath, mountPoint, nativeFSKitStartupTimeout); err != nil {
-				_ = manager.Bootout(ctx, supervisorDefinition)
-				_ = manager.Bootout(ctx, definitionPath)
-				return err
+				return errors.Join(err, stopPlatformService(ctx, service.PlatformLaunchd, definitionPath))
 			}
 			if err := verifyServiceBuild(service.PlatformLaunchd, definitionPath, mountPoint); err != nil {
-				_ = manager.Bootout(ctx, supervisorDefinition)
-				_ = manager.Bootout(ctx, definitionPath)
-				return err
+				return errors.Join(err, stopPlatformService(ctx, service.PlatformLaunchd, definitionPath))
 			}
 			return nil
 		}
@@ -951,7 +965,10 @@ func startPlatformService(ctx context.Context, platform service.Platform, defini
 		if err := manager.Start(ctx, label); err != nil {
 			return err
 		}
-		if _, err := manager.WaitHealthy(ctx, label, mountPoint, 15*time.Second); err != nil {
+		// Canonical startup validates the retained native history before
+		// publishing the mount. A complete multi-gigabyte home can exceed
+		// the short timeout used for the original engine-only preview.
+		if _, err := manager.WaitHealthy(ctx, label, mountPoint, 5*time.Minute); err != nil {
 			_ = manager.Stop(ctx, label)
 			return err
 		}
@@ -1121,6 +1138,10 @@ func waitLaunchdNativeFSKitHealthy(ctx context.Context, manager service.Manager,
 	if err != nil {
 		return err
 	}
+	var hidden map[string]struct{}
+	if store, err := service.DefinitionStore(service.PlatformLaunchd, definitionPath); err == nil {
+		hidden = deletedSessionRoutes(store)
+	}
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -1132,7 +1153,7 @@ func waitLaunchdNativeFSKitHealthy(ctx context.Context, manager service.Manager,
 		daemon = validateLaunchdChildProcess(manager.Status(ctx, label, mountPoint), lockPaths.daemon, "daemon")
 		supervisor = validateLaunchdChildProcess(manager.Status(ctx, supervisorLabel, mountPoint), lockPaths.supervisor, "supervisor")
 		if daemon.DaemonRunning && supervisor.DaemonRunning && daemon.MountHealthy {
-			passthroughErr = probeCanonicalNativePassthrough(mountPoint, nativeRoot)
+			passthroughErr = probeCanonicalNativePassthrough(mountPoint, nativeRoot, hidden)
 			if passthroughErr == nil {
 				return nil
 			}
@@ -1613,7 +1634,14 @@ func clearRetirementControl(directory string) error {
 }
 
 func removeIfExists(path string) error {
-	if err := os.Remove(filepath.Clean(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	path = filepath.Clean(path)
+	// Callers mostly clear files that are already gone. On a missing path
+	// os.Remove makes two failing calls (unlink, then rmdir); one Lstat
+	// answers that case.
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -1825,38 +1853,17 @@ func canonicalNamespaceRoute(home string, mount string, route string) (string, e
 	return "/" + filepath.ToSlash(relative), nil
 }
 
-func canonicalSessionRoutes(home string, mount string, store string, states []vfs.SessionState, sessions []codex.Session) (map[string]string, error) {
-	managed := make(map[string]struct{}, len(states))
-	for _, state := range states {
-		managed[state.SessionID] = struct{}{}
-	}
-	routes := make(map[string]string, len(states))
-	for _, session := range sessions {
-		if _, exists := managed[session.ID]; !exists {
-			continue
-		}
-		if isGeneratedNativeFallbackPath(session.RolloutPath, store, session.ID) {
-			continue
-		}
-		route, err := canonicalNamespaceRoute(home, mount, session.RolloutPath)
-		if err != nil {
-			return nil, err
-		}
-		routes[session.ID] = route
-	}
-	return routes, nil
-}
-
-func discoverCanonicalRoutes(home string, mount string, store string, states []vfs.SessionState, load func(string) ([]codex.Session, error)) (map[string]string, error) {
-	if len(states) == 0 {
-		return map[string]string{}, nil
-	}
-	sessions, err := load(home)
-	if err != nil {
-		return nil, err
-	}
-	return canonicalSessionRoutes(home, mount, store, states, sessions)
-}
+// foldedRouteUnderContinuation keeps a folded session at the path it was folded
+// at when Codex moves the thread on to a continuation rollout.
+//
+// Compaction, editing a message, revert and fork make Codex write the thread's
+// next records into a new file, rollout-<time>-<thread>_<new>.jsonl, and point
+// rollout_path at it. Codex reads that file together with the original one, so
+// the original must stay where it is. Moving the folded session onto the new
+// path hid Codex's file behind the old history, made its open writer fail with
+// EIO, and removed the original path; Codex then reported "thread not found" and
+// "Failed to edit message".
+//
 
 func canonicalRelativeRoute(home string, route string) (string, error) {
 	if !filepath.IsAbs(home) || !filepath.IsAbs(route) {
@@ -1867,12 +1874,8 @@ func canonicalRelativeRoute(home string, route string) (string, error) {
 	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 		return "", errors.New("Codex route is outside its home directory")
 	}
-	first, remainder := relative, ""
-	if separator := strings.IndexByte(relative, byte(filepath.Separator)); separator >= 0 {
-		first, remainder = relative[:separator], relative[separator+1:]
-	}
-	if (first != "sessions" && first != "archived_sessions") || remainder == "" || !strings.HasSuffix(remainder, ".jsonl") {
-		return "", errors.New("Codex route is not inside sessions or archived_sessions")
+	if !nsroots.Contains("/" + filepath.ToSlash(relative)) {
+		return "", errors.New("Codex route is not inside a served directory")
 	}
 	return relative, nil
 }

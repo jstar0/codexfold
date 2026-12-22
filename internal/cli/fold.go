@@ -10,6 +10,7 @@ import (
 
 	"github.com/samekind/codexfold/internal/codex"
 	"github.com/samekind/codexfold/internal/fold"
+	"github.com/samekind/codexfold/internal/nsroots"
 	"github.com/samekind/codexfold/internal/pack"
 	"github.com/samekind/codexfold/internal/scan"
 	"github.com/spf13/cobra"
@@ -19,6 +20,7 @@ func newFoldCommand() *cobra.Command {
 	var codexHome string
 	var jsonOutput bool
 	var recordIndexPath string
+	var sourcePath string
 	var options fold.FoldOptions
 	command := &cobra.Command{
 		Use:   "fold <session-id>",
@@ -30,13 +32,23 @@ func newFoldCommand() *cobra.Command {
 				return err
 			}
 			options.StoreDir = resolveFoldStore(home, options.StoreDir)
-			sessions, err := codex.LoadSessions(home)
-			if err != nil {
-				return err
-			}
-			session, err := findSession(sessions, args[0])
-			if err != nil {
-				return err
+			var session codex.Session
+			if sourcePath != "" {
+				// Enrollment folds a file by path under a CodexFold id; Codex's
+				// thread index is not consulted.
+				if !filepath.IsAbs(sourcePath) || !validSessionID(args[0]) {
+					return errors.New("fold --path needs an absolute path and a safe id")
+				}
+				session = codex.Session{ID: args[0], RolloutPath: filepath.Clean(sourcePath), Archived: nsroots.Archived(routeFromRolloutPath(sourcePath))}
+			} else {
+				sessions, err := codex.LoadSessions(home)
+				if err != nil {
+					return err
+				}
+				session, err = findSession(sessions, args[0])
+				if err != nil {
+					return err
+				}
 			}
 			if err := refuseManagedFoldOverwrite(options.StoreDir, session.ID, options.Apply, options.Overwrite); err != nil {
 				return err
@@ -54,6 +66,17 @@ func newFoldCommand() *cobra.Command {
 				defer recordIndex.Close()
 				options.RecordIndex = recordIndex
 			}
+			// On a nearly full disk the default price, every source byte new,
+			// rejects folds that add little. Measure what this one adds first.
+			if options.Apply && options.NewBytesEstimate == 0 {
+				if info, err := os.Stat(session.RolloutPath); err == nil && foldSpaceIsTight(options.StoreDir, info.Size()) {
+					newBytes, err := dryRunFoldBytes(command.Context(), options.StoreDir, toFoldSession(session), options)
+					if err != nil {
+						return err
+					}
+					options.NewBytesEstimate = max(newBytes, 1)
+				}
+			}
 			result, err := fold.Fold(command.Context(), toFoldSession(session), options)
 			if err != nil {
 				return err
@@ -70,6 +93,7 @@ func newFoldCommand() *cobra.Command {
 	}
 	command.Flags().StringVar(&codexHome, "codex-home", "", "Codex home directory; defaults to CODEX_HOME or ~/.codex")
 	command.Flags().StringVar(&options.StoreDir, "store", "", "Fold store directory; defaults to <codex-home>/fold-store")
+	command.Flags().StringVar(&sourcePath, "path", "", "Fold this rollout file under <session-id> without looking the id up in Codex metadata")
 	command.Flags().BoolVar(&options.Apply, "apply", false, "Write objects and manifest; omitted means dry-run")
 	command.Flags().BoolVar(&options.Overwrite, "overwrite", false, "Replace an existing manifest after verification")
 	command.Flags().BoolVar(&options.RemoveSource, "remove-source", false, "Remove the source rollout after stored reconstruction verification")

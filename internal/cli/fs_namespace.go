@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -23,6 +24,8 @@ func newFSNamespaceCommand() *cobra.Command {
 	command.AddCommand(newFSNamespaceActivateCommand())
 	command.AddCommand(newFSNamespaceDeactivateCommand())
 	command.AddCommand(newFSNamespaceRecoverCommand())
+	command.AddCommand(newFSNamespaceBackfillCommand())
+	command.AddCommand(newFSNamespaceResolveCommand())
 	return command
 }
 
@@ -81,7 +84,7 @@ func newFSNamespaceActivateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := waitForCanonicalNamespaceActivation(command.Context(), options.Mount, options.NativeRoot, 30*time.Second); err != nil {
+			if err := waitForCanonicalNamespaceActivation(command.Context(), options.Home, options.Mount, options.NativeRoot, 30*time.Second); err != nil {
 				_, rollbackErr := sessionns.Deactivate(options)
 				return errors.Join(fmt.Errorf("wait for canonical namespace passthrough: %w", err), rollbackErr)
 			}
@@ -125,6 +128,11 @@ func newFSNamespaceDeactivateCommand() *cobra.Command {
 			}
 			result, err := sessionns.Deactivate(options)
 			if err != nil {
+				return err
+			}
+			// A later activation starts afresh; a leftover restore marker would
+			// keep enrollment paused forever.
+			if err := os.Remove(restoreMarkerPath(resolveFoldStore(options.Home, storeDir))); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 			return writeNamespaceResult(command, FSNamespaceResult{Result: result}, jsonOutput)

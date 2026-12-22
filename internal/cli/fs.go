@@ -21,6 +21,7 @@ import (
 
 	"github.com/samekind/codexfold/internal/cdc"
 	"github.com/samekind/codexfold/internal/codex"
+	"github.com/samekind/codexfold/internal/codexzstd"
 	"github.com/samekind/codexfold/internal/compat"
 	"github.com/samekind/codexfold/internal/enroll"
 	"github.com/samekind/codexfold/internal/fold"
@@ -28,9 +29,12 @@ import (
 	"github.com/samekind/codexfold/internal/fskitproto"
 	"github.com/samekind/codexfold/internal/fskitstatus"
 	"github.com/samekind/codexfold/internal/mountfs"
+	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/samekind/codexfold/internal/nsroots"
 	"github.com/samekind/codexfold/internal/pack"
 	"github.com/samekind/codexfold/internal/scan"
 	"github.com/samekind/codexfold/internal/service"
+	"github.com/samekind/codexfold/internal/sessionns"
 	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
@@ -121,6 +125,7 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSStatusCommand())
 	command.AddCommand(newFSDoctorCommand())
 	command.AddCommand(newFSValidateNativeCommand())
+	command.AddCommand(newFSNativeZstCommand())
 	command.AddCommand(newFSCompatibilityCommand())
 	command.AddCommand(newFSCompatibilityImportCommand())
 	command.AddCommand(newFSBenchmarkCommand())
@@ -128,6 +133,7 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSNativeSupervisorCommand())
 	command.AddCommand(newFSMigrateCommand())
 	command.AddCommand(newFSRollbackCommand())
+	command.AddCommand(newFSRestoreAllCommand())
 	command.AddCommand(newFSCompactCommand())
 	command.AddCommand(newFSRetireNativeCommand())
 	command.AddCommand(newFSRecoverCommand())
@@ -148,12 +154,19 @@ func newFSRetireNativeCommand() *cobra.Command {
 		Use:   "retire-native <session-id>",
 		Short: "Retire a canonical native snapshot after pack-only recovery proof",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(command *cobra.Command, args []string) error {
+		RunE: func(command *cobra.Command, args []string) (runErr error) {
 			home, err := codex.ResolveHome(codexHome)
 			if err != nil {
 				return err
 			}
 			store := resolveFoldStore(home, storeDir)
+			maintenance, err := storage.BeginMaintenance(command.Context(), store)
+			if err != nil {
+				return err
+			}
+			defer maintenance.Close()
+			defer func() { runErr = maintenance.YieldError(runErr) }()
+			command.SetContext(maintenance.Context())
 			state, err := nativeRetirementState(command.Context(), store, args[0])
 			if err != nil {
 				return err
@@ -290,6 +303,7 @@ func newFSValidateNativeCommand() *cobra.Command {
 	var codexHome string
 	var nativeRoot string
 	var auditAll bool
+	var repairDamaged bool
 	var jsonOutput bool
 	command := &cobra.Command{
 		Use:   "validate-native",
@@ -316,10 +330,19 @@ func newFSValidateNativeCommand() *cobra.Command {
 			} else {
 				filesystem := mountfs.NewCanonical()
 				filesystem.SetNativeRoot(root)
-				result.Report, err = filesystem.ValidateNativeWriterRollouts(command.Context())
-				if err != nil {
-					result.Healthy = false
-					result.Issues = []mountfs.NativePreflightIssue{{Message: err.Error()}}
+				if repairDamaged {
+					result.Report, err = filesystem.RepairNativeWriterRollouts(command.Context())
+					result.Issues = result.Report.Issues
+					result.Healthy = err == nil && len(result.Issues) == 0
+					if err != nil {
+						result.Issues = []mountfs.NativePreflightIssue{{Message: err.Error()}}
+					}
+				} else {
+					result.Report, err = filesystem.ValidateNativeWriterRollouts(command.Context())
+					if err != nil {
+						result.Healthy = false
+						result.Issues = []mountfs.NativePreflightIssue{{Message: err.Error()}}
+					}
 				}
 			}
 			if jsonOutput {
@@ -340,6 +363,7 @@ func newFSValidateNativeCommand() *cobra.Command {
 	command.Flags().StringVar(&codexHome, "codex-home", "", "Codex home directory; defaults to CODEX_HOME or ~/.codex")
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Native rollout root; defaults to <codex-home>/fold-native")
 	command.Flags().BoolVar(&auditAll, "audit-all", false, "Bypass the cache and report every invalid active rollout")
+	command.Flags().BoolVar(&repairDamaged, "repair", false, "Quarantine damaged records and rewrite the rollout; only while the filesystem service is stopped")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
 }
@@ -584,8 +608,11 @@ func newFSServeCommand() *cobra.Command {
 				}
 				nativeRoot = filepath.Clean(nativeRoot)
 			}
-			if frontend != "fuse" && frontend != "native-fskit" {
-				return errors.New("filesystem frontend must be fuse or native-fskit")
+			if frontend != "fuse" && frontend != "native-fskit" && frontend != "windows-proxy" && frontend != "windows-engine" {
+				return errors.New("filesystem frontend must be fuse, native-fskit, windows-proxy or windows-engine")
+			}
+			if strings.HasPrefix(frontend, "windows-") && runtime.GOOS != "windows" {
+				return errors.New("Windows engine frontends are available only on Windows")
 			}
 			if frontend == "native-fskit" {
 				if runtime.GOOS != "darwin" {
@@ -615,6 +642,26 @@ func newFSServeCommand() *cobra.Command {
 				if err := ensureFSServeStore(store); err != nil {
 					return err
 				}
+			}
+			if apply && canonicalNamespace {
+				if err := sessionns.UnlinkRetiredMount(home); err != nil {
+					return fmt.Errorf("prepare the mount point: %w", err)
+				}
+				go func() {
+					if err := sessionns.RemoveLegacyTriggers(home); err != nil {
+						_, _ = fmt.Fprintf(command.ErrOrStderr(), "remove CodexFold's old triggers from Codex's database: %v\n", err)
+					}
+				}()
+			}
+			if frontend == "windows-proxy" && apply {
+				return serveWindowsResidentHost(command, home, store, mount, foreground)
+			}
+			if frontend == "windows-engine" && apply {
+				stopEngine, err := prepareWindowsStorageEngine(command)
+				if err != nil {
+					return err
+				}
+				defer stopEngine()
 			}
 			states, _, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
 			if err != nil && !(errors.Is(err, os.ErrNotExist) && !apply) {
@@ -680,16 +727,32 @@ func newFSServeCommand() *cobra.Command {
 				defer closer.Close()
 			}
 			if canonicalNamespace {
-				for _, directory := range []string{"sessions", "archived_sessions"} {
+				for _, directory := range nsroots.Names() {
 					if err := os.MkdirAll(filepath.Join(nativeRoot, directory), 0o700); err != nil {
 						return err
 					}
 				}
 			}
 			filesystem := mountfs.New()
+			var nativeZstSource *nativezst.Source
 			if canonicalNamespace {
 				filesystem = mountfs.NewCanonical()
 				filesystem.SetNativeRoot(nativeRoot)
+				// Serve Codex .zst files folded into the store; a build that
+				// cannot re-encode them reports EIO, never their empty blocks.
+				nativeZstSource = nativezst.NewSource(store, storePacks{})
+				defer nativeZstSource.Close()
+				filesystem.SetNativeZstSource(nativeZstSource)
+				if err := filesystem.SetManagedStore(store); err != nil {
+					return fmt.Errorf("recover managed file names: %w", err)
+				}
+				if err := cleanupStaleEnrollments(filesystem, store); err != nil {
+					return fmt.Errorf("discard unpublished enrollments: %w", err)
+				}
+				// Checked under the namespace lock right before any background
+				// fold publishes, so nothing is folded once restore-all began.
+				filesystem.SetFoldPaused(func() bool { return restoreAllInProgress(store) })
+				filesystem.SetPreparedDiscard(func(id string) error { return discardEnrollmentArtifacts(store, id) })
 				filesystem.SetSessionDeletionPublisher(func(state vfs.SessionState, route string) error {
 					_, err := vfs.PublishSessionDeletion(store, state, route)
 					return err
@@ -704,9 +767,6 @@ func newFSServeCommand() *cobra.Command {
 				}
 				if err := filesystem.RecoverNativeAppendTransactions(); err != nil {
 					return fmt.Errorf("recover native append transactions: %w", err)
-				}
-				if _, err := filesystem.ValidateNativeWriterRollouts(command.Context()); err != nil {
-					return fmt.Errorf("validate native writer rollouts: %w", err)
 				}
 			}
 			// Session-load incidents are the only place a client I/O error can be
@@ -776,11 +836,19 @@ func newFSServeCommand() *cobra.Command {
 			known := make(map[string]uint64)
 			knownRoutes := make(map[string]string)
 			knownPacks := make(map[string]string)
+			pendingRecovery := make(map[string]bool)
+			recoveryRequested := make(chan struct{}, 1)
+			reloadGate := newManagedReloadGate(managedReloadSafetyInterval)
+			completedDeletions := map[string]vfs.SessionDeletion{}
 			lastStateIssueSignature := ""
 			lastReloadError := ""
+			lastDeletionCleanupError := ""
 			lastMissingKnownSignature := ""
 			var managedReportMu sync.Mutex
 			reportManagedReloadSafe := func(err error) {
+				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+					return
+				}
 				managedReportMu.Lock()
 				defer managedReportMu.Unlock()
 				reportManagedReload(command.ErrOrStderr(), err, &lastReloadError)
@@ -788,11 +856,14 @@ func newFSServeCommand() *cobra.Command {
 			managedStatusPath := ""
 			if frontend == "native-fskit" {
 				managedStatusPath = service.FSKitStatusPath(nativeFSKitResource, "managed")
+			} else if runtime.GOOS == "windows" {
+				managedStatusPath = filepath.Join(store, "fs", "status", "managed.json")
 			}
 			managedStatus := newManagedStatusReporterForStore(managedStatusPath, store, mount, nativeFSKitResource, func(err error) {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "write managed session status: %v\n", err)
 			})
 			defer func() { _ = managedStatus.Close(500 * time.Millisecond) }()
+			storage.PrepareReadReserve(store)
 			var loadMu sync.Mutex
 			inspectionCache := &vfs.StateInspectionCache{}
 			var managedObservationSequence uint64
@@ -801,7 +872,7 @@ func newFSServeCommand() *cobra.Command {
 				return managedObservationSequence
 			}
 			openState := func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
-				managed, resolver, err := openManagedSession(ctx, store, state)
+				managed, resolver, err := openManagedNamespaceSession(ctx, store, state)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -811,6 +882,7 @@ func newFSServeCommand() *cobra.Command {
 				delete(known, sessionID)
 				delete(knownRoutes, sessionID)
 				delete(knownPacks, sessionID)
+				delete(pendingRecovery, sessionID)
 				observation := managedReloadObservation{
 					Sequence:        nextManagedObservationSequence(),
 					Fatal:           fmt.Errorf("open managed session %s: %w", sessionID, err),
@@ -842,6 +914,13 @@ func newFSServeCommand() *cobra.Command {
 					if err == nil {
 						known[state.SessionID] = state.Generation
 						knownPacks[state.SessionID] = resolver.Generation()
+						// An exact read-only open still needs background recovery.
+						pendingRecovery[state.SessionID] = true
+						reloadGate.invalidate()
+						select {
+						case recoveryRequested <- struct{}{}:
+						default:
+						}
 					} else {
 						recordManagedLoaderFailure(sessionID, started, err)
 					}
@@ -912,17 +991,11 @@ func newFSServeCommand() *cobra.Command {
 				}
 				observation.StateIssues = initialIssues
 				observation.ManagedSessions = len(expectedManaged)
+				// Routes come from CodexFold's namespace (and, for legacy sessions
+				// until the backfill names them, their manifests), never from
+				// Codex's thread index. See fs_managed_routes.go.
 				var codexSessions []codex.Session
 				codexSnapshotLoaded := false
-				if len(deletions) != 0 || canonicalNamespace {
-					codexSessions, err = codex.LoadSessions(home)
-					if err != nil {
-						observation.Fatal = err
-						return observation
-					}
-					codexSnapshotLoaded = true
-				}
-				profileStep("codex-snapshot")
 				if canonicalNamespace && registryMissing {
 					bootstrapEntries, bootstrapErr := managedSessionRegistryBootstrapEntries(store, expectedManaged)
 					if bootstrapErr != nil {
@@ -941,20 +1014,24 @@ func newFSServeCommand() *cobra.Command {
 					mergeManagedSessionRegistryGenerations(expectedManaged, registry)
 					registryMissing = false
 				}
-				deleted, err := reconcileManagedSessionDeletionSet(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks)
+				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions)
 				if err != nil {
 					observation.Fatal = err
 					return observation
 				}
+				observation.CleanupError = cleanupErr
+				// A deletion waiting for a reader is retried on the next pass.
+				observation.Pending = deletionReplay.Unfinished != 0
+				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
 				for sessionID := range deleted {
 					delete(expectedManaged, sessionID)
 					registryRemovals[sessionID] = struct{}{}
 				}
 				states, issues := initialStates, initialIssues
-				if len(deleted) != 0 {
+				if deletionReplay.Replayed != 0 {
 					// Deletion replay can retire state after the first observation.
-					// Without a deletion, this second full namespace walk is
-					// redundant; the final fence still re-discovers fresh state.
+					// Without a replayed deletion, this second full namespace walk
+					// is redundant; the final fence still re-discovers fresh state.
 					states, issues, err = inspectionCache.Discover(store)
 					if err != nil {
 						observation.Fatal = err
@@ -993,7 +1070,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 				}
 				if canonicalNamespace && !codexSnapshotLoaded && (len(states) != 0 || len(issues) != 0) {
-					codexSessions, err = codex.LoadSessions(home)
+					codexSessions, err = managedRouteSessionsWithIssues(home, mount, store, states, issues)
 					if err != nil {
 						observation.Fatal = err
 						return observation
@@ -1023,8 +1100,13 @@ func newFSServeCommand() *cobra.Command {
 						observation.Fatal = errors.New("interrupted canonical migration recovery requires a complete Codex metadata snapshot")
 						return observation
 					}
+					migrationSessions, migrationErr := migrationRouteSessions(home, mount, store, states)
+					if migrationErr != nil {
+						observation.Fatal = errors.Join(observation.Fatal, migrationErr)
+						return observation
+					}
 					retiredSessions, recoveryErr := recoverInterruptedCanonicalMigrationsWithOwnerHandoff(
-						home, store, nativeRoot, states, codexSessions,
+						home, store, nativeRoot, states, migrationSessions,
 						func(sessionID string, expectedRoute string, commit func() error) error {
 							return detachCompletedManagedSession(filesystem, sessionID, expectedRoute, known, knownRoutes, knownPacks, commit)
 						},
@@ -1052,14 +1134,6 @@ func newFSServeCommand() *cobra.Command {
 					return observation
 				}
 				if len(missingManifests) != 0 {
-					if !codexSnapshotLoaded {
-						codexSessions, err = codex.LoadSessions(home)
-						if err != nil {
-							observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("automatic managed manifest recovery requires a complete Codex metadata snapshot: %w", err))
-							return observation
-						}
-						codexSnapshotLoaded = true
-					}
 					if _, err := pack.RepairCurrentManifests(store); err != nil {
 						observation.Fatal = fmt.Errorf("repair missing managed manifests: %w", err)
 						return observation
@@ -1082,33 +1156,47 @@ func newFSServeCommand() *cobra.Command {
 				}
 				observation.StateIssues = issues
 				reportManagedStateIssues(command.ErrOrStderr(), issues, &lastStateIssueSignature)
-				if canonicalNamespace {
-					// Recovery and repair can outlive a SQLite route change. Refresh at
-					// the final publication boundary so stale metadata never authorizes a
-					// Move, Upsert, retirement acknowledgement, or owner switch.
-					ids := make([]string, 0, len(states))
-					for _, state := range states {
-						ids = append(ids, state.SessionID)
+				if canonicalNamespace && !filesystem.ManagedNamespaceSnapshot().Complete {
+					// Recovery above ran first: a name would stop interrupted
+					// migration recovery from ever applying to that session.
+					registered := make([]string, 0, len(expectedManaged))
+					for id := range expectedManaged {
+						registered = append(registered, id)
 					}
-					codexSessions, err = codex.LoadSessionsByID(home, ids)
-					if err != nil {
-						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("refresh Codex metadata before managed route publication: %w", err))
+					plan := planRouteBackfill(home, mount, store, nativeRoot, filesystem.ManagedNamespaceSnapshot(), states, routeBackfillExtras{Issues: issues, Registered: registered})
+					if err := applyRouteBackfill(filesystem, plan); err != nil {
+						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("name legacy managed routes: %w", err))
 						return observation
 					}
-					codexSnapshotLoaded = true
+					reportRouteBackfill(command.ErrOrStderr(), plan)
 				}
-				profileStep("manifest-repair-and-route-refresh")
+				if canonicalNamespace {
+					// Finish an interrupted retirement or purge: a named entry
+					// whose object no longer exists must not keep claiming its path.
+					if err := filesystem.ForgetNamesWithoutState(func(id string, hidden bool) bool {
+						_, registered := expectedManaged[id]
+						return managedObjectGone(store, id, hidden, registered)
+					}); err != nil {
+						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("forget routes of retired managed sessions: %w", err))
+						return observation
+					}
+				}
+				profileStep("manifest-repair-and-route-backfill")
 				currentPack, err := currentPackForStates(store, states)
 				if err != nil {
 					observation.Fatal = err
 					return observation
 				}
 				routes := make(map[string]string)
+				unresolvedRoutes := make(map[string]struct{})
 				if canonicalNamespace {
-					routes, err = canonicalSessionRoutes(home, mount, store, states, codexSessions)
-					if err != nil {
-						observation.Fatal = err
-						return observation
+					snapshot := filesystem.ManagedNamespaceSnapshot()
+					for _, state := range states {
+						if route, named := snapshot.Routes[state.SessionID]; named {
+							routes[state.SessionID] = route
+						} else if _, unresolved := snapshot.Unresolved[state.SessionID]; unresolved {
+							unresolvedRoutes[state.SessionID] = struct{}{}
+						}
 					}
 				}
 				profileStep("pack-and-routes")
@@ -1116,6 +1204,9 @@ func newFSServeCommand() *cobra.Command {
 				if canonicalNamespace && len(known) == 0 && len(states) >= 64 {
 					prepared = prepareManagedOpens(ctx, states, func(state vfs.SessionState) bool {
 						if _, exists := routes[state.SessionID]; !exists {
+							return false
+						}
+						if routes[state.SessionID] == "" {
 							return false
 						}
 						_, retiring, err := readRetirementRequest(store, state.SessionID)
@@ -1135,7 +1226,44 @@ func newFSServeCommand() *cobra.Command {
 								return prepared[index].take(current, openState)
 							}
 						}
+						if _, unresolved := unresolvedRoutes[state.SessionID]; unresolved {
+							// No provable route: never mounted, and an owner left
+							// from before the upgrade must not keep shadowing a
+							// native file. The state itself is kept untouched.
+							if _, mounted := known[state.SessionID]; mounted {
+								if err := filesystem.RemoveSession(state.SessionID); err != nil && !errors.Is(err, os.ErrNotExist) {
+									observation.Fatal = err
+									return observation
+								}
+								delete(known, state.SessionID)
+								delete(knownRoutes, state.SessionID)
+								delete(knownPacks, state.SessionID)
+							}
+							continue
+						}
 						route, exists := routes[state.SessionID]
+						if exists && route == "" {
+							continue
+						}
+						// A request that cannot be read stops this round: the
+						// retirement step reads it again, and an answer that
+						// changed in between must not let the session be
+						// published over a native file without the check below.
+						_, pendingRetirement, requestErr := readRetirementRequest(store, state.SessionID)
+						if requestErr != nil {
+							observation.Fatal = requestErr
+							return observation
+						}
+						if _, mounted := known[state.SessionID]; exists && !mounted && !pendingRetirement {
+							// First mount of this entry: never shadow a native file
+							// that appeared after its route was published.
+							if demoted, err := filesystem.DemoteIfShadowing(state.SessionID); err != nil {
+								observation.Fatal = err
+								return observation
+							} else if demoted {
+								continue
+							}
+						}
 						if !exists {
 							missingRoutes = append(missingRoutes, state.SessionID)
 						}
@@ -1147,6 +1275,7 @@ func newFSServeCommand() *cobra.Command {
 							return observation
 						}
 						if handled {
+							observation.Pending = true
 							continue
 						}
 						if !exists {
@@ -1156,7 +1285,7 @@ func newFSServeCommand() *cobra.Command {
 							continue
 						}
 						generation, generationKnown := known[state.SessionID]
-						if generationKnown && generation == state.Generation && knownPacks[state.SessionID] == currentPack {
+						if !pendingRecovery[state.SessionID] && generationKnown && generation == state.Generation && knownPacks[state.SessionID] == currentPack {
 							if knownRoutes[state.SessionID] == route {
 								continue
 							}
@@ -1177,9 +1306,10 @@ func newFSServeCommand() *cobra.Command {
 							return observation
 						}
 						upsertTime += time.Since(stepStarted)
+						delete(pendingRecovery, state.SessionID)
 						continue
 					}
-					if known[state.SessionID] == state.Generation && knownPacks[state.SessionID] == currentPack {
+					if !pendingRecovery[state.SessionID] && known[state.SessionID] == state.Generation && knownPacks[state.SessionID] == currentPack {
 						continue
 					}
 					managed, resolver, err := openState(state)
@@ -1193,6 +1323,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 					known[state.SessionID] = managed.State().Generation
 					knownPacks[state.SessionID] = resolver.Generation()
+					delete(pendingRecovery, state.SessionID)
 				}
 				if profileStartup {
 					_, _ = fmt.Fprintf(command.ErrOrStderr(), "startup-profile loop retirement_sync=%s upsert=%s open=%s attach=%s ack=%s states=%d\n", retirementSyncTime, upsertTime, upsertProfile.Open, upsertProfile.Attach, upsertProfile.Ack, len(states))
@@ -1200,7 +1331,7 @@ func newFSServeCommand() *cobra.Command {
 				profileStep("state-publication")
 				if canonicalNamespace {
 					publishedStates := states
-					finalSnapshot, registryErr := publishManagedSessionRegistryAtFinalFence(store, known, registryRemovals)
+					finalSnapshot, registryErr := publishManagedSessionRegistryAtFinalFence(store, known, registryRemovals, filesystem.ManagedNamespaceSnapshot)
 					if registryErr != nil {
 						observation.Fatal = fmt.Errorf("publish durable managed session registry: %w", registryErr)
 						return observation
@@ -1221,12 +1352,15 @@ func newFSServeCommand() *cobra.Command {
 				observation.MissingState = missingManagedSessionIDs(expectedManaged, seen)
 				observation.MissingRoute = missingRoutes
 				observation.ManagedSessions = retainedManagedSessionCount(expectedManaged, seen)
+				observation.Pending = observation.Pending || len(pendingRecovery) != 0
 				reportMissingKnownSessions(command.ErrOrStderr(), expectedManaged, seen, &lastMissingKnownSignature)
 				return observation
 			}
 			load := func() error {
 				loadMu.Lock()
 				defer loadMu.Unlock()
+				startedAt := time.Now()
+				fingerprint, fingerprintErr := managedReloadFingerprintOf(store, filesystem.NamespaceVersion())
 				var observation managedReloadObservation
 				for attempt := 0; attempt < 3; attempt++ {
 					observation = reloadLocked()
@@ -1234,9 +1368,23 @@ func newFSServeCommand() *cobra.Command {
 						break
 					}
 				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				reloadGate.finish(fingerprint, startedAt, canonicalNamespace && fingerprintErr == nil &&
+					observation.Err() == nil && observation.CleanupError == nil && !observation.NeedsReload && !observation.Pending)
 				managedStatus.Observe(observation)
 				return observation.Err()
 			}
+			// The periodic reload only runs a full pass when something it reads
+			// changed; see managedReloadGate.
+			periodicLoad := func() error {
+				if fingerprint, err := managedReloadFingerprintOf(store, filesystem.NamespaceVersion()); err == nil && reloadGate.skip(fingerprint) {
+					return nil
+				}
+				return load()
+			}
+			startRequestedStartupCPUProfile(ctx, filepath.Join(store, "service", "logs"), command.ErrOrStderr())
 			initialManagedReloadErr := load()
 			reportManagedReloadSafe(initialManagedReloadErr)
 			managedHeartbeatDone := startManagedStatusHeartbeat(ctx, managedStatus, time.Second)
@@ -1246,45 +1394,86 @@ func newFSServeCommand() *cobra.Command {
 					return storage.StorageGCResult{}, false, ctx.Err()
 				case <-enrollmentReady:
 				}
+				// The pass verifies every packed session before it may remove
+				// an old pack generation, which takes minutes of several cores.
+				// Right after a login or restart that is exactly when Codex and
+				// other readers load their sessions through the mount, so the
+				// old generation waits until they are done.
+				select {
+				case <-ctx.Done():
+					return storage.StorageGCResult{}, false, ctx.Err()
+				case <-time.After(startupStorageMaintenanceDelay):
+				}
 				return startupStorageGC(ctx, store)
 			})
 			var storageStatusDone <-chan struct{}
 			var activityCounter *mountfs.IOActivityCounter
-			if frontend == "native-fskit" {
+			if frontend == "native-fskit" || runtime.GOOS == "windows" {
+				storageStatusPath := service.FSKitStatusPath(nativeFSKitResource, "storage")
+				if runtime.GOOS == "windows" {
+					storageStatusPath = filepath.Join(store, "fs", "status", "storage.json")
+				}
+				storageScan := storage.Scan
+				if canonicalNamespace {
+					storageScan = withNativeFootprint(nativeRoot, storage.Scan)
+				}
 				storageStatusDone = startStorageStatusReporter(
 					ctx,
 					command.ErrOrStderr(),
 					store,
-					service.FSKitStatusPath(nativeFSKitResource, "storage"),
+					storageStatusPath,
 					10*time.Minute,
 					storageMaintenanceDone,
 					storageStatusRefresh,
-					storage.Scan,
+					storageScan,
 					fskitstatus.Write,
 				)
 				activityCounter = &mountfs.IOActivityCounter{}
 			}
 			runtimeMemoryMaintenanceDone := startRuntimeMemoryMaintenance(ctx, filesystem)
+			startDiagnosticProfiles(ctx, filepath.Join(store, "service", "logs"), command.ErrOrStderr())
+			namespaceMaintenanceDone := startNamespaceRetirement(ctx, filesystem, store, func() bool {
+				return namespaceFoldingEnabled(flags, enrollmentInterval, runtime.GOOS == "windows")
+			}, command.ErrOrStderr())
+			var enrollmentRequestsDone <-chan struct{}
+			if canonicalNamespace {
+				enrollmentRequestsDone = startEnrollmentRequests(ctx, filesystem, home, store, command.ErrOrStderr())
+			}
+			var nativeZstDone <-chan struct{}
+			if nativeZstSource != nil && codexzstd.Supported() {
+				nativeZstDone = startNativeZstFolding(ctx, filesystem, nativeZstSource, store, func() bool {
+					return namespaceFoldingEnabled(flags, enrollmentInterval, false)
+				}, func() {
+					select {
+					case storageStatusRefresh <- struct{}{}:
+					default:
+					}
+				}, command.ErrOrStderr())
+			}
 			watcherDone := make(chan struct{})
 			go func() {
 				defer close(watcherDone)
-				runManagedReloadLoopAfterInitial(ctx, time.Second, 10*time.Second, initialManagedReloadErr, load, func(err error) {
+				runManagedReloadLoopAfterInitial(ctx, time.Second, 10*time.Second, initialManagedReloadErr, recoveryRequested, periodicLoad, func(err error) {
 					reportManagedReloadSafe(err)
 				})
 			}()
 			var mountErr error
-			if frontend == "native-fskit" {
+			if frontend == "windows-engine" {
+				mountErr = serveWindowsStorageEngine(ctx, command, filesystem, startEnrollment)
+			} else if frontend == "native-fskit" {
 				mountErr = mountfs.ServeNativeFSKit(ctx, filesystem, mountfs.NativeFSKitServerOptions{
 					SocketPath: nativeFSKitSocket, ResourcePath: nativeFSKitResource,
 					StatusPath: service.FSKitStatusPath(nativeFSKitResource, "daemon"), MountPoint: mount,
-					Recorder:                   operationRecorder,
-					Activity:                   activityCounter,
-					PrewarmSharedMemoryWindows: 4,
-					OnReady:                    startEnrollment,
+					Recorder:            operationRecorder,
+					StallDiagnosticPath: filepath.Join(store, "service", "logs", "blocked-io.txt"),
+					Activity:            activityCounter,
+					OnReady:             startEnrollment,
 				})
 			} else {
+				stopStatus := startPlatformDaemonStatus(ctx, store, mount, activityCounter, command.ErrOrStderr())
 				startEnrollment()
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder})
+				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, NamespaceRoot: home, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: activityCounter})
+				stopStatus()
 			}
 			cancel()
 			<-managedHeartbeatDone
@@ -1294,6 +1483,13 @@ func newFSServeCommand() *cobra.Command {
 				<-storageStatusDone
 			}
 			<-runtimeMemoryMaintenanceDone
+			<-namespaceMaintenanceDone
+			if enrollmentRequestsDone != nil {
+				<-enrollmentRequestsDone
+			}
+			if nativeZstDone != nil {
+				<-nativeZstDone
+			}
 			<-enrollmentDone
 			var nativeWatcherErr error
 			if nativeWatcherDone != nil {
@@ -1303,6 +1499,9 @@ func newFSServeCommand() *cobra.Command {
 				}
 			}
 			sessionCloseErr := filesystem.CloseSessions()
+			if frontend == "windows-engine" && errors.Is(mountErr, context.Canceled) {
+				mountErr = nil
+			}
 			return errors.Join(mountErr, nativeWatcherErr, sessionCloseErr)
 		},
 	}
@@ -1313,7 +1512,7 @@ func newFSServeCommand() *cobra.Command {
 	command.Flags().BoolVar(&foreground, "foreground", true, "Keep the FUSE host in the foreground")
 	command.Flags().BoolVar(&canonicalNamespace, "canonical-namespace", false, "Expose sessions and archived_sessions as a shared virtual namespace")
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Backing root for unmanaged canonical session files")
-	command.Flags().StringVar(&frontend, "frontend", "fuse", "Filesystem frontend: fuse or native-fskit")
+	command.Flags().StringVar(&frontend, "frontend", "fuse", "Filesystem frontend: fuse, native-fskit, windows-proxy or windows-engine")
 	command.Flags().StringVar(&nativeFSKitSocket, "fskit-socket", "", "Native FSKit daemon Unix socket; defaults to a short per-home path in /private/tmp")
 	command.Flags().StringVar(&nativeFSKitResource, "fskit-resource", "", "Native FSKit resource; defaults to the security-scoped <store>/fs/native-fskit directory")
 	command.Flags().StringVar(&operationTracePath, "operation-trace", "", "Absolute path for sanitized FUSE operation names")
@@ -1434,7 +1633,8 @@ func reconcileManagedSessionDeletions(
 	if err != nil {
 		return nil, err
 	}
-	return reconcileManagedSessionDeletionSet(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks)
+	deleted, detachErr, cleanupErr := reconcileManagedSessionDeletionSet(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks)
+	return deleted, errors.Join(detachErr, cleanupErr)
 }
 
 func reconcileManagedSessionDeletionSet(
@@ -1445,27 +1645,93 @@ func reconcileManagedSessionDeletionSet(
 	known map[string]uint64,
 	knownRoutes map[string]string,
 	knownPacks map[string]string,
-) (map[string]struct{}, error) {
-	deleted := deletedSessionIDs(deletions)
-	var replayErrors []error
+) (map[string]struct{}, error, error) {
+	deleted, detachErr, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, nil)
+	return deleted, detachErr, cleanupErr
+}
+
+// reconcileManagedSessionDeletionSetRemembering replays every deletion, except
+// that a deletion this process already saw purged is not replayed again while
+// its tombstone is unchanged: replaying a complete purge only re-proves it,
+// and each proof locks, reads and hashes the deletion's files. completed maps
+// session IDs to the tombstones seen purged and is updated in place; nil
+// replays every deletion. replay counts the deletions that were replayed,
+// which are the only ones that can have moved session state, and those that
+// are not purged yet, which a later pass must replay again.
+func reconcileManagedSessionDeletionSetRemembering(
+	store string,
+	filesystem *mountfs.Filesystem,
+	canonicalNamespace bool,
+	deletions []vfs.SessionDeletion,
+	known map[string]uint64,
+	knownRoutes map[string]string,
+	knownPacks map[string]string,
+	completed map[string]vfs.SessionDeletion,
+) (deleted map[string]struct{}, detachErr error, cleanupErr error, replay managedDeletionReplay) {
+	deleted = deletedSessionIDs(deletions)
+	for sessionID := range completed {
+		if _, exists := deleted[sessionID]; !exists {
+			delete(completed, sessionID)
+		}
+	}
+	var detachErrors, cleanupErrors []error
 	for _, deletion := range deletions {
 		if err := filesystem.RemoveSession(deletion.SessionID); err != nil && !errors.Is(err, os.ErrNotExist) {
-			replayErrors = append(replayErrors, fmt.Errorf("detach deleted managed session %s: %w", deletion.SessionID, err))
+			detachErrors = append(detachErrors, fmt.Errorf("detach deleted managed session %s: %w", deletion.SessionID, err))
 		}
 		delete(known, deletion.SessionID)
 		delete(knownRoutes, deletion.SessionID)
 		delete(knownPacks, deletion.SessionID)
 		if canonicalNamespace {
 			if err := filesystem.HideDeletedSessionAt(deletion.SessionID, deletion.Route); err != nil {
-				replayErrors = append(replayErrors, err)
+				detachErrors = append(detachErrors, err)
 				continue
 			}
 		}
-		if _, err := vfs.AdvanceSessionDeletion(store, deletion); err != nil && !errors.Is(err, vfs.ErrSessionDeletionBusy) {
-			replayErrors = append(replayErrors, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err))
+		if previous, seen := completed[deletion.SessionID]; seen && previous == deletion {
+			continue
+		}
+		delete(completed, deletion.SessionID)
+		replay.Replayed++
+		purged, err := vfs.AdvanceSessionDeletion(store, deletion)
+		if !purged || err != nil {
+			replay.Unfinished++
+		}
+		if err != nil && !errors.Is(err, vfs.ErrSessionDeletionBusy) {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err))
+		}
+		if purged && err == nil {
+			// The tombstone keeps hiding the path; the namespace no longer needs
+			// an entry for an object that no longer exists.
+			if err := filesystem.ForgetManagedName(deletion.SessionID); err != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("forget purged managed session %s: %w", deletion.SessionID, err))
+			} else if completed != nil {
+				completed[deletion.SessionID] = deletion
+			}
 		}
 	}
-	return deleted, errors.Join(replayErrors...)
+	return deleted, errors.Join(detachErrors...), errors.Join(cleanupErrors...), replay
+}
+
+type managedDeletionReplay struct {
+	Replayed   int
+	Unfinished int
+}
+
+func reportManagedDeletionCleanup(writer io.Writer, err error, previous *string) {
+	current := ""
+	if err != nil {
+		current = err.Error()
+	}
+	if current == *previous {
+		return
+	}
+	if current == "" {
+		_, _ = fmt.Fprintln(writer, "managed session deletion cleanup recovered")
+	} else {
+		_, _ = fmt.Fprintf(writer, "managed session deletion cleanup deferred; unrelated sessions continue to refresh: %v\n", err)
+	}
+	*previous = current
 }
 
 func reportManagedStateIssues(writer io.Writer, issues []vfs.SessionStateIssue, previous *string) {
@@ -1604,19 +1870,19 @@ func startManagedStatusHeartbeat(ctx context.Context, reporter *managedStatusRep
 func runManagedReloadLoop(ctx context.Context, minimumDelay time.Duration, maximumDelay time.Duration, load func() error, report func(error)) {
 	delayState := newManagedReloadDelayState(minimumDelay, maximumDelay, managedRecoveryDeadline)
 	delay := delayState.minimumDelay
-	runManagedReloadLoopWithDelay(ctx, delayState, delay, load, report)
+	runManagedReloadLoopWithDelay(ctx, delayState, delay, nil, load, report)
 }
 
-func runManagedReloadLoopAfterInitial(ctx context.Context, minimumDelay time.Duration, maximumDelay time.Duration, initialErr error, load func() error, report func(error)) {
+func runManagedReloadLoopAfterInitial(ctx context.Context, minimumDelay time.Duration, maximumDelay time.Duration, initialErr error, wake <-chan struct{}, load func() error, report func(error)) {
 	delayState := newManagedReloadDelayState(minimumDelay, maximumDelay, managedRecoveryDeadline)
 	// The synchronous startup load has already observed current state. A
 	// healthy backend can wait for the normal poll; a failed load must retry
 	// promptly so the ten-second incident deadline remains meaningful.
 	delay := delayState.next(initialErr, time.Now())
-	runManagedReloadLoopWithDelay(ctx, delayState, delay, load, report)
+	runManagedReloadLoopWithDelay(ctx, delayState, delay, wake, load, report)
 }
 
-func runManagedReloadLoopWithDelay(ctx context.Context, delayState managedReloadDelayState, delay time.Duration, load func() error, report func(error)) {
+func runManagedReloadLoopWithDelay(ctx context.Context, delayState managedReloadDelayState, delay time.Duration, wake <-chan struct{}, load func() error, report func(error)) {
 	for {
 		timer := time.NewTimer(delay)
 		select {
@@ -1626,8 +1892,13 @@ func runManagedReloadLoopWithDelay(ctx context.Context, delayState managedReload
 			}
 			return
 		case <-timer.C:
+		case <-wake:
+			timer.Stop()
 		}
 		err := load()
+		if ctx.Err() != nil {
+			return
+		}
 		report(err)
 		delay = delayState.next(err, time.Now())
 	}
@@ -1640,7 +1911,7 @@ func defaultNativeFSKitSocket(home string, resourcePath string) string {
 	digest := sha256.Sum256([]byte(filepath.Clean(home)))
 	userHome, err := os.UserHomeDir()
 	if err == nil && runtime.GOOS == "darwin" {
-		return filepath.Join(userHome, "Library", "Containers", "vip.jstar.codexfold.fskitprofileprobe.module", "Data", "tmp", fmt.Sprintf("cf-%s.sock", hex.EncodeToString(digest[:4])))
+		return filepath.Join(userHome, "Library", "Containers", service.FSKitModuleIdentifier, "Data", "tmp", fmt.Sprintf("cf-%s.sock", hex.EncodeToString(digest[:4])))
 	}
 	return filepath.Join("/private/tmp", fmt.Sprintf("codexfold-fskit-%d-%s.sock", os.Getuid(), hex.EncodeToString(digest[:4])))
 }
@@ -1813,6 +2084,11 @@ func syncCanonicalRetirementWithFinalFenceHook(
 	delete(known, state.SessionID)
 	delete(knownRoutes, state.SessionID)
 	delete(knownPacks, state.SessionID)
+	// Retired to a native file: the path is native again, so the namespace must
+	// not keep claiming it (that would block re-enrollment of the native file).
+	if err := filesystem.ForgetManagedName(state.SessionID); err != nil {
+		return true, fmt.Errorf("forget retired managed session %s: %w", state.SessionID, err)
+	}
 	return true, nil
 }
 
@@ -1875,10 +2151,9 @@ func newFSMigrateCommand() *cobra.Command {
 					return err
 				}
 			}
-			if _, err := mountfs.ValidateNativeRollout(command.Context(), sourcePath); err != nil {
-				return fmt.Errorf("native rollout is not eligible for transparent routing: %w", err)
-			}
-			shadow, err := fsctl.Shadow(command.Context(), sourcePath, view, fsctl.ShadowOptions{RandomReads: 10000, Seed: 1})
+			// Shadow compares every byte and re-hashes the source afterwards.
+			// Random-access stress belongs in filesystem tests, not every cutover.
+			shadow, err := fsctl.Shadow(command.Context(), sourcePath, view, fsctl.ShadowOptions{})
 			if err != nil {
 				return err
 			}
@@ -1899,9 +2174,10 @@ func newFSMigrateCommand() *cobra.Command {
 				if currentNative.Bytes != native.Bytes || currentNative.SHA256 != native.SHA256 {
 					return errors.New("native session changed during writer probe; migration was not applied")
 				}
-				if err := requireStorageHealth(command.Context(), store); err != nil {
-					return err
-				}
+				// This session has a complete byte-for-byte shadow proof above.
+				// Its native snapshot remains until retirement proves pack-only
+				// recovery. Auditing the whole store here repeats that work for
+				// every session in a batch without strengthening this cutover.
 				if compatibilityCanary {
 					userHome, err := os.UserHomeDir()
 					if err != nil {
@@ -1925,6 +2201,14 @@ func newFSMigrateCommand() *cobra.Command {
 				canonicalSource := ""
 				canonicalRoute := ""
 				if canonicalNamespace {
+					// The daemon routes only files its namespace names, and only
+					// enrollment names new files; a state created here would never
+					// be mounted once a daemon has used this store.
+					if _, err := os.Lstat(filepath.Join(store, "fs", "namespace.json")); err == nil {
+						return errors.New("canonical migration is done by enrollment (`fs enroll apply`) on a store the daemon manages")
+					} else if !errors.Is(err, os.ErrNotExist) {
+						return err
+					}
 					if _, err := os.Stat(filepath.Join(store, "fs", "sessions", session.ID, "state.json")); err == nil {
 						return errors.New("session is already managed")
 					} else if !errors.Is(err, os.ErrNotExist) {
@@ -2065,16 +2349,27 @@ func newFSRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sessions, err := codex.LoadSessions(home)
-			if err != nil {
-				return err
-			}
-			current, err := findSession(sessions, args[0])
-			if err != nil {
-				return err
+			mount := defaultMountPoint(home, mountPoint)
+			var current codex.Session
+			if canonicalNamespace {
+				// The route is CodexFold's own record: this works for files
+				// Codex does not list (continuations, backups, file-* ids).
+				route, err := managedRouteOf(home, mount, store, state.SessionID)
+				if err != nil {
+					return fmt.Errorf("managed session %s has no visible route (hidden, unresolved or unknown): %w", state.SessionID, err)
+				}
+				current = codex.Session{ID: state.SessionID, RolloutPath: homeRolloutPath(home, route)}
+			} else {
+				sessions, err := codex.LoadSessions(home)
+				if err != nil {
+					return err
+				}
+				current, err = findSession(sessions, args[0])
+				if err != nil {
+					return err
+				}
 			}
 			currentNativeFallback := !canonicalNamespace && isGeneratedNativeFallbackPath(current.RolloutPath, store, state.SessionID)
-			mount := defaultMountPoint(home, mountPoint)
 			if canonicalNamespace {
 				if nativeRoot == "" {
 					nativeRoot = filepath.Join(home, "fold-native")
@@ -2085,6 +2380,19 @@ func newFSRollbackCommand() *cobra.Command {
 				}
 				if targetPath != "" && filepath.Clean(targetPath) != filepath.Clean(canonicalTarget) {
 					return errors.New("canonical rollback target must remain inside the retained native namespace")
+				}
+				// Never overwrite a native file that is not this session's: it
+				// would be some other file Codex wrote at the same path, or one
+				// Codex appended to after an earlier attempt of this rollback.
+				if _, pending, requestErr := readRetirementRequest(store, state.SessionID); requestErr != nil {
+					return requestErr
+				} else if pending {
+					return errors.New("a rollback of this session is already pending; the running daemon completes it (check `fs status`), nothing needs to be redone")
+				}
+				if _, err := os.Lstat(canonicalTarget); err == nil {
+					return fmt.Errorf("a native file already exists at %s; refusing to overwrite it (if a cleanup is pending, retry in a moment)", canonicalTarget)
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
 				}
 				targetPath = canonicalTarget
 			} else if targetPath == "" {
@@ -2262,16 +2570,12 @@ func newFSRollbackCommand() *cobra.Command {
 						}
 						closeDeletionLock()
 						if restored.Generation != 0 && len(restoreErrors) == 0 {
-							freshSessions, freshErr := codex.LoadSessions(home)
+							freshRouteRecord, freshErr := managedRouteOf(home, mount, store, state.SessionID)
 							if freshErr != nil {
 								restoreErrors = append(restoreErrors, freshErr)
 								return errors.Join(append([]error{cause}, restoreErrors...)...)
 							}
-							freshSession, freshErr := findSession(freshSessions, state.SessionID)
-							if freshErr != nil {
-								restoreErrors = append(restoreErrors, freshErr)
-								return errors.Join(append([]error{cause}, restoreErrors...)...)
-							}
+							freshSession := codex.Session{ID: state.SessionID, RolloutPath: homeRolloutPath(home, freshRouteRecord)}
 							freshRoute, freshErr := canonicalNamespaceRoute(home, mount, freshSession.RolloutPath)
 							if freshErr != nil {
 								restoreErrors = append(restoreErrors, freshErr)
@@ -2300,18 +2604,13 @@ func newFSRollbackCommand() *cobra.Command {
 					if err != nil {
 						return fmt.Errorf("canonical retirement is committed and pending daemon completion: %w", err)
 					}
-					freshSessions, err := codex.LoadSessions(home)
-					if err != nil {
-						return fmt.Errorf("refresh Codex route after canonical retirement: %w", err)
+					// The retired file is native again at the same route.
+					mountedTarget, routeErr := canonicalMountRoute(home, mount, current.RolloutPath)
+					if routeErr != nil {
+						return routeErr
 					}
-					if freshSession, findErr := findSession(freshSessions, state.SessionID); findErr == nil {
-						freshMountedTarget, routeErr := canonicalMountRoute(home, mount, freshSession.RolloutPath)
-						if routeErr != nil {
-							return routeErr
-						}
-						if _, err := waitForTargetPrefix(command.Context(), freshMountedTarget, target, mountWait); err != nil {
-							return fmt.Errorf("canonical retirement committed but current mounted route failed prefix verification: %w", err)
-						}
+					if _, err := waitForTargetPrefix(command.Context(), mountedTarget, target, mountWait); err != nil {
+						return fmt.Errorf("canonical retirement committed but the mounted native file failed prefix verification: %w", err)
 					}
 					result.RetiredState = retiredState
 				} else {
@@ -2543,7 +2842,11 @@ func newFSRecoverCommand() *cobra.Command {
 
 func recoverInterruptedCanonicalMigration(home string, store string, nativeRoot string, state vfs.SessionState) (recovered bool, resultErr error) {
 	return recoverInterruptedCanonicalMigrationWithSessionLoader(home, store, nativeRoot, state, func() ([]codex.Session, error) {
-		return codex.LoadSessions(home)
+		states, _, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
+		if err != nil {
+			return nil, err
+		}
+		return migrationRouteSessions(home, defaultMountPoint(home, ""), store, states)
 	}, nil)
 }
 
@@ -2579,6 +2882,9 @@ func detachCompletedManagedSession(filesystem *mountfs.Filesystem, sessionID str
 	delete(known, sessionID)
 	delete(knownRoutes, sessionID)
 	delete(knownPacks, sessionID)
+	if err := filesystem.ForgetManagedName(sessionID); err != nil {
+		return fmt.Errorf("forget detached managed session %s: %w", sessionID, err)
+	}
 	return nil
 }
 
@@ -2612,6 +2918,21 @@ func recoverInterruptedCanonicalMigrationWithOptions(
 	// state replacement is picked up by the next discovery/final fence.
 	retainedPath := filepath.Join(store, "fs", "snapshots", state.SessionID, "native.jsonl")
 	if filepath.Clean(state.NativeSnapshot.Path) != filepath.Clean(retainedPath) {
+		return false, nil
+	}
+	// Explicit filesystem names (backups and replacement inodes) are not
+	// interrupted SQLite migrations. Their durable namespace is authoritative.
+	// Only legacy states the namespace has not named yet can be interrupted
+	// migrations; current enrollment never removes a native file before the
+	// namespace publishes its route.
+	snapshot, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
+	if err != nil {
+		return false, err
+	}
+	if _, named := snapshot.Routes[state.SessionID]; named {
+		return false, nil
+	}
+	if _, unresolved := snapshot.Unresolved[state.SessionID]; unresolved || snapshot.Complete {
 		return false, nil
 	}
 	deletionLock, err := storage.AcquireOperationLock(store, "session-deletions")
@@ -2729,18 +3050,17 @@ func recoverInterruptedCanonicalMigrationWithOptionsLocked(
 		if err != nil || binding.StateSHA256 != request.StateSHA256 || binding.CheckpointSequence != request.CheckpointSequence || binding.CheckpointSHA256 != request.CheckpointSHA256 {
 			return publishRetirementCutoverRejectionAt(activeDirectory, request, "managed checkpoint changed before interrupted migration cutover")
 		}
-		freshCurrent, err := codex.LoadSession(home, state.SessionID)
+		freshRoute, err := migrationRouteOf(home, defaultMountPoint(home, ""), store, state.SessionID)
 		if errors.Is(err, codex.ErrSessionNotFound) {
 			return publishRetirementCutoverRejectionAt(activeDirectory, request, "session route disappeared before interrupted migration cutover")
 		}
 		if err != nil {
-			return fmt.Errorf("refresh Codex metadata at interrupted migration cutover: %w", err)
+			return fmt.Errorf("refresh managed route at interrupted migration cutover: %w", err)
 		}
-		freshRelativeRoute, err := canonicalRelativeRoute(home, freshCurrent.RolloutPath)
-		if err != nil || "/"+filepath.ToSlash(freshRelativeRoute) != request.Route {
+		if freshRoute != request.Route {
 			return publishRetirementCutoverRejectionAt(activeDirectory, request, "session route changed before interrupted migration cutover")
 		}
-		freshSourcePath, err := canonicalNativeRoute(home, nativeRoot, freshCurrent.RolloutPath)
+		freshSourcePath, err := canonicalNativeRoute(home, nativeRoot, homeRolloutPath(home, freshRoute))
 		if err != nil || filepath.Clean(freshSourcePath) != filepath.Clean(sourcePath) {
 			return publishRetirementCutoverRejectionAt(activeDirectory, request, "native source route changed before interrupted migration cutover")
 		}
@@ -2895,6 +3215,14 @@ func openFoldView(home string, store string, sessionID string) (codex.Session, f
 }
 
 func openManagedSession(ctx context.Context, store string, state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
+	return openManagedSessionWithNamespace(ctx, store, state, false)
+}
+
+func openManagedNamespaceSession(ctx context.Context, store string, state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
+	return openManagedSessionWithNamespace(ctx, store, state, true)
+}
+
+func openManagedSessionWithNamespace(ctx context.Context, store string, state vfs.SessionState, namespace bool) (*vfs.Session, *pack.Resolver, error) {
 	manifest, err := fold.LoadManifestPath(state.ManifestPath)
 	if err != nil {
 		return nil, nil, err
@@ -2903,7 +3231,11 @@ func openManagedSession(ctx context.Context, store string, state vfs.SessionStat
 	if err != nil {
 		return nil, nil, err
 	}
-	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: resolver, NativeSnapshot: state.NativeSnapshot})
+	var reader vfs.ObjectReader = resolver
+	if namespace && strings.HasPrefix(state.SessionID, "file-") {
+		reader = mountfs.NamespaceReader(store, resolver)
+	}
+	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader, NativeSnapshot: state.NativeSnapshot})
 	if err != nil {
 		_ = resolver.Close()
 		return nil, nil, err
@@ -3073,7 +3405,15 @@ func conservativeStoredBytes(rawBytes int64) (int64, error) {
 	return rawBytes + overhead, nil
 }
 
+// startupStorageMaintenanceDelay keeps the startup storage pass out of the
+// minutes after a login or a daemon restart.
+var startupStorageMaintenanceDelay = 15 * time.Minute
+
 func startupStorageGC(ctx context.Context, store string) (storage.StorageGCResult, bool, error) {
+	// A build cut off by a restart leaves a staging generation that shares
+	// most of its blocks with live packs but holds gigabytes of its own.
+	// Best effort: a build that is running right now keeps its directories.
+	_, _ = pack.RemoveAbandonedBuilds(store)
 	// This maintenance pass can only authorize removal of an old pack
 	// generation. Other GC candidates have no exact-removal authorizer here.
 	// Avoid an expensive full-store doctor and two inventory scans when every
@@ -3134,7 +3474,7 @@ func startStorageMaintenance(
 		defer close(done)
 		defer debug.FreeOSMemory()
 		result, ran, err := run(ctx, store)
-		if err != nil && !errors.Is(err, context.Canceled) {
+		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, storage.ErrManagedSessionBusy) {
 			_, _ = fmt.Fprintf(diagnostics, "storage maintenance failed: %v\n", err)
 		} else if ran && result.RetainedUnprovedCount != 0 {
 			_, _ = fmt.Fprintf(diagnostics, "storage maintenance retained %d candidate(s) (%d apparent bytes) without exact durable deletion proof\n", result.RetainedUnprovedCount, result.RetainedUnprovedApparentBytes)
@@ -3192,8 +3532,11 @@ func startStorageStatusReporter(
 		if interval <= 0 {
 			interval = time.Minute
 		}
+		// The reporter only reads, so it may reuse what earlier scans read from
+		// unchanged manifests; decoding all of them took seconds each time.
+		manifests := storage.SharedManifestCache(store)
 		publishCurrent := func() {
-			inventory, err := scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true})
+			inventory, err := scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: manifests})
 			if errors.Is(err, context.Canceled) {
 				return
 			}
@@ -3333,7 +3676,9 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 	checks = append(checks, stateCheck(fsctl.ComponentDelta), stateCheck(fsctl.ComponentBacking))
 	checks = append(checks,
 		fsctl.Check{Component: fsctl.ComponentRoute, Run: func(context.Context) error {
-			sessions, err := codex.LoadSessions(home)
+			// Only CodexFold's own files count: a client may keep records of
+			// files it deleted, and that says nothing about the store.
+			sessions, err := managedRouteLoader(mount, store)(home)
 			if err != nil {
 				return err
 			}

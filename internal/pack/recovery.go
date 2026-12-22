@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/samekind/codexfold/internal/dirsync"
 	"github.com/samekind/codexfold/internal/fold"
 	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
@@ -211,10 +212,10 @@ func collectRecoverySources(storeDir string, generationDir string, meta indexV3M
 			return nil
 		}
 		relative, err := filepath.Rel(filepath.Clean(storeDir), path)
-		if err != nil || !safeRecoveryPath(relative) || !strings.HasPrefix(filepath.ToSlash(relative), "manifests/") {
+		archivePath := filepath.ToSlash(relative)
+		if err != nil || !safeRecoveryPath(archivePath) || !strings.HasPrefix(archivePath, "manifests/") {
 			return fmt.Errorf("unsafe recovery manifest path %q", path)
 		}
-		archivePath := filepath.ToSlash(relative)
 		manifest, loadErr := fold.LoadManifestPath(path)
 		if loadErr != nil {
 			return loadErr
@@ -370,7 +371,7 @@ func verifyRecoveryArchive(ctx context.Context, generationDir string, catalog Re
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := verifyRecoveryDiskFile(root, identity.Path, identity); err != nil {
+		if err := verifyRecoveryDiskFile(ctx, root, identity.Path, identity); err != nil {
 			return fmt.Errorf("verify recovery pack %s: %w", identity.Path, err)
 		}
 	}
@@ -406,7 +407,7 @@ func verifyRecoveryArchive(ctx context.Context, generationDir string, catalog Re
 			return fmt.Errorf("duplicate pack recovery entry %q", header.Name)
 		}
 		hasher := sha256.New()
-		written, err := io.Copy(hasher, archive)
+		written, err := storage.CopyContext(ctx, hasher, archive)
 		if err != nil || written != identity.Bytes || hex.EncodeToString(hasher.Sum(nil)) != identity.SHA256 {
 			return fmt.Errorf("pack recovery entry %s failed verification", header.Name)
 		}
@@ -1023,7 +1024,7 @@ func syncRecoveryRootDirectory(root *os.Root, relative string) error {
 		return err
 	}
 	defer directory.Close()
-	return directory.Sync()
+	return dirsync.Sync(directory)
 }
 
 func markGenerationPublished(generationDir string, sequence uint64, previousGeneration string) (PublishedGeneration, error) {
@@ -1717,13 +1718,13 @@ func validateRecoveryCatalog(catalog RecoveryCatalog, directoryName string) erro
 	return nil
 }
 
-func verifyRecoveryDiskFile(root *os.Root, name string, identity RecoveryFile) error {
+func verifyRecoveryDiskFile(ctx context.Context, root *os.Root, name string, identity RecoveryFile) error {
 	file, err := openPackGenerationFile(root, name)
 	if err != nil {
 		return err
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(hasher, file)
+	written, copyErr := storage.CopyContext(ctx, hasher, file)
 	closeErr := file.Close()
 	if copyErr != nil {
 		return copyErr

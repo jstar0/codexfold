@@ -1,26 +1,27 @@
 package mountfs
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/samekind/codexfold/internal/storage"
 	"github.com/samekind/codexfold/internal/vfs"
 )
 
@@ -121,19 +122,22 @@ func (o *sessionOwner) close() error {
 }
 
 type fileHandle struct {
-	mu           sync.Mutex
-	path         string
-	session      *vfs.Session
-	owner        *sessionOwner
-	native       *os.File
-	nativePath   string
-	nativeAppend *nativeAppendState
-	read         *vfs.ReadHandle
-	write        *vfs.WriteHandle
-	append       bool
-	appendStream bool
-	appendFloor  int64
-	appendOffset int64
+	mu         sync.Mutex
+	path       string
+	session    *vfs.Session
+	owner      *sessionOwner
+	native     *os.File
+	nativePath string
+	read       *vfs.ReadHandle
+	write      *vfs.WriteHandle
+	// folded serves a Codex .zst whose data blocks were released.
+	folded *nativezst.Reader
+	// unsynced is set by every change made through this handle and cleared
+	// when this handle is synced, so a volume sync skips handles that wrote
+	// nothing since: Go's Sync is F_FULLFSYNC on macOS, which flushes the
+	// whole drive cache. The handle is then also in Filesystem.unsynced.
+	unsynced bool
+	id       uint64
 }
 
 type directoryState struct {
@@ -142,8 +146,15 @@ type directoryState struct {
 }
 
 type Filesystem struct {
-	mu     sync.RWMutex
-	loadMu sync.Mutex
+	mu sync.RWMutex
+	// unsyncedMu guards unsynced, the handles a volume sync has to visit. It
+	// is taken last: nothing else is locked while it is held.
+	unsyncedMu       sync.Mutex
+	unsynced         map[uint64]*fileHandle
+	loadMu           sync.Mutex
+	renameMu         sync.RWMutex
+	namespaceStore   string
+	managedNamespace managedNamespace
 	// loadRetry bounds how long an unclassified session-load failure is retried
 	// before it reaches Codex. A managed route stays registered while
 	// enrollment swaps pack generations underneath it, so an access inside that
@@ -169,7 +180,10 @@ type Filesystem struct {
 	canonical         bool
 	nativeRoot        string
 	nativeJournalRoot string
-	nativeAppends     map[string]*nativeAppendState
+	// failedReplacements remembers native replacements whose fold failed, so
+	// the retirement loop does not fold the same unchanged file again every
+	// few seconds. Guarded by mu.
+	failedReplacements map[string]failedNativeReplacement
 	// nativeNamespaceRefreshMount is the live FSKit mount used only to make
 	// externally-created native paths visible after macOS cached a negative
 	// lookup. The in-flight map prevents that refresh probe from ever creating
@@ -185,6 +199,11 @@ type Filesystem struct {
 	pendingManagedUnlinks          map[string]string
 	publishingManagedDeletions     map[string]struct{}
 	deletedManagedSessions         map[string]struct{}
+	stalePending                   []string
+	foldPaused                     func() bool
+	preparedDiscard                func(string) error
+	nativeZst                      *nativezst.Source
+	nativeZstRestoreMu             sync.Mutex
 }
 
 func New() *Filesystem {
@@ -204,13 +223,9 @@ func NewCanonical() *Filesystem {
 	filesystem := &Filesystem{
 		sessions: make(map[string]*vfs.Session), owners: make(map[string]*sessionOwner), paths: make(map[string]string),
 		retained: make(map[string]string), nativeFirst: make(map[string]struct{}),
-		directories: map[string]struct{}{`/`: {}, `/sessions`: {}, `/archived_sessions`: {}},
-		directoryStates: map[string]directoryState{
-			`/`:                  {generation: 1, changedAt: now},
-			`/sessions`:          {generation: 1, changedAt: now},
-			`/archived_sessions`: {generation: 1, changedAt: now},
-		},
-		handles: make(map[uint64]*fileHandle), nativeAppends: make(map[string]*nativeAppendState),
+		directories:                    map[string]struct{}{`/`: {}},
+		directoryStates:                map[string]directoryState{`/`: {generation: 1, changedAt: now}},
+		handles:                        make(map[uint64]*fileHandle),
 		nativeNamespaceRefreshInFlight: make(map[string]uint32),
 		nativeInternalMutations:        make(map[string]time.Time),
 		pendingManagedUnlinks:          make(map[string]string),
@@ -219,6 +234,10 @@ func NewCanonical() *Filesystem {
 		next:                           1, canonical: true,
 	}
 	filesystem.namespaceVersion.Store(1)
+	for _, root := range nsroots.Names() {
+		filesystem.directories["/"+root] = struct{}{}
+		filesystem.directoryStates["/"+root] = directoryState{generation: 1, changedAt: now}
+	}
 	filesystem.lastIO.Store(time.Now().UnixNano())
 	return filesystem
 }
@@ -355,9 +374,6 @@ func (f *Filesystem) SetNativeRoot(root string) {
 		root = filepath.Clean(root)
 	}
 	f.mu.Lock()
-	if f.nativeRoot != root {
-		f.nativeAppends = make(map[string]*nativeAppendState)
-	}
 	f.nativeRoot = root
 	f.nativeJournalRoot = ""
 	if root != "" {
@@ -480,6 +496,8 @@ func (f *Filesystem) refreshNativeNamespacePath(name string, directory bool) err
 	return err
 }
 
+// RecoverNativeAppendTransactions finishes an append that a version up to
+// v0.4.0-beta.3 left half done. Writes no longer go through a journal.
 func (f *Filesystem) RecoverNativeAppendTransactions() error {
 	f.mu.RLock()
 	root := f.nativeRoot
@@ -488,13 +506,7 @@ func (f *Filesystem) RecoverNativeAppendTransactions() error {
 	if root == "" {
 		return nil
 	}
-	if err := recoverNativeAppendTransactions(root, journalRoot); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	f.nativeAppends = make(map[string]*nativeAppendState)
-	f.mu.Unlock()
-	return nil
+	return recoverNativeAppendTransactions(root, journalRoot)
 }
 
 func (f *Filesystem) AddSession(sessionID string, session *vfs.Session) error {
@@ -553,10 +565,15 @@ func (f *Filesystem) AddSessionAt(sessionID string, name string, session *vfs.Se
 func (f *Filesystem) AddSessionAtOwned(sessionID string, name string, session *vfs.Session, closer io.Closer) error {
 	owner := newSessionOwner(closer)
 	cleaned := cleanPath(name)
-	if !f.canonical || !safeSessionID(sessionID) || session == nil || !canonicalSessionPath(cleaned) {
+	if !f.canonical || !safeSessionID(sessionID) || session == nil || !namespaceFilePath(cleaned) {
 		return errors.Join(errors.New("canonical filesystem, safe session ID, path, and session are required"), owner.retire())
 	}
 	f.mu.Lock()
+	cleaned, visible := f.namespaceRouteLocked(sessionID, cleaned)
+	if !visible {
+		f.mu.Unlock()
+		return owner.retire()
+	}
 	if _, deleted := f.deletedManagedSessions[sessionID]; deleted {
 		f.mu.Unlock()
 		return errors.Join(errors.New("managed session has a durable deletion tombstone"), owner.retire())
@@ -589,10 +606,15 @@ func (f *Filesystem) UpsertSessionAt(sessionID string, name string, session *vfs
 func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session *vfs.Session, closer io.Closer) error {
 	owner := newSessionOwner(closer)
 	cleaned := cleanPath(name)
-	if !f.canonical || !safeSessionID(sessionID) || session == nil || !canonicalSessionPath(cleaned) {
+	if !f.canonical || !safeSessionID(sessionID) || session == nil || !namespaceFilePath(cleaned) {
 		return errors.Join(errors.New("canonical filesystem, safe session ID, path, and session are required"), owner.retire())
 	}
 	f.mu.Lock()
+	cleaned, visible := f.namespaceRouteLocked(sessionID, cleaned)
+	if !visible {
+		f.mu.Unlock()
+		return owner.retire()
+	}
 	if _, deleted := f.deletedManagedSessions[sessionID]; deleted {
 		f.mu.Unlock()
 		return errors.Join(errors.New("managed session has a durable deletion tombstone"), owner.retire())
@@ -636,11 +658,15 @@ func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session
 
 func (f *Filesystem) MoveSessionAt(sessionID string, name string) error {
 	cleaned := cleanPath(name)
-	if !f.canonical || !safeSessionID(sessionID) || !canonicalSessionPath(cleaned) {
+	if !f.canonical || !safeSessionID(sessionID) || !namespaceFilePath(cleaned) {
 		return errors.New("canonical filesystem, safe session ID, and path are required")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	cleaned, visible := f.namespaceRouteLocked(sessionID, cleaned)
+	if !visible {
+		return nil
+	}
 	if _, publishing := f.publishingManagedDeletions[sessionID]; publishing {
 		return errors.New("managed session deletion publication is in progress")
 	}
@@ -826,7 +852,7 @@ func (f *Filesystem) SetSessionDeletionPublisher(publisher func(vfs.SessionState
 // durable managed-session deletion, including after a daemon restart.
 func (f *Filesystem) HideDeletedSessionAt(sessionID string, name string) error {
 	cleaned := cleanPath(name)
-	if !f.canonical || !safeSessionID(sessionID) || !canonicalSessionPath(cleaned) {
+	if !f.canonical || !safeSessionID(sessionID) || !namespaceFilePath(cleaned) {
 		return errors.New("canonical filesystem, safe session ID, and path are required")
 	}
 	f.mu.Lock()
@@ -873,7 +899,14 @@ func (f *Filesystem) ReadDir(name string) ([]string, syscall.Errno) {
 		hiddenEntries := make(map[string]struct{})
 		for retained := range f.retained {
 			if path.Dir(retained) == cleaned {
-				hiddenEntries[path.Base(retained)] = struct{}{}
+				if !f.managedNamespace.Native[retained] {
+					hiddenEntries[path.Base(retained)] = struct{}{}
+				}
+			}
+		}
+		for pending := range f.managedNamespace.Cleanup {
+			if path.Dir(pending) == cleaned {
+				hiddenEntries[path.Base(pending)] = struct{}{}
 			}
 		}
 		for directory := range f.directories {
@@ -943,11 +976,7 @@ func (f *Filesystem) Getattr(name string) (Attr, syscall.Errno) {
 		if nativePath, ok := f.nativePath(cleaned); ok {
 			info, err := os.Lstat(nativePath)
 			if err == nil {
-				size := info.Size()
-				if state := f.nativeAppendState(nativePath); state != nil {
-					size = state.VisibleSizeForBacking(size)
-				}
-				attribute := attrFromFileInfo(info, size)
+				attribute := attrFromFileInfo(info, info.Size())
 				if info.IsDir() {
 					attribute = f.directoryAttr(cleaned, attribute)
 				}
@@ -1032,6 +1061,9 @@ func (f *Filesystem) SetAttributes(name string, request SetAttrRequest) syscall.
 }
 
 func (f *Filesystem) GetXattr(name string, attribute string) ([]byte, syscall.Errno) {
+	if attribute == nativezst.MarkerAttribute {
+		return nil, xattrMissingErrno()
+	}
 	xattrPath, managed, errno := f.xattrPath(name, false)
 	if errno != 0 {
 		return nil, errno
@@ -1049,6 +1081,9 @@ func (f *Filesystem) GetXattr(name string, attribute string) ([]byte, syscall.Er
 func (f *Filesystem) SetXattr(name string, attribute string, value []byte, policy fskitproto.XattrPolicy) syscall.Errno {
 	if attribute == "" || strings.ContainsRune(attribute, '\x00') {
 		return syscall.EINVAL
+	}
+	if attribute == nativezst.MarkerAttribute {
+		return syscall.EPERM
 	}
 	createCarrier := policy != fskitproto.XattrDelete
 	xattrPath, managed, errno := f.xattrPath(name, createCarrier)
@@ -1080,6 +1115,7 @@ func (f *Filesystem) ListXattrs(name string) ([]string, syscall.Errno) {
 		}
 		return nil, errnoFor(err)
 	}
+	attributes = slices.DeleteFunc(attributes, func(attribute string) bool { return attribute == nativezst.MarkerAttribute })
 	sort.Strings(attributes)
 	return attributes, 0
 }
@@ -1112,6 +1148,12 @@ func attrFromFileInfo(info os.FileInfo, size int64) Attr {
 }
 
 func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
+	// Serialize namespace cutover against native descriptor creation, while
+	// allowing unrelated foreground opens to proceed in parallel.
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
+	endIO := f.beginIO()
+	defer endIO()
 	session, owner, errno := f.acquireSessionForPath(name)
 	if errno != 0 {
 		if !f.canonical {
@@ -1121,35 +1163,28 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 		if !ok {
 			return 0, errno
 		}
-		// FUSE may split or retry one append syscall as positional writes. Keep
-		// append and truncate semantics in the transaction layer instead of the
-		// backing descriptor.
-		nativeFlags := flags &^ (os.O_APPEND | os.O_TRUNC)
-		native, err := os.OpenFile(nativePath, nativeFlags, 0o600)
-		if err != nil {
-			return 0, errnoFor(err)
-		}
-		state, err := f.loadNativeAppendState(nativePath)
-		if err != nil {
-			_ = native.Close()
-			return 0, errnoFor(err)
-		}
-		access := flags & (os.O_WRONLY | os.O_RDWR)
-		writable := access == os.O_WRONLY || access == os.O_RDWR
-		if writable && flags&os.O_TRUNC != 0 {
-			if err := state.Truncate(0); err != nil {
-				_ = native.Close()
-				return 0, errnoFor(err)
+		if reader, foldedErrno, folded := f.openFoldedNative(nativePath, flags); folded {
+			if foldedErrno != 0 {
+				return 0, foldedErrno
 			}
+			f.mu.Lock()
+			handleID := f.next
+			f.next++
+			f.handles[handleID] = &fileHandle{id: handleID, path: cleanPath(name), nativePath: nativePath, folded: reader}
+			f.mu.Unlock()
+			return handleID, 0
+		}
+		// Every write arrives with its offset, so the descriptor must honour
+		// it: O_APPEND would send a resent page to the end of the file.
+		native, err := openNativeBacking(nativePath, flags&^os.O_APPEND, 0o600)
+		if err != nil {
+			return 0, errnoFor(err)
 		}
 		f.mu.Lock()
 		handleID := f.next
 		f.next++
 		f.handles[handleID] = &fileHandle{
-			path: cleanPath(name), native: native, nativePath: nativePath, nativeAppend: state,
-			// macOS may strip O_APPEND before invoking FUSE. Every writable
-			// canonical JSONL handle therefore uses positional transaction staging.
-			append: writable && nativeTransactionPath(cleanPath(name)),
+			id: handleID, path: cleanPath(name), native: native, nativePath: nativePath,
 		}
 		f.mu.Unlock()
 		return handleID, 0
@@ -1160,7 +1195,7 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 			_ = owner.release()
 		}
 	}()
-	handle := &fileHandle{path: cleanPath(name), session: session, owner: owner, append: flags&os.O_APPEND != 0}
+	handle := &fileHandle{path: cleanPath(name), session: session, owner: owner}
 	access := flags & (os.O_WRONLY | os.O_RDWR)
 	if access != os.O_WRONLY {
 		reader, err := session.OpenReader()
@@ -1170,7 +1205,7 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 		handle.read = reader
 	}
 	if access == os.O_WRONLY || access == os.O_RDWR {
-		writer, err := session.OpenWriter()
+		writer, err := session.OpenForegroundWriter()
 		if err != nil {
 			if handle.read != nil {
 				_ = handle.read.Close()
@@ -1179,6 +1214,7 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 		}
 		handle.write = writer
 		if flags&os.O_TRUNC != 0 {
+			handle.unsynced = true
 			if err := writer.Truncate(context.Background(), 0); err != nil {
 				_ = writer.Close()
 				if handle.read != nil {
@@ -1191,10 +1227,42 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 	f.mu.Lock()
 	handleID := f.next
 	f.next++
+	handle.id = handleID
 	f.handles[handleID] = handle
 	f.mu.Unlock()
+	if handle.unsynced {
+		handle.mu.Lock()
+		handle.unsynced = false
+		f.markUnsyncedLocked(handle)
+		handle.mu.Unlock()
+	}
 	releaseOwner = false
 	return handleID, 0
+}
+
+// markUnsyncedLocked records a change made through handle, whose mu is held.
+func (f *Filesystem) markUnsyncedLocked(handle *fileHandle) {
+	if handle.unsynced {
+		return
+	}
+	handle.unsynced = true
+	f.unsyncedMu.Lock()
+	if f.unsynced == nil {
+		f.unsynced = make(map[uint64]*fileHandle)
+	}
+	f.unsynced[handle.id] = handle
+	f.unsyncedMu.Unlock()
+}
+
+// markSyncedLocked records that handle, whose mu is held, has been synced.
+func (f *Filesystem) markSyncedLocked(handle *fileHandle) {
+	if !handle.unsynced {
+		return
+	}
+	handle.unsynced = false
+	f.unsyncedMu.Lock()
+	delete(f.unsynced, handle.id)
+	f.unsyncedMu.Unlock()
 }
 
 func (f *Filesystem) Read(handleID uint64, destination []byte, offset int64) (int, syscall.Errno) {
@@ -1206,15 +1274,22 @@ func (f *Filesystem) Read(handleID uint64, destination []byte, offset int64) (in
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
+	if handle.folded != nil {
+		n, err := handle.folded.ReadAt(destination, offset)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return n, syscall.EIO
+		}
+		return n, 0
+	}
 	if handle.native != nil {
-		n, err := handle.nativeAppend.ReadAt(handle.native, destination, offset)
+		n, err := handle.native.ReadAt(destination, offset)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return n, errnoFor(err)
 		}
 		return n, 0
 	}
-	if handle.read == nil {
-		return 0, syscall.EBADF
+	if errno := followReader(handle); errno != 0 {
+		return 0, errno
 	}
 	n, err := handle.read.ReadAt(context.Background(), destination, offset)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -1309,7 +1384,7 @@ func (f *Filesystem) StreamNativeRead(handleID uint64, offset int64, length int,
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
-	if handle.native == nil || handle.nativeAppend == nil {
+	if handle.native == nil {
 		return false, 0, nil
 	}
 	info, statErr := handle.native.Stat()
@@ -1319,12 +1394,12 @@ func (f *Filesystem) StreamNativeRead(handleID uint64, offset int64, length int,
 	if !info.Mode().IsRegular() {
 		return false, 0, nil
 	}
-	if err := handle.nativeAppend.RefreshIfIdle(); err != nil {
-		return true, 0, err
+	if remaining := max(info.Size()-offset, 0); int64(length) > remaining {
+		length = int(remaining)
 	}
-	n, err = handle.nativeAppend.StreamRead(handle.native, offset, length, stream)
-	if errors.Is(err, errNativeAppendPending) || errors.Is(err, errNativeReadStale) {
-		return false, 0, nil
+	n, err = stream(handle.native, offset, length)
+	if err == nil && (n < 0 || n > length) {
+		err = errors.New("native stream callback returned an invalid byte count")
 	}
 	return true, n, err
 }
@@ -1346,17 +1421,17 @@ func (f *Filesystem) StreamBufferedRead(handleID uint64, offset int64, length in
 	defer handle.mu.Unlock()
 
 	var size int64
-	if handle.native != nil {
-		if handle.nativeAppend == nil {
-			return 0, syscall.EBADF
-		}
-		if err := handle.nativeAppend.RefreshIfIdle(); err != nil {
+	if handle.folded != nil {
+		size = handle.folded.Size()
+	} else if handle.native != nil {
+		info, err := handle.native.Stat()
+		if err != nil {
 			return 0, err
 		}
-		size = handle.nativeAppend.VisibleSize()
+		size = info.Size()
 	} else {
-		if handle.read == nil {
-			return 0, syscall.EBADF
+		if errno := followReader(handle); errno != 0 {
+			return 0, errno
 		}
 		size = handle.read.Size()
 	}
@@ -1378,8 +1453,10 @@ func (f *Filesystem) StreamBufferedRead(handleID uint64, offset int64, length in
 		need := min(len(buffer), total-n)
 		var count int
 		var readErr error
-		if handle.native != nil {
-			count, readErr = handle.nativeAppend.ReadAt(handle.native, buffer[:need], offset+int64(n))
+		if handle.folded != nil {
+			count, readErr = handle.folded.ReadAt(buffer[:need], offset+int64(n))
+		} else if handle.native != nil {
+			count, readErr = handle.native.ReadAt(buffer[:need], offset+int64(n))
 		} else {
 			count, readErr = handle.read.ReadAt(context.Background(), buffer[:need], offset+int64(n))
 		}
@@ -1400,7 +1477,7 @@ func (f *Filesystem) StreamBufferedRead(handleID uint64, offset int64, length in
 	return n, nil
 }
 
-// WithNativeReadFD keeps the handle and append-state locks held while the
+// WithNativeReadFD keeps the handle locked while the
 // caller transfers a read-only native descriptor to a cooperating transport.
 // The callback must not retain the *os.File; the receiver owns the duplicated
 // descriptor created by the OS descriptor-transfer operation.
@@ -1414,7 +1491,7 @@ func (f *Filesystem) WithNativeReadFD(handleID uint64, send func(*os.File) error
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
-	if handle.native == nil || handle.nativeAppend == nil {
+	if handle.native == nil {
 		return false, nil
 	}
 	if info, statErr := handle.native.Stat(); statErr != nil {
@@ -1422,18 +1499,13 @@ func (f *Filesystem) WithNativeReadFD(handleID uint64, send func(*os.File) error
 	} else if !info.Mode().IsRegular() {
 		return false, nil
 	}
-	if err := handle.nativeAppend.RefreshIfIdle(); err != nil {
-		return true, err
-	}
-	if _, err := handle.nativeAppend.StreamRead(handle.native, 0, 0, func(file *os.File, _ int64, _ int) (int, error) {
-		return 0, send(file)
-	}); errors.Is(err, errNativeAppendPending) || errors.Is(err, errNativeReadStale) {
-		return false, nil
-	} else {
-		return true, err
-	}
+	return true, send(handle.native)
 }
 
+// Write puts data at offset, exactly as pwrite(2) would, for folded and
+// unfolded files alike. It never looks at what the bytes mean: guessing from
+// the content whether a write was "really" an append is what once appended
+// resent pages to the end of folded files.
 func (f *Filesystem) Write(handleID uint64, data []byte, offset int64) (int, syscall.Errno) {
 	endIO := f.beginIO()
 	defer endIO()
@@ -1443,77 +1515,17 @@ func (f *Filesystem) Write(handleID uint64, data []byte, offset int64) (int, sys
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
+	f.markUnsyncedLocked(handle)
 	if handle.native != nil {
-		var n int
-		var err error
-		if handle.append {
-			n, err = handle.nativeAppend.Stage(data, offset)
-		} else {
-			f.markNativeInternalMutation(handle.nativePath)
-			n, err = handle.nativeAppend.WriteAt(handle.native, data, offset)
-		}
+		f.markNativeInternalMutation(handle.nativePath)
+		n, err := handle.native.WriteAt(data, offset)
 		return n, errnoFor(err)
 	}
 	if handle.write == nil {
 		return 0, syscall.EBADF
 	}
-	var n int
-	var err error
-	if handle.append {
-		n, err = handle.write.Append(context.Background(), data)
-	} else {
-		info, infoErr := handle.session.VisibleInfo()
-		if infoErr != nil {
-			return 0, errnoFor(infoErr)
-		}
-		if offset == info.Size {
-			n, err = handle.write.Append(context.Background(), data)
-			if err == nil {
-				if !handle.appendStream {
-					handle.appendFloor = offset
-				}
-				handle.appendStream = true
-				handle.appendOffset = offset + int64(n)
-			}
-		} else if handle.appendStream &&
-			offset >= handle.appendFloor && offset < handle.appendOffset &&
-			info.Size == handle.appendOffset && completeJSONL(data) {
-			n, err = handle.write.Append(context.Background(), data)
-			if err == nil {
-				handle.appendOffset += int64(n)
-			}
-		} else {
-			handle.appendStream = false
-			n, err = handle.write.WriteAt(context.Background(), data, offset)
-		}
-	}
-	if err != nil {
-		return n, errnoFor(err)
-	}
-	if handle.read != nil {
-		if errno := refreshReader(handle); errno != 0 {
-			return n, errno
-		}
-	}
-	return n, 0
-}
-
-func (f *Filesystem) UseRandomWrites(handleID uint64) syscall.Errno {
-	handle, errno := f.handle(handleID)
-	if errno != 0 {
-		return syscall.EBADF
-	}
-	handle.mu.Lock()
-	defer handle.mu.Unlock()
-	if handle.native != nil && handle.append {
-		f.markNativeInternalMutation(handle.nativePath)
-		if err := handle.nativeAppend.Commit(); err != nil {
-			return errnoFor(err)
-		}
-	}
-	handle.append = false
-	handle.appendStream = false
-	return 0
+	n, err := handle.write.WriteAt(context.Background(), data, offset)
+	return n, errnoFor(err)
 }
 
 func (f *Filesystem) Truncate(handleID uint64, size int64) syscall.Errno {
@@ -1523,36 +1535,29 @@ func (f *Filesystem) Truncate(handleID uint64, size int64) syscall.Errno {
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
+	f.markUnsyncedLocked(handle)
 	if handle.native != nil {
 		f.markNativeInternalMutation(handle.nativePath)
-		return errnoFor(handle.nativeAppend.Truncate(size))
+		return errnoFor(handle.native.Truncate(size))
 	}
 	if handle.write == nil {
 		return syscall.EBADF
 	}
-	if err := handle.write.Truncate(context.Background(), size); err != nil {
-		return errnoFor(err)
-	}
-	if handle.appendStream && size != handle.appendOffset {
-		handle.appendStream = false
-	}
-	if handle.read != nil {
-		return refreshReader(handle)
-	}
-	return 0
+	return errnoFor(handle.write.Truncate(context.Background(), size))
 }
 
 func (f *Filesystem) TruncatePath(name string, size int64) syscall.Errno {
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
 	session, owner, errno := f.acquireSessionForPath(name)
 	if errno != 0 {
 		if f.canonical {
 			if nativePath, ok := f.nativePath(cleanPath(name)); ok {
-				state, err := f.loadNativeAppendState(nativePath)
-				if err != nil {
+				if err := f.restoreFoldedNative(nativePath); err != nil {
 					return errnoFor(err)
 				}
 				f.markNativeInternalMutation(nativePath)
-				return errnoFor(state.Truncate(size))
+				return errnoFor(os.Truncate(nativePath, size))
 			}
 		}
 		return errno
@@ -1560,18 +1565,10 @@ func (f *Filesystem) TruncatePath(name string, size int64) syscall.Errno {
 	defer owner.release()
 	if handle := f.lockActiveWriter(session); handle != nil {
 		defer handle.mu.Unlock()
-		if err := handle.write.Truncate(context.Background(), size); err != nil {
-			return errnoFor(err)
-		}
-		if handle.appendStream && size != handle.appendOffset {
-			handle.appendStream = false
-		}
-		if handle.read != nil {
-			return refreshReader(handle)
-		}
-		return 0
+		f.markUnsyncedLocked(handle)
+		return errnoFor(handle.write.Truncate(context.Background(), size))
 	}
-	writer, err := session.OpenWriter()
+	writer, err := session.OpenForegroundWriter()
 	if err != nil {
 		return errnoFor(err)
 	}
@@ -1581,20 +1578,6 @@ func (f *Filesystem) TruncatePath(name string, size int64) syscall.Errno {
 		return errnoFor(truncateErr)
 	}
 	return errnoFor(closeErr)
-}
-
-func completeJSONL(data []byte) bool {
-	if len(data) == 0 || data[len(data)-1] != '\n' || !utf8.Valid(data) {
-		return false
-	}
-	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		if end <= 0 || !json.Valid(data[:end]) {
-			return false
-		}
-		data = data[end+1:]
-	}
-	return true
 }
 
 func (f *Filesystem) lockActiveWriter(session *vfs.Session) *fileHandle {
@@ -1610,67 +1593,59 @@ func (f *Filesystem) lockActiveWriter(session *vfs.Session) *fileHandle {
 }
 
 func (f *Filesystem) Fsync(handleID uint64) syscall.Errno {
-	handle, errno := f.handle(handleID)
-	if errno != 0 {
-		return errno
-	}
-	handle.mu.Lock()
-	defer handle.mu.Unlock()
-	if handle.native != nil {
-		if handle.append {
-			f.markNativeInternalMutation(handle.nativePath)
-			return errnoFor(handle.nativeAppend.CommitAvailable())
-		}
-		return errnoFor(handle.native.Sync())
-	}
-	if handle.write == nil {
-		return 0
-	}
-	return errnoFor(handle.write.Sync())
+	return f.fsync(handleID, false)
 }
 
-func (f *Filesystem) Flush(handleID uint64) syscall.Errno {
+// fsync syncs one handle. onlyWritten skips a handle that changed nothing
+// since it was last synced; an explicit fsync of a handle always syncs.
+func (f *Filesystem) fsync(handleID uint64, onlyWritten bool) syscall.Errno {
 	handle, errno := f.handle(handleID)
 	if errno != 0 {
 		return errno
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
-	if handle.native != nil && handle.append {
-		f.markNativeInternalMutation(handle.nativePath)
-		if f.nativeAppendIsLastWriter(handleID, handle.nativeAppend) {
-			return errnoFor(handle.nativeAppend.Commit())
-		}
-		return errnoFor(handle.nativeAppend.CommitAvailable())
+	if onlyWritten && !handle.unsynced {
+		return 0
 	}
+	var err error
+	switch {
+	case handle.native != nil:
+		err = handle.native.Sync()
+	case handle.write != nil:
+		err = handle.write.Sync()
+	}
+	if err != nil {
+		return errnoFor(err)
+	}
+	f.markSyncedLocked(handle)
 	return 0
+}
+
+// Flush reports a stale handle; writes are already in their file.
+func (f *Filesystem) Flush(handleID uint64) syscall.Errno {
+	_, errno := f.handle(handleID)
+	return errno
 }
 
 func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	f.mu.Lock()
 	handle, ok := f.handles[handleID]
-	lastNativeWriter := false
-	if ok {
-		lastNativeWriter = f.nativeAppendIsLastWriterLocked(handleID, handle.nativeAppend)
-		delete(f.handles, handleID)
-	}
+	delete(f.handles, handleID)
 	f.mu.Unlock()
 	if !ok {
 		return syscall.EBADF
 	}
 	handle.mu.Lock()
 	defer handle.mu.Unlock()
+	// Release commits and closes what the handle wrote; a volume sync has
+	// nothing left to do for it.
+	f.markSyncedLocked(handle)
+	if handle.folded != nil {
+		return errnoFor(handle.folded.Close())
+	}
 	if handle.native != nil {
-		var commitErr error
-		if handle.append {
-			f.markNativeInternalMutation(handle.nativePath)
-			if lastNativeWriter {
-				commitErr = handle.nativeAppend.Commit()
-			} else {
-				commitErr = handle.nativeAppend.CommitAvailable()
-			}
-		}
-		return errnoFor(errors.Join(commitErr, handle.native.Close()))
+		return errnoFor(handle.native.Close())
 	}
 	var result error
 	if handle.read != nil {
@@ -1687,22 +1662,20 @@ func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	return errnoFor(result)
 }
 
-func (f *Filesystem) nativeAppendIsLastWriter(handleID uint64, state *nativeAppendState) bool {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	return f.nativeAppendIsLastWriterLocked(handleID, state)
-}
-
-func (f *Filesystem) nativeAppendIsLastWriterLocked(handleID uint64, state *nativeAppendState) bool {
-	if state == nil {
-		return false
+// followReader lets a handle that stays open see what was written after it was
+// opened, including through other handles.
+func followReader(handle *fileHandle) syscall.Errno {
+	if handle.read == nil {
+		return syscall.EBADF
 	}
-	for currentID, current := range f.handles {
-		if currentID != handleID && current.nativeAppend == state && current.append {
-			return false
-		}
+	current, err := handle.read.Follow()
+	if err != nil {
+		return errnoFor(err)
 	}
-	return true
+	if current {
+		return 0
+	}
+	return refreshReader(handle)
 }
 
 func refreshReader(handle *fileHandle) syscall.Errno {
@@ -1755,13 +1728,22 @@ func (f *Filesystem) Mkdir(name string, _ uint32) syscall.Errno {
 }
 
 func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
+	f.renameMu.Lock()
+	defer f.renameMu.Unlock()
+	endIO := f.beginIO()
+	defer endIO()
 	if !f.canonical {
 		return syscall.EPERM
 	}
 	oldPath, newPath := cleanPath(oldName), cleanPath(newName)
-	openUnlinkRename := canonicalSessionPath(oldPath) && fskitOpenUnlinkPath(newPath) && path.Dir(oldPath) == path.Dir(newPath)
-	if !canonicalSessionPath(oldPath) || (!canonicalSessionPath(newPath) && !openUnlinkRename) {
+	openUnlinkRename := fskitOpenUnlinkPath(newPath) && path.Dir(oldPath) == path.Dir(newPath)
+	if !namespaceFilePath(oldPath) || !namespaceFilePath(newPath) ||
+		(fskitOpenUnlinkPath(newPath) && !openUnlinkRename) {
 		return syscall.EPERM
+	}
+	if oldPath == newPath {
+		_, errno := f.Getattr(oldPath)
+		return errno
 	}
 	f.mu.Lock()
 	sessionID, exists := f.paths[oldPath]
@@ -1773,33 +1755,27 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		root := f.nativeRoot
 		oldNative := nativePathFromRoot(root, oldPath)
 		newNative := nativePathFromRoot(root, newPath)
-		appendState := f.nativeAppends[filepath.Clean(oldNative)]
+		_, managedTarget := f.paths[newPath]
+		importTarget := managedTarget || f.namespaceReplacementTargetLocked(newPath) || f.managedNamespace.Native[oldPath]
 		f.mu.Unlock()
 		if root == "" {
 			return syscall.ENOENT
 		}
-		var renameErr error
-		if appendState != nil {
-			renameErr = appendState.Relocate(newNative)
-		} else {
-			renameErr = os.Rename(oldNative, newNative)
+		if importTarget && namespaceFilePath(newPath) {
+			return f.importNativeRename(oldPath, newPath)
 		}
-		if renameErr != nil {
-			return errnoFor(renameErr)
+		if err := os.Rename(oldNative, newNative); err != nil {
+			return errnoFor(err)
 		}
 		f.mu.Lock()
-		delete(f.nativeAppends, filepath.Clean(oldNative))
-		if appendState != nil {
-			f.nativeAppends[filepath.Clean(newNative)] = appendState
-		} else {
-			delete(f.nativeAppends, filepath.Clean(newNative))
-		}
 		for _, handle := range f.handles {
 			if handle.path == oldPath {
 				handle.path = newPath
 				handle.nativePath = newNative
 			}
 		}
+		f.bumpDirectoryGenerationLocked(path.Dir(oldPath), time.Now())
+		f.bumpDirectoryGenerationLocked(path.Dir(newPath), time.Now())
 		f.mu.Unlock()
 		f.bumpNamespaceVersion()
 		return 0
@@ -1816,9 +1792,8 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 			return syscall.ENOENT
 		}
 	}
-	if _, exists := f.paths[newPath]; exists {
-		f.mu.Unlock()
-		return syscall.EEXIST
+	if !openUnlinkRename {
+		return f.renameManagedLocked(sessionID, oldPath, newPath)
 	}
 	if openUnlinkRename {
 		publisher := f.deletionPublisher
@@ -1854,6 +1829,15 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		f.pendingManagedUnlinks[newPath] = sessionID
 		f.deletedManagedSessions[sessionID] = struct{}{}
 		f.retained[oldPath] = sessionID
+		if f.namespaceStore != "" {
+			// Deletion authority names oldPath; the temporary open-unlink name
+			// must never become the route a restart or purge compares against.
+			n := f.cloneManagedNamespaceLocked()
+			hideManagedName(&n, sessionID, oldPath)
+			if err := f.publishManagedNamespaceLocked(n); err != nil {
+				f.managedNamespace = n
+			}
+		}
 	} else if err := moveManagedXattrCarrier(f.nativeRoot, oldPath, newPath); err != nil {
 		f.mu.Unlock()
 		return errnoFor(err)
@@ -1876,6 +1860,8 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 }
 
 func (f *Filesystem) Unlink(name string) syscall.Errno {
+	f.renameMu.Lock()
+	defer f.renameMu.Unlock()
 	if !f.canonical {
 		return syscall.EPERM
 	}
@@ -1922,6 +1908,15 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 		delete(f.sessions, sessionID)
 		delete(f.owners, sessionID)
 		delete(f.nativeFirst, sessionID)
+		if f.namespaceStore != "" {
+			n := f.cloneManagedNamespaceLocked()
+			hideManagedName(&n, sessionID, cleaned)
+			// The deletion publisher is already durable. A metadata-sync error
+			// cannot authorize rediscovery of that deleted inode.
+			if err := f.publishManagedNamespaceLocked(n); err != nil {
+				f.managedNamespace = n
+			}
+		}
 		for route, currentID := range f.paths {
 			if currentID == sessionID {
 				delete(f.paths, route)
@@ -1944,7 +1939,14 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 	err := os.Remove(nativePath)
 	if err == nil {
 		f.mu.Lock()
-		delete(f.nativeAppends, filepath.Clean(nativePath))
+		if f.managedNamespace.Native[cleaned] {
+			n := f.cloneManagedNamespaceLocked()
+			delete(n.Native, cleaned)
+			if publishErr := f.publishManagedNamespaceLocked(n); publishErr != nil {
+				f.managedNamespace = n
+				err = publishErr
+			}
+		}
 		f.mu.Unlock()
 		f.bumpNamespaceVersion()
 	}
@@ -1956,7 +1958,7 @@ func (f *Filesystem) Rmdir(name string) syscall.Errno {
 		return syscall.EPERM
 	}
 	cleaned := cleanPath(name)
-	if cleaned == "/" || cleaned == "/sessions" || cleaned == "/archived_sessions" || !canonicalNamespacePath(cleaned) {
+	if !nsroots.Contains(cleaned) {
 		return syscall.EPERM
 	}
 	f.mu.RLock()
@@ -1983,63 +1985,26 @@ func (f *Filesystem) Rmdir(name string) syscall.Errno {
 	return 0
 }
 
+// SyncAll serves a volume sync. FSKit asks for one often (over a hundred a
+// second while Codex works), so only handles that changed something since
+// they were last synced are synced; the others have nothing to flush.
 func (f *Filesystem) SyncAll() syscall.Errno {
-	f.mu.RLock()
-	handles := make([]uint64, 0, len(f.handles))
-	for handleID := range f.handles {
+	f.unsyncedMu.Lock()
+	handles := make([]uint64, 0, len(f.unsynced))
+	for handleID := range f.unsynced {
 		handles = append(handles, handleID)
 	}
-	f.mu.RUnlock()
+	f.unsyncedMu.Unlock()
 	for _, handleID := range handles {
-		if errno := f.Fsync(handleID); errno != 0 && errno != syscall.EBADF {
+		if errno := f.fsync(handleID, true); errno != 0 && errno != syscall.EBADF {
 			return errno
 		}
 	}
 	return 0
 }
 
-func (f *Filesystem) loadNativeAppendState(nativePath string) (*nativeAppendState, error) {
-	cleaned := filepath.Clean(nativePath)
-	f.mu.RLock()
-	state := f.nativeAppends[cleaned]
-	journalRoot := f.nativeJournalRoot
-	f.mu.RUnlock()
-	if state != nil {
-		if err := state.RefreshIfIdle(); err != nil {
-			return nil, err
-		}
-		return state, nil
-	}
-	created, err := newNativeAppendState(cleaned, journalRoot)
-	if err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	if state = f.nativeAppends[cleaned]; state == nil {
-		f.nativeAppends[cleaned] = created
-		state = created
-	}
-	f.mu.Unlock()
-	if state != created {
-		if err := state.RefreshIfIdle(); err != nil {
-			return nil, err
-		}
-	}
-	return state, nil
-}
-
-func (f *Filesystem) nativeAppendState(nativePath string) *nativeAppendState {
-	f.mu.RLock()
-	state := f.nativeAppends[filepath.Clean(nativePath)]
-	f.mu.RUnlock()
-	return state
-}
-
 func (f *Filesystem) nativePathBusyLocked(name string) bool {
 	nativePath := filepath.Clean(nativePathFromRoot(f.nativeRoot, name))
-	if state := f.nativeAppends[nativePath]; state != nil && state.HasPending() {
-		return true
-	}
 	for _, handle := range f.handles {
 		if filepath.Clean(handle.nativePath) == nativePath {
 			return true
@@ -2233,29 +2198,17 @@ func safeSessionID(sessionID string) bool {
 	return sessionID != "" && !strings.ContainsAny(sessionID, "/\\\x00")
 }
 
-func canonicalSessionPath(name string) bool {
-	if name == "" || !strings.HasSuffix(name, ".jsonl") {
-		return false
-	}
-	return strings.HasPrefix(name, "/sessions/") || strings.HasPrefix(name, "/archived_sessions/")
-}
-
 func fskitOpenUnlinkPath(name string) bool {
 	base := path.Base(name)
 	return canonicalNamespacePath(name) && strings.HasPrefix(base, ".nfs.") && len(base) > len(".nfs.")
 }
 
-func nativeTransactionPath(name string) bool {
-	return canonicalSessionPath(name) && !strings.HasPrefix(path.Base(name), "._")
-}
-
 func canonicalNamespacePath(name string) bool {
-	return name == "/" || name == "/sessions" || name == "/archived_sessions" ||
-		strings.HasPrefix(name, "/sessions/") || strings.HasPrefix(name, "/archived_sessions/")
+	return name == "/" || nsroots.Is(name) || nsroots.Contains(name)
 }
 
 func moveAppleDoubleSidecar(root string, oldPath string, newPath string) error {
-	if root == "" || oldPath == "" || newPath == "" || !canonicalSessionPath(oldPath) || !canonicalSessionPath(newPath) {
+	if root == "" || oldPath == "" || newPath == "" || !namespaceFilePath(oldPath) || !namespaceFilePath(newPath) {
 		return nil
 	}
 	oldSidecar := filepath.Join(nativePathFromRoot(root, path.Dir(oldPath)), "._"+path.Base(oldPath))
@@ -2281,7 +2234,7 @@ func moveManagedMetadata(root string, oldPath string, newPath string) error {
 }
 
 func moveManagedXattrCarrier(root string, oldPath string, newPath string) error {
-	if root == "" || oldPath == "" || newPath == "" || !canonicalSessionPath(oldPath) || !canonicalSessionPath(newPath) {
+	if root == "" || !namespaceFilePath(oldPath) || !namespaceFilePath(newPath) {
 		return nil
 	}
 	oldCarrier := managedXattrCarrier(root, oldPath)
@@ -2341,8 +2294,12 @@ func (f *Filesystem) nativePath(name string) (string, bool) {
 	f.mu.RLock()
 	root := f.nativeRoot
 	_, retained := f.retained[name]
+	if f.managedNamespace.Native[name] {
+		retained = false
+	}
+	_, pendingRename := f.managedNamespace.Cleanup[name]
 	f.mu.RUnlock()
-	if !f.canonical || root == "" || retained || name == "" || name == "/" || !canonicalNamespacePath(name) {
+	if !f.canonical || root == "" || retained || pendingRename || name == "" || name == "/" || !canonicalNamespacePath(name) {
 		return "", false
 	}
 	return nativePathFromRoot(root, name), true
@@ -2423,7 +2380,7 @@ func (f *Filesystem) registerRetainedPathLocked(sessionID string, session *vfs.S
 		return
 	}
 	retained := cleanPath(filepath.ToSlash(relative))
-	if canonicalSessionPath(retained) {
+	if namespaceFilePath(retained) {
 		f.retained[retained] = sessionID
 	}
 }
@@ -2448,11 +2405,13 @@ func errnoFor(err error) syscall.Errno {
 		return errno
 	}
 	switch {
+	case errors.Is(err, storage.ErrBudgetExceeded):
+		return syscall.ENOSPC
 	case errors.Is(err, vfs.ErrWriterBusy):
 		return syscall.EBUSY
-	case errors.Is(err, vfs.ErrSessionDeletionBusy):
+	case errors.Is(err, vfs.ErrSessionRecoveryDeferred):
 		return syscall.EBUSY
-	case errors.Is(err, errNativeAppendPending):
+	case errors.Is(err, vfs.ErrSessionDeletionBusy):
 		return syscall.EBUSY
 	case errors.Is(err, os.ErrNotExist):
 		return syscall.ENOENT

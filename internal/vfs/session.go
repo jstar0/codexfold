@@ -100,7 +100,9 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		if err != nil {
 			return nil, nil, err
 		}
-		budget = guard
+		shared := storage.SharedInventoryGuard{Guard: guard}
+		shared.Prime()
+		budget = shared
 	}
 	view, err := NewView(options.Manifest, options.Reader)
 	if err != nil {
@@ -345,8 +347,32 @@ func (s *Session) OpenWriter() (*WriteHandle, error) {
 	return &WriteHandle{session: s, leasePath: leasePath, lease: lease}, nil
 }
 
+// OpenForegroundWriter lets a user's open preempt background reclamation.
+// Real foreground writer exclusion remains unchanged; only a live maintenance
+// registration authorizes the bounded, internal retry.
+func (s *Session) OpenForegroundWriter() (*WriteHandle, error) {
+	writer, err := s.OpenWriter()
+	if !errors.Is(err, ErrWriterBusy) {
+		return writer, err
+	}
+	store := filepath.Dir(filepath.Dir(filepath.Dir(s.directory)))
+	requested, requestErr := storage.RequestForegroundAccess(store)
+	if requestErr != nil || !requested {
+		return nil, err
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		writer, err = s.OpenWriter()
+		if !errors.Is(err, ErrWriterBusy) {
+			return writer, err
+		}
+	}
+	return nil, err
+}
+
 func acquireWriterLease(leasePath string) (*os.File, error) {
-	lease, err := os.OpenFile(leasePath, os.O_CREATE|os.O_RDWR, 0o600)
+	lease, err := openWriterLeaseFile(leasePath, true)
 	if err != nil {
 		return nil, fmt.Errorf("create writer lease: %w", err)
 	}
@@ -385,7 +411,7 @@ func TryAcquireWriterLeaseGuard(root string, sessionID string) (*WriterLeaseGuar
 		return nil, false, errors.New("session root and safe session ID are required")
 	}
 	leasePath := filepath.Join(filepath.Clean(root), "fs", "sessions", sessionID, "writer.lease")
-	file, err := os.OpenFile(leasePath, os.O_CREATE|os.O_RDWR, 0o600)
+	file, err := openWriterLeaseFile(leasePath, true)
 	if err != nil {
 		return nil, false, fmt.Errorf("open writer lease guard: %w", err)
 	}
@@ -418,6 +444,7 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		return path, nil
 	}
 	currentGeneration := s.state.Generation
+	baseBytes, baseSHA256 := s.state.BaseBytes, s.state.BaseSHA256
 	s.mu.Unlock()
 
 	reader, err := s.OpenReader()
@@ -442,6 +469,11 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		return "", err
 	}
 	sourceHash := sha256.New()
+	// The backing replaces the folded base for good. Check the base prefix
+	// against the hash the state recorded, so bytes a reader got wrong are
+	// never made permanent: on real stores, base ranges once landed in a
+	// backing as daemon heap memory and only a later scan noticed.
+	baseHash := sha256.New()
 	buffer := make([]byte, 1<<20)
 	var offset int64
 	for offset < reader.Size() {
@@ -456,6 +488,13 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		n, readErr := reader.ReadAt(ctx, buffer[:need], offset)
 		if n > 0 {
 			_, _ = sourceHash.Write(buffer[:n])
+			if offset < baseBytes {
+				inBase := int64(n)
+				if offset+inBase > baseBytes {
+					inBase = baseBytes - offset
+				}
+				_, _ = baseHash.Write(buffer[:inBase])
+			}
 			if _, err := temporary.Write(buffer[:n]); err != nil {
 				_ = temporary.Close()
 				return "", fmt.Errorf("write temporary backing: %w", err)
@@ -473,6 +512,10 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 	if offset != reader.Size() {
 		_ = temporary.Close()
 		return "", errors.New("temporary backing source read ended early")
+	}
+	if baseSHA256 != "" && hex.EncodeToString(baseHash.Sum(nil)) != baseSHA256 {
+		_ = temporary.Close()
+		return "", errors.New("folded base read back with the wrong content; backing not created")
 	}
 	if err := temporary.Sync(); err != nil {
 		_ = temporary.Close()

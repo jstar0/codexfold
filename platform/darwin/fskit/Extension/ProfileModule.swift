@@ -8,8 +8,56 @@ import OSLog
 
 @main
 struct CodexFoldFSKitModule: UnaryFileSystemExtension {
+    init() {
+        CodexFoldDescriptorLimit.raise()
+    }
+
     var fileSystem: FSUnaryFileSystem & FSUnaryFileSystemOperations {
         CodexFoldFileSystem()
+    }
+}
+
+/// The extension starts with launchd's 256-descriptor soft limit. An open
+/// file can hold a daemon socket, a native descriptor and up to nine
+/// prefetch channels with their own sockets, so a burst of
+/// concurrent readers exhausted the limit and every mount read failed with
+/// EMFILE. Raise the soft limit within the hard limit once at start.
+enum CodexFoldDescriptorLimit {
+    static let target: rlim_t = 16384
+
+    static func raise() {
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { return }
+        for wanted in [min(limit.rlim_max, target), min(limit.rlim_max, rlim_t(OPEN_MAX))] where limit.rlim_cur < wanted {
+            var raised = limit
+            raised.rlim_cur = wanted
+            if setrlimit(RLIMIT_NOFILE, &raised) == 0 {
+                return
+            }
+        }
+    }
+}
+
+/// Bounds prefetch channels across every open file, so descriptor use stays
+/// fixed however many files are read at once. A file that cannot get a
+/// channel is still read through its own handle, only without prefetch.
+enum CodexFoldPrefetchBudget {
+    static let limit = 48
+    private static let lock = NSLock()
+    private static var used = 0
+
+    static func reserve() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard used < limit else { return false }
+        used += 1
+        return true
+    }
+
+    static func release() {
+        lock.lock()
+        used = max(0, used - 1)
+        lock.unlock()
     }
 }
 
@@ -126,7 +174,6 @@ private final class CodexFoldPrefetchChannel {
     let handle: UInt64
     let generation: UInt64
     let clientEpoch: UInt64
-    let sharedReadWindow: WireSharedReadWindow?
     private(set) var nativeReadFD: Int32?
     private var closed = false
 
@@ -136,7 +183,6 @@ private final class CodexFoldPrefetchChannel {
         self.generation = generation
         self.clientEpoch = binding.clientEpoch
         self.nativeReadFD = binding.opened.nativeReadFD
-        self.sharedReadWindow = binding.opened.sharedReadWindow
     }
 
     func close(client: DaemonClient) {
@@ -148,6 +194,7 @@ private final class CodexFoldPrefetchChannel {
         }
         try? client.handleOperation(.release, handle: handle, connection: connection)
         connection.close()
+        CodexFoldPrefetchBudget.release()
     }
 
     deinit {
@@ -155,6 +202,9 @@ private final class CodexFoldPrefetchChannel {
             Darwin.close(nativeReadFD)
         }
         connection.close()
+        if !closed {
+            CodexFoldPrefetchBudget.release()
+        }
     }
 }
 
@@ -168,7 +218,6 @@ private final class CodexFoldIO {
     let handle: UInt64
     let path: String
     let writable: Bool
-    let openFlags: Int32
     let clientEpoch: UInt64
     private let foregroundFetchLock = NSLock()
     private let cacheLock = NSLock()
@@ -180,12 +229,12 @@ private final class CodexFoldIO {
     private var prefetchGroups: [Int64: DispatchGroup] = [:]
     private var prefetchFrontier: Int64 = 0
     private var sequentialHintBlockOffset: Int64?
+    private var scan = CodexFoldScanDetector()
     private var cachePruneOffset: Int64 = 0
     private var cacheGeneration: UInt64 = 1
     private var fileSize: Int64
     private var closed = false
     private var nativeReadFD: Int32?
-    private let sharedReadWindow: WireSharedReadWindow?
     private var idlePrefetchChannels: [CodexFoldPrefetchChannel] = []
     private var prefetchChannelCount = 0
     private var prefetchPoolGeneration: UInt64 = 1
@@ -201,18 +250,15 @@ private final class CodexFoldIO {
         handle: UInt64,
         path: String,
         writable: Bool,
-        openFlags: Int32,
         clientEpoch: UInt64,
         size: UInt64,
-        nativeReadFD: Int32? = nil,
-        sharedReadWindow: WireSharedReadWindow? = nil
+        nativeReadFD: Int32? = nil
     ) {
         self.client = client
         self.connection = connection
         self.handle = handle
         self.path = path
         self.writable = writable
-        self.openFlags = openFlags
         self.clientEpoch = clientEpoch
         self.fileSize = Self.normalizedFileSize(size)
         let readAheadPolicy = CodexFoldReadAheadPolicy(
@@ -232,13 +278,9 @@ private final class CodexFoldIO {
                 Darwin.close(nativeReadFD)
             }
             self.nativeReadFD = nil
-            self.sharedReadWindow = nil
         } else {
             self.nativeReadFD = nativeReadFD
-            self.sharedReadWindow = sharedReadWindow
         }
-        primePrefetchChannelsIfBeneficial()
-        primeReadAheadIfBeneficial()
     }
 
     func read(
@@ -285,7 +327,7 @@ private final class CodexFoldIO {
             }
             guard !isClosed() else { throw POSIXError(.EBADF) }
 
-            if readAheadLength(offset: fetchOffset) > 0 {
+            if readsContinueScan(offset: offset, length: length), readAheadLength(offset: fetchOffset) > 0 {
                 let generation = currentCacheGeneration()
                 schedulePrefetchBlock(offset: fetchOffset, generation: generation)
                 waitForPrefetch(offset: fetchOffset)
@@ -299,8 +341,7 @@ private final class CodexFoldIO {
             handle: handle,
             offset: offset,
             length: length,
-            connection: connection,
-            sharedWindow: sharedReadWindow
+            connection: connection
         )
         return buffer.withUnsafeMutableBytes { destination in
             _ = data.copyBytes(to: destination.bindMemory(to: UInt8.self))
@@ -308,24 +349,18 @@ private final class CodexFoldIO {
         }
     }
 
+    /// A block is 12 MiB, so a reader that wants one page must not wait for it.
+    private func readsContinueScan(offset: Int64, length: Int) -> Bool {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return scan.continues(offset: offset, length: length)
+    }
+
     func invalidateReadCache() {
         cacheLock.lock()
         resetReadCacheLocked()
         cacheLock.unlock()
         invalidatePrefetchChannels()
-    }
-
-    var supportsVerifiedWriteReplay: Bool {
-        openFlags & Int32(bitPattern: UInt32(1) << 31) != 0
-    }
-
-    func readForWriteVerification(offset: Int64, length: Int) throws -> Data {
-        try client.read(
-            handle: handle,
-            offset: offset,
-            length: length,
-            connection: connection
-        )
     }
 
     var usesNativeReadFD: Bool {
@@ -385,6 +420,7 @@ private final class CodexFoldIO {
         prefetchGroups.removeAll(keepingCapacity: false)
         prefetchFrontier = 0
         sequentialHintBlockOffset = nil
+        scan = CodexFoldScanDetector()
         cachePruneOffset = 0
     }
 
@@ -404,7 +440,7 @@ private final class CodexFoldIO {
             prefetchPoolLock.unlock()
             return channel
         }
-        guard prefetchChannelCount < maxCachedBlocks else {
+        guard prefetchChannelCount < maxCachedBlocks, CodexFoldPrefetchBudget.reserve() else {
             prefetchPoolLock.unlock()
             return nil
         }
@@ -416,6 +452,7 @@ private final class CodexFoldIO {
         do {
             binding = try client.openBinding(path, flags: O_RDONLY)
         } catch {
+            CodexFoldPrefetchBudget.release()
             releasePrefetchChannelReservation()
             throw error
         }
@@ -434,44 +471,6 @@ private final class CodexFoldIO {
             return nil
         }
         return channel
-    }
-
-    private func primePrefetchChannelsIfBeneficial() {
-        guard shouldPrimeReadAhead else {
-            return
-        }
-
-        var channels: [CodexFoldPrefetchChannel] = []
-        channels.reserveCapacity(maxCachedBlocks)
-        for _ in 0..<maxCachedBlocks {
-            do {
-                guard let channel = try checkoutPrefetchChannel() else { break }
-                channels.append(channel)
-            } catch {
-                break
-            }
-        }
-        for channel in channels {
-            returnPrefetchChannel(channel, healthy: true)
-        }
-    }
-
-    private func primeReadAheadIfBeneficial() {
-        guard shouldPrimeReadAhead else {
-            return
-        }
-        let generation = currentCacheGeneration()
-        let blockSize = Int64(readAheadBytes)
-        for index in 0..<scheduledPrefetchCount {
-            schedulePrefetchBlock(offset: Int64(index) * blockSize, generation: generation)
-        }
-    }
-
-    private var shouldPrimeReadAhead: Bool {
-        !writable &&
-            nativeReadFD == nil &&
-            sharedReadWindow != nil &&
-            fileSize >= Int64(readAheadBytes * maxCachedBlocks)
     }
 
     private func returnPrefetchChannel(_ channel: CodexFoldPrefetchChannel, healthy: Bool) {
@@ -866,27 +865,6 @@ private final class CodexFoldIO {
                 block = CodexFoldCachedReadBlock(
                     data: try Self.readNativeDescriptor(nativeReadFD, offset: offset, length: fetchLength)
                 )
-            } else if let sharedWindow = checkedOut.sharedReadWindow {
-                let result = try client.readBorrowingSharedWindow(
-                    handle: checkedOut.handle,
-                    offset: offset,
-                    length: fetchLength,
-                    connection: checkedOut.connection,
-                    sharedWindow: sharedWindow
-                )
-                switch result {
-                case .copied(let data):
-                    block = CodexFoldCachedReadBlock(data: data)
-                case .sharedWindow(let count):
-                    block = try CodexFoldCachedReadBlock(
-                        sharedWindow: sharedWindow,
-                        count: count,
-                        release: { [weak self, checkedOut] in
-                            self?.returnPrefetchChannel(checkedOut, healthy: true)
-                        }
-                    )
-                    channel = nil
-                }
             } else {
                 block = CodexFoldCachedReadBlock(
                     data: try client.read(
@@ -1225,7 +1203,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             var entry: WireEntry
             switch type {
             case .file:
-                let created = try client.create(itemPath, flags: O_RDWR | O_APPEND)
+                let created = try client.create(itemPath, flags: O_RDWR)
                 try client.handleOperation(.release, handle: created.1, connection: created.0)
                 created.0.close()
                 createdType = .file
@@ -1698,7 +1676,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
     private func ensureIO(
         _ item: CodexFoldItem,
         writable: Bool,
-        noLaterThan deadline: Date? = nil
+        noLaterThan deadline: AwakeDeadline? = nil
     ) throws -> CodexFoldIO {
         if let existing = item.io() {
             if existing.clientEpoch == client.currentEpoch, !writable || existing.writable {
@@ -1706,11 +1684,9 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             }
             closeIO(item.removeIO(ifSame: existing))
         }
-        var flags: Int32 = writable ? O_RDWR : O_RDONLY
-        if writable && item.entry.path.hasSuffix(".jsonl") && !item.entry.name.hasPrefix("._") {
-            flags |= O_APPEND
-            flags |= Int32(bitPattern: 1 << 31)
-        }
+        // The kernel gives every write its offset, appends included, so no
+        // file needs an append mode here.
+        let flags: Int32 = writable ? O_RDWR : O_RDONLY
         let binding = try client.openBinding(
             item.entry.path,
             flags: flags,
@@ -1722,11 +1698,9 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             handle: binding.opened.handle,
             path: item.entry.path,
             writable: writable,
-            openFlags: flags,
             clientEpoch: binding.clientEpoch,
             size: item.entry.size,
-            nativeReadFD: binding.opened.nativeReadFD,
-            sharedReadWindow: binding.opened.sharedReadWindow
+            nativeReadFD: binding.opened.nativeReadFD
         )
         let installed = item.installIO(io, requiresWritable: writable)
         closeIO(installed.discarded)
@@ -1739,7 +1713,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         length: Int,
         into buffer: FSMutableFileDataBuffer
     ) throws -> Int {
-        var recoveryDeadline: Date?
+        var recoveryDeadline: AwakeDeadline?
         var attempts = 0
         while attempts < 8 {
             let io = try ensureIO(
@@ -1756,7 +1730,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                 )
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? Date().addingTimeInterval(frontendRecoveryTimeout)
+                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
                 recoveryDeadline = deadline
                 try client.recover(
                     after: error,
@@ -1764,21 +1738,22 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                     noLaterThan: deadline
                 )
                 closeIO(item.removeIO(ifSame: io))
-                guard Date() <= deadline else { throw POSIXError(.ETIMEDOUT) }
+                guard !deadline.hasPassed else { throw POSIXError(.ETIMEDOUT) }
                 attempts += 1
             }
         }
         throw POSIXError(.ETIMEDOUT)
     }
 
+    /// A write puts the same bytes at the same offset however often it runs, so
+    /// one whose reply was lost is simply sent again.
     private func writeWithRecovery(
         _ contents: Data,
         to item: CodexFoldItem,
         offset: Int64
     ) throws -> Int {
         guard !contents.isEmpty else { return 0 }
-        var recoveryDeadline: Date?
-        var outcomeIsUncertain = false
+        var recoveryDeadline: AwakeDeadline?
         var attempts = 0
 
         while attempts < 8 {
@@ -1789,40 +1764,6 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             )
             io.invalidateReadCache()
 
-            if outcomeIsUncertain {
-                do {
-                    let existing = try io.readForWriteVerification(
-                        offset: offset,
-                        length: contents.count
-                    )
-                    switch wireWriteRecoveryDecision(
-                        existing: existing,
-                        requested: contents,
-                        supportsSnapshotReplay: io.supportsVerifiedWriteReplay
-                    ) {
-                    case .alreadyCommitted:
-                        return contents.count
-                    case .replaySnapshot:
-                        break
-                    case .conflict:
-                        throw POSIXError(.EIO)
-                    }
-                } catch {
-                    guard isRecoverableBindingError(error) else { throw error }
-                    let deadline = recoveryDeadline ?? Date().addingTimeInterval(frontendRecoveryTimeout)
-                    recoveryDeadline = deadline
-                    try client.recover(
-                        after: error,
-                        observedEpoch: io.clientEpoch,
-                        noLaterThan: deadline
-                    )
-                    closeIO(item.removeIO(ifSame: io))
-                    guard Date() <= deadline else { throw POSIXError(.ETIMEDOUT) }
-                    attempts += 1
-                    continue
-                }
-            }
-
             do {
                 let count = try client.write(
                     handle: io.handle,
@@ -1830,13 +1771,13 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                     data: contents,
                     connection: io.connection
                 )
-                guard count >= 0, count <= contents.count else {
+                guard count == contents.count else {
                     throw POSIXError(.EPROTO)
                 }
                 return count
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? Date().addingTimeInterval(frontendRecoveryTimeout)
+                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
                 recoveryDeadline = deadline
                 try client.recover(
                     after: error,
@@ -1844,8 +1785,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                     noLaterThan: deadline
                 )
                 closeIO(item.removeIO(ifSame: io))
-                outcomeIsUncertain = true
-                guard Date() <= deadline else { throw POSIXError(.ETIMEDOUT) }
+                guard !deadline.hasPassed else { throw POSIXError(.ETIMEDOUT) }
                 attempts += 1
             }
         }

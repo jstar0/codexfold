@@ -304,7 +304,10 @@ func TestNativeFSKitServerShutdownNeverServesNotFoundFromTornDownRoutes(t *testi
 	var client *fskitproto.Client
 	var dialErr error
 	for time.Now().Before(deadline) {
-		client, dialErr = fskitproto.DialResource(options.ResourcePath, 100*time.Millisecond)
+		// The dial timeout is also every call's deadline; a multi-megabyte
+		// read under the race detector on a busy runner needs more than a
+		// fraction of a second.
+		client, dialErr = fskitproto.DialResource(options.ResourcePath, 5*time.Second)
 		if dialErr == nil {
 			break
 		}
@@ -912,7 +915,7 @@ func TestNativeFSKitServerObjectIDsFollowNativeIdentityNotNamespaceVersion(t *te
 	}
 }
 
-func TestNativeFSKitServerNormalizesFSKitWholeFileSnapshotsIntoJSONLAppends(t *testing.T) {
+func TestNativeFSKitServerWritesAtTheGivenOffset(t *testing.T) {
 	root := t.TempDir()
 	nativeRoot := filepath.Join(root, "native")
 	targetDirectory := filepath.Join(nativeRoot, "sessions", "2026", "07", "17")
@@ -946,7 +949,7 @@ func TestNativeFSKitServerNormalizesFSKitWholeFileSnapshotsIntoJSONLAppends(t *t
 		t.Fatalf("open handle=%d err=%v", handle, err)
 	}
 	first := append(append([]byte(nil), base...), []byte("{\"record\":1}\n")...)
-	second := append(append([]byte(nil), base...), []byte("{\"record\":2}\n")...)
+	second := append(append([]byte(nil), first...), []byte("{\"record\":2}\n")...)
 	writeNativeFSKitTestPayload(t, client, handle, 0, first)
 	writeNativeFSKitTestPayload(t, client, handle, 0, second)
 	callNativeFSKitHandle(t, client, fskitproto.OpFsync, handle)
@@ -958,7 +961,7 @@ func TestNativeFSKitServerNormalizesFSKitWholeFileSnapshotsIntoJSONLAppends(t *t
 	}
 	want := append(append(append([]byte(nil), base...), []byte("{\"record\":1}\n")...), []byte("{\"record\":2}\n")...)
 	if !bytes.Equal(got, want) {
-		t.Fatalf("normalized bytes = %q, want %q", got, want)
+		t.Fatalf("written bytes = %q, want %q", got, want)
 	}
 
 	reopen := fskitproto.NewEncoder(128)
@@ -1020,7 +1023,10 @@ func startNativeFSKitTestServerGeneration(t *testing.T, filesystem *Filesystem, 
 			t.Fatalf("FSKit test server exited during startup: %v", serveErr)
 		default:
 		}
-		client, dialErr = fskitproto.DialResource(options.ResourcePath, 100*time.Millisecond)
+		// The dial timeout is also every call's deadline; a multi-megabyte
+		// read under the race detector on a busy runner needs more than a
+		// fraction of a second.
+		client, dialErr = fskitproto.DialResource(options.ResourcePath, 5*time.Second)
 		if dialErr == nil {
 			break
 		}

@@ -6,10 +6,12 @@
 /*.sqlite-shm
 /*.sqlite-wal
 *.prof
+*.profraw
 *.test
 .DS_Store
 .worktrees/
 /.tmp/
+/.tmp-test-windows-runtime/
 
 # Xcode build products and derived data
 platform/darwin/fskit/build/

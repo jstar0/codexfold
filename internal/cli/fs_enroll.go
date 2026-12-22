@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/samekind/codexfold/internal/codex"
@@ -39,6 +40,8 @@ type enrollmentFlags struct {
 	statusPaths        []string
 	reclaimWorkers     int
 	backgroundIdle     func() bool
+	externalWorker     bool
+	filesystemReady    func() error
 }
 
 type enrollmentApplyHooks struct {
@@ -92,6 +95,7 @@ var runEnrollmentCommand = func(ctx context.Context, args []string) error {
 		}
 	}
 	command.Env = enrollmentChildEnvironment(os.Environ())
+	configureEnrollmentChild(command)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
@@ -114,6 +118,7 @@ func enrollmentChildEnvironment(environment []string) []string {
 var runServiceEnrollmentCycle = applyEnrollmentCycle
 
 var discoverEnrollmentSessionStates = vfs.DiscoverSessionStates
+var discoverEnrollmentSessionDeletions = vfs.DiscoverSessionDeletions
 
 var verifyEnrollmentPack = func(ctx context.Context, home, store string) error {
 	return runEnrollmentCommand(ctx, []string{"pack", "doctor", "--codex-home", home, "--store", store})
@@ -128,10 +133,8 @@ var runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.St
 		StoreDir: store, Apply: true,
 		// Old packs are retained only by live leases or failed recovery proof,
 		// not an unconditional second full copy of the compressed store.
-		KeepPackGenerations: 1,
-		AuthorizePackGenerationRemoval: func(ctx context.Context, candidate storage.GCCandidate) (storage.PackGenerationRemovalGuard, error) {
-			return pack.AuthorizeGenerationRemoval(ctx, store, candidate)
-		},
+		KeepPackGenerations:            1,
+		AuthorizePackGenerationRemoval: pack.NewGenerationRemovalAuthorizer(store),
 	})
 }
 
@@ -142,6 +145,9 @@ func newFSEnrollCommand() *cobra.Command {
 	command.AddCommand(newFSEnrollPlanCommand())
 	command.AddCommand(newFSEnrollApplyCommand())
 	command.AddCommand(newFSEnrollReclaimCommand())
+	command.AddCommand(newFSEnrollRunCommand())
+	command.AddCommand(newFSEnrollStopCommand())
+	addPlatformEnrollmentCommands(command)
 	return command
 }
 
@@ -253,7 +259,6 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	if err := enroll.SaveObservations(enrollmentObservationPath(store), plan.Observations); err != nil {
 		return FSEnrollmentApplyResult{}, err
 	}
-	mount := defaultMountPoint(home, flags.mountPoint)
 	nativeRoot := flags.nativeRoot
 	if nativeRoot == "" {
 		nativeRoot = filepath.Join(home, "fold-native")
@@ -263,15 +268,17 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	if err != nil {
 		return FSEnrollmentApplyResult{Plan: plan}, err
 	}
-	managed := make(map[string]struct{}, len(states))
-	for _, state := range states {
-		managed[state.SessionID] = struct{}{}
+	_, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	if err != nil {
+		return FSEnrollmentApplyResult{Plan: plan}, err
 	}
 	selected, applied, err := enroll.Revalidate(ctx, plan, enroll.RevalidateOptions{
 		Limit: flags.batchSize,
-		IsManaged: func(_ context.Context, sessionID string) (bool, error) {
-			_, ok := managed[sessionID]
-			return ok, nil
+		IsManaged: func(_ context.Context, key string) (bool, error) {
+			// A candidate that is no longer in the scan was managed, moved or
+			// replaced since planning.
+			_, still := candidates[key]
+			return !still, nil
 		},
 	})
 	result := FSEnrollmentApplyResult{Plan: plan, Apply: applied}
@@ -288,7 +295,7 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		// Each child command is a separately completed operation. The final
 		// doctor remains outstanding until it succeeds, so progress cannot show
 		// 100% while verification is still running.
-		operationTotal = len(selected)*2 + 3
+		operationTotal = len(selected) + 3
 	}
 	if !hooks.skipMaintenance {
 		operationTotal += len(selected) + 2
@@ -318,17 +325,39 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 			return result, err
 		}
 		hooks.reportPhase(enroll.PhaseFolding)
-		if err := revalidateEnrollmentDecision(ctx, home, decision, true); err != nil {
-			foldErrors = append(foldErrors, fmt.Errorf("prepare enrollment for %s: %w", decision.SessionID, err))
+		candidate, ok := candidates[decision.SessionID]
+		if !ok {
 			continue
 		}
-		if err := runEnrollmentCommand(ctx, []string{"fold", decision.SessionID, "--codex-home", home, "--store", store, "--apply", "--overwrite"}); err != nil {
+		info, err := os.Lstat(candidate.Native)
+		if err != nil || mountfs.NativeFileIdentity(info) != candidate.Identity ||
+			info.Size() != decision.Fingerprint.Size || info.ModTime().UnixNano() != decision.Fingerprint.ModTimeUnixNano {
+			// Changed since it was planned; a later cycle observes it again.
+			continue
+		}
+		id, err := newEnrollmentID()
+		if err != nil {
+			return result, err
+		}
+		// The daemon folds, verifies and publishes the file in one namespace
+		// transaction; it never removes the native file before publishing.
+		answer, err := enrollNativeCandidate(ctx, store, enrollmentRequest{
+			ID: id, Route: candidate.Route, Observed: candidate.Identity, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		if err != nil {
 			if ctx.Err() != nil {
 				return result, err
 			}
-			foldErrors = append(foldErrors, fmt.Errorf("fold enrollment for %s: %w", decision.SessionID, err))
+			foldErrors = append(foldErrors, fmt.Errorf("enroll %s: %w", candidate.Route, err))
 			continue
 		}
+		if !answer.Committed {
+			if !answer.Rejected {
+				foldErrors = append(foldErrors, fmt.Errorf("enroll %s: %s", candidate.Route, answer.Error))
+			}
+			continue
+		}
+		decision.SessionID = id
 		folded = append(folded, decision)
 		operationDone++
 		hooks.reportProgress(operationDone, operationTotal)
@@ -365,40 +394,9 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		operationDone++
 		hooks.reportProgress(operationDone, operationTotal)
 	}
-	// A session that cannot be routed is this session's problem, not the batch's.
-	// Returning here skips reclamation, and reclamation is the half of the cycle
-	// that shrinks the store: the pack build above has already written a new
-	// generation, so aborting leaves the store larger than it started and does it
-	// again every cycle for as long as one session stays stuck. Collect the
-	// failures, keep going, and report them after the space has been reclaimed.
+	// Each committed file is already routed by the daemon's transaction.
 	var migrationErrors []error
-	for _, decision := range folded {
-		if err := hooks.stopIfRequested(); err != nil {
-			return result, err
-		}
-		hooks.reportPhase(enroll.PhaseMigrating)
-		if err := revalidateEnrollmentDecision(ctx, home, decision, false); err != nil {
-			migrationErrors = append(migrationErrors, fmt.Errorf("commit enrollment for %s: %w", decision.SessionID, err))
-			continue
-		}
-		arguments := []string{
-			"fs", "migrate", decision.SessionID, "--codex-home", home, "--store", store,
-			"--mount", mount, "--canonical-namespace", "--native-root", nativeRoot, "--apply",
-		}
-		if flags.canary {
-			arguments = append(arguments, "--compatibility-canary", "--cli", "none", "--desktop-app", "none")
-		}
-		if err := runEnrollmentCommand(ctx, arguments); err != nil {
-			if ctx.Err() != nil {
-				return result, err
-			}
-			migrationErrors = append(migrationErrors, fmt.Errorf("migrate enrollment for %s: %w", decision.SessionID, err))
-			continue
-		}
-		result.Apply.Applied++
-		operationDone++
-		hooks.reportProgress(operationDone, operationTotal)
-	}
+	result.Apply.Applied += len(folded)
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}
@@ -428,40 +426,13 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	return result, errors.Join(append(append(foldErrors, migrationErrors...), maintenanceErr)...)
 }
 
-func revalidateEnrollmentDecision(ctx context.Context, home string, decision enroll.Decision, validateRollout bool) error {
-	sessions, err := codex.LoadSessions(home)
-	if err != nil {
-		return err
-	}
-	current, err := findSession(sessions, decision.SessionID)
-	if err != nil {
-		return err
-	}
-	if filepath.Clean(current.RolloutPath) != filepath.Clean(decision.RolloutPath) {
-		return errors.New("session route changed after enrollment planning")
-	}
-	writers, err := enrollmentWriterProbe(ctx, []codex.Session{current})
-	if err != nil {
-		return fmt.Errorf("recheck native session writer: %w", err)
-	}
-	if writers[current.ID] {
-		return errors.New("session acquired an active native writer after enrollment planning")
-	}
-	if validateRollout {
-		if _, err := mountfs.ValidateNativeRollout(ctx, decision.RolloutPath); err != nil {
-			return fmt.Errorf("native rollout is not eligible for transparent routing: %w", err)
-		}
-	}
-	return nil
-}
-
 func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval time.Duration, report enrollmentCycleReporter) {
 	control := resolveEnrollmentControl(flags, interval)
 	nextApply := time.Time{}
 	if control.Enabled {
 		nextApply = time.Now()
 	}
-	progress := applyEnrollmentControl(newEnrollmentProgress(flags, control, enroll.PhaseDisabled), flags, control)
+	progress := applyEnrollmentControl(newEnrollmentProgress(flags, control, enrollmentInactivePhase(control)), flags, control)
 	if control.Enabled {
 		progress.Phase = enroll.PhaseIdle
 		progress.NextCheckAt = nextApply
@@ -506,7 +477,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 				progress.Phase = enroll.PhaseIdle
 				progress.NextCheckAt = nextApply
 			} else {
-				progress.Phase = enroll.PhaseDisabled
+				progress.Phase = enrollmentInactivePhase(control)
 				progress.NextCheckAt = time.Time{}
 			}
 			publishEnrollmentProgress(flags, progress)
@@ -515,10 +486,12 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		if !control.Enabled || nextApply.IsZero() || now.Before(nextApply) {
 			progress = applyEnrollmentControl(progress, flags, control)
 			if control.Enabled {
-				progress.Phase = enroll.PhaseIdle
+				if progress.Phase != enroll.PhaseWaitingReclaim {
+					progress.Phase = enroll.PhaseIdle
+				}
 				progress.NextCheckAt = nextApply
 			} else {
-				progress.Phase = enroll.PhaseDisabled
+				progress.Phase = enrollmentInactivePhase(control)
 				progress.NextCheckAt = time.Time{}
 			}
 			publishEnrollmentProgress(flags, progress)
@@ -536,6 +509,11 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 
 		cycleCtx, cycleCancel := context.WithCancel(ctx)
 		watchDone := make(chan struct{})
+		// The cycle can spend minutes inside a child command. Keep publishing
+		// worker liveness without inventing completed operations, and serialize
+		// those writes with phase/progress callbacks so an older snapshot cannot
+		// overwrite a newer one.
+		var progressMu sync.Mutex
 		go func() {
 			defer close(watchDone)
 			poll := enrollmentPolicyPollInterval
@@ -553,16 +531,30 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 						cycleCancel()
 						return
 					}
+					progressMu.Lock()
+					publishEnrollmentProgress(flags, progress)
+					progressMu.Unlock()
 				}
 			}
 		}()
+		// Folding Codex .zst files adds manifests; one appearing between this
+		// cycle's pack build and its loose retirement fails the pack-only proof.
+		storeMaintenanceMu.Lock()
 		result, err := runServiceEnrollmentCycle(cycleCtx, cycleFlags, enrollmentApplyHooks{
-			onManagedCount: func(count int) { progress.ManagedCount = count },
+			onManagedCount: func(count int) {
+				progressMu.Lock()
+				defer progressMu.Unlock()
+				progress.ManagedCount = count
+			},
 			onPhase: func(phase string) {
+				progressMu.Lock()
+				defer progressMu.Unlock()
 				progress.Phase = phase
 				publishEnrollmentProgress(flags, progress)
 			},
 			onProgress: func(done, total int) {
+				progressMu.Lock()
+				defer progressMu.Unlock()
 				progress.CycleDone = done
 				progress.CycleTotal = total
 				publishEnrollmentProgress(flags, progress)
@@ -571,6 +563,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 				return !resolveEnrollmentControl(flags, interval).Enabled
 			},
 		})
+		storeMaintenanceMu.Unlock()
 		cycleCancel()
 		<-watchDone
 		if report != nil {
@@ -603,7 +596,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 			progress.NextCheckAt = nextApply
 		} else {
 			nextApply = time.Time{}
-			progress.Phase = enroll.PhaseDisabled
+			progress.Phase = enrollmentInactivePhase(control)
 			progress.NextCheckAt = time.Time{}
 		}
 		progress = applyEnrollmentControl(progress, flags, control)
@@ -638,9 +631,30 @@ func resolveEnrollmentControl(flags enrollmentFlags, flagInterval time.Duration)
 	}
 	control, err := enroll.LoadControl(path)
 	if err != nil {
-		return enroll.Control{
+		invalid := enroll.Control{
 			Present:     true,
 			ConfigError: fmt.Sprintf("enrollment policy is invalid: %v", err),
+		}
+		if flags.externalWorker {
+			invalid.BlockedPhase = enroll.PhaseConfigInvalid
+		}
+		return invalid
+	}
+	if flags.externalWorker {
+		// A missing worker policy must not revive process defaults. The service
+		// stays available for a later valid policy, without changing user intent.
+		control.Present = true
+		control.RequestedEnabled = control.Enabled
+		if control.Enabled {
+			readyErr := requireBuiltinEnrollmentPaused(enrollmentStorePath(flags), time.Now())
+			if readyErr == nil && flags.filesystemReady != nil {
+				readyErr = flags.filesystemReady()
+			}
+			if readyErr != nil {
+				control.Enabled = false
+				control.BlockedPhase = enroll.PhaseWaitingFilesystem
+				control.BlockReason = readyErr.Error()
+			}
 		}
 	}
 	if !control.Present {
@@ -663,6 +677,9 @@ func flagEnrollmentControl(flags enrollmentFlags, flagInterval time.Duration) en
 }
 
 func enrollmentControlPath(flags enrollmentFlags) string {
+	if flags.externalWorker {
+		return enroll.WorkerControlPath(enrollmentStorePath(flags))
+	}
 	if flags.storeDir != "" {
 		if !filepath.IsAbs(flags.storeDir) {
 			return ""
@@ -695,6 +712,9 @@ func effectiveEnrollmentInterval(control enroll.Control, flagInterval time.Durat
 func enrollmentControlChanged(previous enroll.Control, next enroll.Control) bool {
 	return previous.Present != next.Present ||
 		previous.ConfigError != next.ConfigError ||
+		previous.RequestedEnabled != next.RequestedEnabled ||
+		previous.BlockedPhase != next.BlockedPhase ||
+		previous.BlockReason != next.BlockReason ||
 		previous.Enabled != next.Enabled ||
 		previous.Interval != next.Interval ||
 		previous.StableFor != next.StableFor ||
@@ -731,14 +751,17 @@ func newEnrollmentProgress(flags enrollmentFlags, control enroll.Control, phase 
 }
 
 func applyEnrollmentControl(progress enroll.Progress, flags enrollmentFlags, control enroll.Control) enroll.Progress {
-	progress.Enabled = control.Enabled
+	progress.Enabled = control.Enabled || control.RequestedEnabled
 	progress.Interval = control.Interval
 	progress.StableFor = control.StableFor
 	progress.ArchivedOnly = control.ArchivedOnly
 	if control.ConfigError != "" {
 		progress.LastError = control.ConfigError
 		progress.ErrorKind = "configuration"
-	} else if progress.ErrorKind == "configuration" {
+	} else if control.BlockReason != "" {
+		progress.LastError = control.BlockReason
+		progress.ErrorKind = "filesystem"
+	} else if progress.ErrorKind == "configuration" || progress.ErrorKind == "filesystem" {
 		progress.LastError = ""
 		progress.ErrorKind = ""
 	}
@@ -749,6 +772,13 @@ func applyEnrollmentControl(progress enroll.Progress, flags enrollmentFlags, con
 	// instead of rediscovering every managed state on each heartbeat; startup
 	// and completed cycles refresh it, while managed status reports live health.
 	return progress
+}
+
+func enrollmentInactivePhase(control enroll.Control) string {
+	if control.BlockedPhase != "" {
+		return control.BlockedPhase
+	}
+	return enroll.PhaseDisabled
 }
 
 func enrollmentStorePath(flags enrollmentFlags) string {
@@ -797,7 +827,11 @@ func enrollmentManagedCount(flags enrollmentFlags, result FSEnrollmentApplyResul
 func publishEnrollmentProgress(flags enrollmentFlags, progress enroll.Progress) {
 	paths := append([]string(nil), flags.statusPaths...)
 	if store := enrollmentStorePath(flags); store != "" {
-		paths = append(paths, enroll.ProgressPath(store))
+		if flags.externalWorker {
+			paths = append(paths, enroll.WorkerProgressPath(store))
+		} else {
+			paths = append(paths, enroll.ProgressPath(store))
+		}
 	}
 	seen := make(map[string]struct{}, len(paths))
 	for _, path := range paths {
@@ -884,7 +918,9 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 			return enroll.Plan{}, "", err
 		}
 	}
-	sessions, err := codex.LoadSessions(home)
+	// Candidates are native files, not Codex threads: every unmanaged rollout
+	// file is considered on its own, and Codex's thread index is not read.
+	sessions, _, err := scanEnrollmentCandidates(home, nativeRoot, store)
 	if err != nil {
 		return enroll.Plan{}, "", err
 	}
@@ -892,14 +928,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	if err != nil {
 		return enroll.Plan{}, "", fmt.Errorf("probe native session writers: %w", err)
 	}
-	states, err := vfs.DiscoverSessionStates(store)
-	if err != nil {
-		return enroll.Plan{}, "", err
-	}
-	managed := make(map[string]struct{}, len(states))
-	for _, state := range states {
-		managed[state.SessionID] = struct{}{}
-	}
+	managed := make(map[string]struct{})
 	observations, err := enroll.LoadObservations(enrollmentObservationPath(store))
 	if err != nil {
 		return enroll.Plan{}, "", err
@@ -907,7 +936,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	mountHealthy := mountHealthProbe(mount) == nil
 	readiness := canonicalNamespaceReadiness{}
 	if flags.canonicalNamespace && mountHealthy {
-		readiness = enrollmentCanonicalNamespaceReadinessProbe(home, mount, nativeRoot)
+		readiness = enrollmentCanonicalNamespaceReadinessProbe(home, store, mount, nativeRoot)
 	}
 	guard, err := storage.DefaultGuard(store)
 	if err != nil {
@@ -935,6 +964,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 		// occurs between those decisions. Reuse one inventory for this plan;
 		// fold/pack/apply retain their fresh per-operation budget checks.
 		Budget: &storage.OnceInventoryGuard{Guard: guard},
+		Price:  enrollmentDryRunPricer(store),
 	}
 	plan, err := enroll.Build(ctx, input)
 	if err != nil || len(plan.Selected) == 0 {
@@ -1013,7 +1043,10 @@ func runEnrollmentMaintenance(ctx context.Context, home string, store string, ne
 }
 
 func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, store string, newlyApplied int, retireNative bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
-	beforeInventory, beforeInventoryErr := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true})
+	// The inventories before and after are taken only to report how much the
+	// pass reclaimed. They decide nothing, so they share what other scans read
+	// from unchanged manifests.
+	beforeInventory, beforeInventoryErr := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)})
 	batch := &nativeRetirementBatch{}
 	defer batch.Close()
 	ctx = context.WithValue(ctx, nativeRetirementBatchKey{}, batch)
@@ -1026,6 +1059,15 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 	if err != nil {
 		return result, err
 	}
+	// A deleted id is no longer a managed session, whatever state directory
+	// carries it: the service hides it the same way. An older build could
+	// reuse a deleted id for a later file; that state stays pinned to the
+	// deletion and must not fail every cycle trying to retire its snapshot.
+	deletions, err := discoverEnrollmentSessionDeletions(store)
+	if err != nil {
+		return result, fmt.Errorf("discover managed session deletions: %w", err)
+	}
+	states, _ = filterDeletedSessionMetadata(states, nil, deletedSessionIDs(deletions))
 	packPending, err := enrollmentHasManifestsNewerThanPack(store)
 	if err != nil {
 		return result, fmt.Errorf("inspect pending enrollment pack: %w", err)
@@ -1170,7 +1212,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		report()
 	}
 	if beforeInventoryErr == nil {
-		if after, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true}); err == nil && beforeInventory.TotalPhysicalBytes > after.TotalPhysicalBytes {
+		if after, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)}); err == nil && beforeInventory.TotalPhysicalBytes > after.TotalPhysicalBytes {
 			result.ActualReclaimedBytes = beforeInventory.TotalPhysicalBytes - after.TotalPhysicalBytes
 		}
 	}
@@ -1216,25 +1258,80 @@ func enrollmentHasManifestsNewerThanPack(store string) (bool, error) {
 		return false, err
 	}
 	packPresent := err == nil
-	entries, err := os.ReadDir(filepath.Join(store, "manifests"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
+	// Manifests below manifests/ (folded Codex .zst files) are live too.
+	pending := false
+	live := make(map[string]struct{})
+	err = filepath.WalkDir(filepath.Join(store, "manifests"), func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			return nil
+		}
+		relative, err := filepath.Rel(store, path)
+		if err != nil {
+			return err
+		}
+		live[filepath.ToSlash(relative)] = struct{}{}
 		if !packPresent {
-			return true, nil
+			pending = true
+			return nil
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return false, err
+			return err
 		}
 		if info.ModTime().After(current.ModTime()) {
+			pending = true
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || pending || !packPresent {
+		return pending, err
+	}
+	// A manifest the pack still carries but the store no longer has (a
+	// deleted session, a released .zst) leaves its objects in the pack until
+	// a build compacts them away. Without this nothing ever repacks after
+	// deletions alone.
+	if dropped, err := packHasDroppedManifests(store, live); err != nil || dropped {
+		return dropped, err
+	}
+	return packWasteWorthCompacting(store), nil
+}
+
+// packWasteWorthCompacting reports dead pack bytes that a build could now
+// free. On a nearly full disk a build rewrites only what fits, so the rest
+// is picked up by later cycles once space allows, not retried in vain.
+func packWasteWorthCompacting(store string) bool {
+	files, wasted, err := pack.GenerationWaste(store)
+	if err != nil || wasted < max(int64(512<<20), files/10) {
+		return false
+	}
+	limits, err := storage.LoadLimits(store)
+	if err != nil {
+		return false
+	}
+	available, err := storage.AvailableBytes(store)
+	return err == nil && available-limits.FreeSpaceReserveBytes >= 1<<30
+}
+
+func packHasDroppedManifests(store string, live map[string]struct{}) (bool, error) {
+	generation, err := pack.CurrentGeneration(store)
+	if err != nil {
+		return false, nil
+	}
+	catalog, err := pack.ReadRecoveryCatalog(filepath.Join(store, "packs", generation))
+	if err != nil {
+		return false, nil
+	}
+	for _, file := range catalog.Files {
+		if !strings.HasPrefix(file.Path, "manifests/") {
+			continue
+		}
+		if _, ok := live[file.Path]; !ok {
 			return true, nil
 		}
 	}

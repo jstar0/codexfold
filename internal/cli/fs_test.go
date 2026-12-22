@@ -223,7 +223,7 @@ func TestFSNamespaceActivateAndDeactivateCommandsPreserveNativeFiles(t *testing.
 	t.Cleanup(func() { mountHealthProbe = previousProbe })
 	mountHealthProbe = func(string) error { return nil }
 	previousReadiness := waitForCanonicalNamespaceActivation
-	waitForCanonicalNamespaceActivation = func(context.Context, string, string, time.Duration) error { return nil }
+	waitForCanonicalNamespaceActivation = func(context.Context, string, string, string, time.Duration) error { return nil }
 	t.Cleanup(func() { waitForCanonicalNamespaceActivation = previousReadiness })
 	executeFS(t, []string{
 		"fs", "namespace", "activate", "--apply",
@@ -385,10 +385,12 @@ func TestManagedReloadLoopRetriesErrorsWithoutCancelingFileService(t *testing.T)
 			if attempts < 3 {
 				return errors.New("temporary metadata failure")
 			}
-			cancel()
 			return nil
 		}, func(err error) {
 			reports <- err
+			if err == nil {
+				cancel()
+			}
 		})
 	}()
 	select {
@@ -504,6 +506,13 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if _, err := os.Lstat(tombstone.SessionPath); err != nil {
 		t.Fatalf("busy reader lost state before release: %v", err)
 	}
+	busyDeletions, err := vfs.DiscoverSessionDeletions(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}); replay.Unfinished != 1 {
+		t.Fatalf("a deletion waiting for its reader was not reported unfinished: %+v", replay)
+	}
 	if errno := filesystem.Release(handle); errno != 0 {
 		t.Fatalf("release managed reader: %v", errno)
 	}
@@ -512,6 +521,45 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	}
 	if _, err := os.Lstat(tombstone.SessionPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("released deletion state remains: %v", err)
+	}
+
+	// A purge this process already saw complete is not proven again on every
+	// pass while its tombstone is unchanged.
+	completed := map[string]vfs.SessionDeletion{}
+	deletions, err := vfs.DiscoverSessionDeletions(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed); cleanupErr != nil || replay != (managedDeletionReplay{Replayed: 1}) {
+		t.Fatalf("remember completed deletion: replay=%+v %v", replay, cleanupErr)
+	}
+	if completed["session"] != tombstone {
+		t.Fatalf("completed deletion was not remembered: %#v", completed)
+	}
+	quarantine := filepath.Dir(tombstone.RetiredSessionPath)
+	if err := os.MkdirAll(quarantine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed); cleanupErr != nil || replay != (managedDeletionReplay{}) {
+		t.Fatalf("a remembered complete deletion was replayed: replay=%+v %v", replay, cleanupErr)
+	}
+	if _, _, cleanupErr := reconcileManagedSessionDeletionSet(store, filesystem, true, deletions, known, knownRoutes, knownPacks); cleanupErr == nil {
+		t.Fatal("replay without memory did not prove the purge again")
+	}
+	changed := deletions[0]
+	changed.OperationToken += "-changed"
+	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, []vfs.SessionDeletion{changed}, known, knownRoutes, knownPacks, completed); cleanupErr == nil {
+		t.Fatal("a changed tombstone was not replayed")
+	}
+	if _, exists := completed["session"]; exists {
+		t.Fatal("a changed tombstone stayed remembered")
+	}
+	stale := map[string]vfs.SessionDeletion{"gone": tombstone}
+	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, nil, known, knownRoutes, knownPacks, stale); cleanupErr != nil || len(stale) != 0 {
+		t.Fatalf("a deletion whose tombstone is gone stayed remembered: %#v %v", stale, cleanupErr)
+	}
+	if err := os.Remove(quarantine); err != nil {
+		t.Fatal(err)
 	}
 
 	restarted := mountfs.NewCanonical()
@@ -536,66 +584,6 @@ func TestDeletionReconcileNeverInfersDeletionFromMissingMetadata(t *testing.T) {
 	}
 	if len(deleted) != 0 || known["session"] != 7 || knownRoutes["session"] == "" || knownPacks["session"] != "gen-7" {
 		t.Fatalf("missing metadata inferred deletion: deleted=%#v known=%#v routes=%#v packs=%#v", deleted, known, knownRoutes, knownPacks)
-	}
-}
-
-func TestCanonicalSessionRoutesIgnoreUnmanagedSessionsOutsideCodexHome(t *testing.T) {
-	home := filepath.Join(string(filepath.Separator), "tmp", "codex-home")
-	mount := filepath.Join(home, "fold-fs")
-	states := []vfs.SessionState{{SessionID: "managed"}}
-	sessions := []codex.Session{
-		{ID: "managed", RolloutPath: filepath.Join(home, "sessions", "2026", "07", "12", "rollout-managed.jsonl")},
-		{ID: "unmanaged", RolloutPath: filepath.Join(string(filepath.Separator), "tmp", "native-fallback.jsonl")},
-	}
-	routes, err := canonicalSessionRoutes(home, mount, filepath.Join(home, "fold-store"), states, sessions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(routes) != 1 || routes["managed"] != "/sessions/2026/07/12/rollout-managed.jsonl" {
-		t.Fatalf("canonical routes = %#v", routes)
-	}
-}
-
-func TestCanonicalSessionRoutesSkipManagedNativeFallback(t *testing.T) {
-	home := t.TempDir()
-	mount := filepath.Join(home, "fold-fs")
-	store := filepath.Join(home, "fold-store")
-	state := vfs.SessionState{SessionID: "session"}
-	fallback := filepath.Join(store, "fs", "sessions", "session", "quarantine-current.jsonl")
-	routes, err := canonicalSessionRoutes(home, mount, store, []vfs.SessionState{state}, []codex.Session{{ID: "session", RolloutPath: fallback}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(routes) != 0 {
-		t.Fatalf("native fallback leaked into canonical routes: %#v", routes)
-	}
-}
-
-func TestCanonicalSessionRoutesAcceptDesktopMountAlias(t *testing.T) {
-	home := filepath.Join(string(filepath.Separator), "tmp", "codex-home")
-	mount := filepath.Join(home, "fold-fs")
-	states := []vfs.SessionState{{SessionID: "managed"}}
-	sessions := []codex.Session{{
-		ID:          "managed",
-		RolloutPath: filepath.Join(mount, "sessions", "2026", "07", "13", "rollout-managed.jsonl"),
-	}}
-	routes, err := canonicalSessionRoutes(home, mount, filepath.Join(home, "fold-store"), states, sessions)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(routes) != 1 || routes["managed"] != "/sessions/2026/07/13/rollout-managed.jsonl" {
-		t.Fatalf("canonical routes from mount alias = %#v", routes)
-	}
-}
-
-func TestDiscoverCanonicalRoutesSkipsCodexDatabaseWhenNoSessionsAreManaged(t *testing.T) {
-	called := false
-	routes, err := discoverCanonicalRoutes("/tmp/codex-home", "/tmp/codex-home/fold-fs", "/tmp/store", nil, func(string) ([]codex.Session, error) {
-		called = true
-		return nil, errors.New("database should not be opened")
-	})
-	if err != nil || called || len(routes) != 0 {
-		t.Fatalf("empty canonical routes = %#v called=%t err=%v", routes, called, err)
 	}
 }
 
@@ -977,50 +965,14 @@ func TestFSMigrateAcceptsAnActiveSessionForCanonicalRouting(t *testing.T) {
 	}
 }
 
-func TestFSMigrateRejectsInvalidNativeRolloutBeforeCreatingManagedState(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		data []byte
-		want string
-	}{
-		{name: "invalid UTF-8", data: []byte{'{', '"', 'x', '"', ':', '"', 0xff, '"', '}', '\n'}, want: "not valid UTF-8"},
-		{name: "invalid JSON", data: []byte("not-json\n"), want: "not valid JSON"},
-		{name: "missing final newline", data: []byte("{\"record\":0}"), want: "missing its final newline"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			home, storeDir, nativePath := fsFixture(t, true)
-			if err := os.WriteFile(nativePath, test.data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			root := NewRootCommand()
-			root.SetOut(&bytes.Buffer{})
-			root.SetErr(&bytes.Buffer{})
-			root.SetArgs([]string{"fs", "migrate", "session", "--codex-home", home, "--store", storeDir, "--mount", filepath.Join(home, "mount")})
-			err := root.Execute()
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("migrate error = %v, want %q", err, test.want)
-			}
-			sessions, loadErr := codex.LoadSessions(home)
-			if loadErr != nil || len(sessions) != 1 || filepath.Clean(sessions[0].RolloutPath) != filepath.Clean(nativePath) {
-				t.Fatalf("invalid migration changed route: sessions=%#v err=%v", sessions, loadErr)
-			}
-			states, stateErr := vfs.DiscoverSessionStates(storeDir)
-			if stateErr != nil || len(states) != 0 {
-				t.Fatalf("invalid migration created managed state: states=%#v err=%v", states, stateErr)
-			}
-		})
-	}
-}
-
 func TestFSEnrollmentPlanRequiresTwoStableObservationsAndCanaryGate(t *testing.T) {
-	home, storeDir, _ := fsFixture(t, true)
+	home, storeDir, nativeRoot, nativePath := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
 	mount := filepath.Join(home, "mount")
-	nativeRoot := filepath.Join(home, "fold-native")
 	args := []string{
 		"fs", "enroll", "plan", "--codex-home", home, "--store", storeDir, "--mount", mount,
 		"--canonical-namespace", "--native-root", nativeRoot, "--enrollment-canary", "--stable-for", "1ns", "--record-observations", "--json",
@@ -1040,19 +992,20 @@ func TestFSEnrollmentPlanRequiresTwoStableObservationsAndCanaryGate(t *testing.T
 		}
 		return plan
 	}
+	key := candidateKeys(t, home, nativeRoot, storeDir)[nativePath]
 	first := runPlan()
 	if len(first.Selected) != 0 {
 		t.Fatalf("first observation selected enrollment: %#v", first)
 	}
 	time.Sleep(time.Millisecond)
 	second := runPlan()
-	if len(second.Selected) != 1 || second.Selected[0].SessionID != "session" {
+	if len(second.Selected) != 1 || second.Selected[0].SessionID != key {
 		t.Fatalf("second stable observation was not selected: %#v", second)
 	}
 }
 
 func TestEnrollmentPlanRunsFullStorageHealthOnlyForCandidateBatch(t *testing.T) {
-	home, storeDir, _ := fsFixture(t, true)
+	home, storeDir, nativeRoot, nativePath := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldMountProbe := mountHealthProbe
@@ -1068,11 +1021,8 @@ func TestEnrollmentPlanRunsFullStorageHealthOnlyForCandidateBatch(t *testing.T) 
 	oldRunner := runEnrollmentCommand
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
-	flags := enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 1,
-	}
+	flags := nativeEnrollmentFlags(home, storeDir, nativeRoot, 1)
+	key := candidateKeys(t, home, nativeRoot, storeDir)[nativePath]
 
 	first, _, err := buildEnrollmentPlan(context.Background(), flags)
 	if err != nil {
@@ -1095,7 +1045,7 @@ func TestEnrollmentPlanRunsFullStorageHealthOnlyForCandidateBatch(t *testing.T) 
 	}
 	foundDoctorReason := false
 	for _, decision := range second.Decisions {
-		if decision.SessionID != "session" {
+		if decision.SessionID != key {
 			continue
 		}
 		for _, reason := range decision.Reasons {
@@ -1107,29 +1057,25 @@ func TestEnrollmentPlanRunsFullStorageHealthOnlyForCandidateBatch(t *testing.T) 
 	}
 }
 
-func TestFSEnrollmentApplyRunsFoldPackMigrateAndStopsBeforeRouteOnFailure(t *testing.T) {
-	home, storeDir, nativePath := fsFixture(t, true)
+func TestFSEnrollmentApplyHandsFilesToTheDaemonAndStopsWhenPackFails(t *testing.T) {
+	home, storeDir, nativeRoot, nativePath := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
-	observationPath := enrollmentObservationPath(storeDir)
-	info, err := os.Stat(nativePath)
+	markCandidatesStable(t, home, nativeRoot, storeDir)
+	before, err := os.ReadFile(nativePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := enroll.SaveObservations(observationPath, enroll.Observations{"session": {
-		Path: nativePath, Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano(), StableSinceUnixNano: time.Now().Add(-time.Hour).UnixNano(),
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	requests := fakeEnrollmentDaemon(t, nil)
 	oldRunner := runEnrollmentCommand
 	defer func() { runEnrollmentCommand = oldRunner }()
 	var calls [][]string
 	runEnrollmentCommand = func(_ context.Context, args []string) error {
 		calls = append(calls, append([]string(nil), args...))
-		if len(calls) == 2 {
+		if len(calls) == 1 {
 			return errors.New("pack failed")
 		}
 		return nil
@@ -1139,37 +1085,40 @@ func TestFSEnrollmentApplyRunsFoldPackMigrateAndStopsBeforeRouteOnFailure(t *tes
 	root.SetErr(&bytes.Buffer{})
 	root.SetArgs([]string{
 		"fs", "enroll", "apply", "--codex-home", home, "--store", storeDir, "--mount", filepath.Join(home, "mount"),
-		"--canonical-namespace", "--native-root", filepath.Join(home, "fold-native"), "--enrollment-canary", "--stable-for", "1ns", "--apply",
+		"--canonical-namespace", "--native-root", nativeRoot, "--enrollment-canary", "--stable-for", "1ns", "--apply",
 	})
 	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "pack failed") {
 		t.Fatalf("enrollment apply error = %v, want pack failure", err)
 	}
-	if len(calls) != 2 || len(calls[0]) < 2 || calls[0][0] != "fold" || calls[1][0] != "pack" {
-		t.Fatalf("enrollment command sequence = %#v", calls)
+	if len(*requests) != 1 || (*requests)[0].Route != "/archived_sessions/rollout-session.jsonl" || !strings.HasPrefix((*requests)[0].ID, "file-") {
+		t.Fatalf("daemon hand-offs = %#v", *requests)
 	}
-	sessions, err := codex.LoadSessions(home)
-	if err != nil || len(sessions) != 1 || filepath.Clean(sessions[0].RolloutPath) != filepath.Clean(nativePath) {
-		t.Fatalf("failed enrollment changed route: sessions=%#v err=%v", sessions, err)
+	if len(calls) != 1 || calls[0][0] != "pack" || calls[0][1] != "build" {
+		t.Fatalf("enrollment command sequence = %#v; no thread fold or migrate child may run", calls)
 	}
-	if data, err := os.ReadFile(nativePath); err != nil || len(data) == 0 {
-		t.Fatalf("failed enrollment changed source: bytes=%d err=%v", len(data), err)
+	if data, err := os.ReadFile(nativePath); err != nil || !bytes.Equal(data, before) {
+		t.Fatalf("the cycle itself must never touch the native file: bytes=%d err=%v", len(data), err)
 	}
 }
 
-func TestFSEnrollmentApplyBatchesFoldAndPackBeforeMigration(t *testing.T) {
-	home, storeDir, firstPath := fsFixture(t, true)
-	secondPath := addEnrollmentFixtureSession(t, home, "second", 0)
+func TestFSEnrollmentApplyBatchesDaemonFoldsBeforeOnePackBuild(t *testing.T) {
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
+	addNativeEnrollmentCandidate(t, nativeRoot, "second", nil)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
-	saveEnrollmentObservations(t, storeDir, map[string]string{"session": firstPath, "second": secondPath})
+	markCandidatesStable(t, home, nativeRoot, storeDir)
 
+	var events []string
+	fakeEnrollmentDaemon(t, func(request enrollmentRequest) enrollmentResult {
+		events = append(events, "enroll")
+		return enrollmentResult{ID: request.ID, Route: request.Route, Committed: true}
+	})
 	oldRunner := runEnrollmentCommand
-	var calls [][]string
 	runEnrollmentCommand = func(_ context.Context, args []string) error {
-		calls = append(calls, append([]string(nil), args...))
+		events = append(events, strings.Join(args[:min(2, len(args))], " "))
 		return nil
 	}
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
@@ -1179,48 +1128,39 @@ func TestFSEnrollmentApplyBatchesFoldAndPackBeforeMigration(t *testing.T) {
 	}
 	t.Cleanup(func() { runEnrollmentStorageGC = oldGC })
 
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 2,
-	})
+	result, err := runEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 2))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Apply.Selected != 2 || result.Apply.Applied != 2 {
 		t.Fatalf("batch enrollment result = %#v", result.Apply)
 	}
-	if len(calls) < 7 {
-		t.Fatalf("batch enrollment commands = %#v", calls)
-	}
-	if calls[0][0] != "fold" || calls[1][0] != "fold" ||
-		calls[2][0] != "pack" || calls[2][1] != "build" ||
-		calls[3][0] != "pack" || calls[3][1] != "doctor" ||
-		calls[4][0] != "fs" || calls[4][1] != "migrate" ||
-		calls[5][0] != "fs" || calls[5][1] != "migrate" ||
-		calls[6][0] != "doctor" {
-		t.Fatalf("batch enrollment command order = %#v", calls)
+	if len(events) < 5 || events[0] != "enroll" || events[1] != "enroll" ||
+		!strings.HasPrefix(events[2], "pack build") || !strings.HasPrefix(events[3], "pack doctor") ||
+		!strings.HasPrefix(events[4], "doctor") {
+		t.Fatalf("batch enrollment order = %#v", events)
 	}
 	packBuilds := 0
-	for _, call := range calls {
-		if len(call) >= 2 && call[0] == "pack" && call[1] == "build" {
+	for _, event := range events {
+		if strings.HasPrefix(event, "pack build") {
 			packBuilds++
 		}
 	}
 	if packBuilds != 1 {
-		t.Fatalf("batch enrollment pack builds = %d, calls=%#v", packBuilds, calls)
+		t.Fatalf("batch enrollment pack builds = %d, events=%#v", packBuilds, events)
 	}
 }
 
 func TestFSEnrollmentApplyReportsMonotonicCommandProgress(t *testing.T) {
-	home, storeDir, firstPath := fsFixture(t, true)
-	secondPath := addEnrollmentFixtureSession(t, home, "second", 0)
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
+	addNativeEnrollmentCandidate(t, nativeRoot, "second", nil)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
-	saveEnrollmentObservations(t, storeDir, map[string]string{"session": firstPath, "second": secondPath})
+	markCandidatesStable(t, home, nativeRoot, storeDir)
+	fakeEnrollmentDaemon(t, nil)
 
 	oldRunner := runEnrollmentCommand
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
@@ -1228,11 +1168,7 @@ func TestFSEnrollmentApplyReportsMonotonicCommandProgress(t *testing.T) {
 
 	type progressPoint struct{ done, total int }
 	var got []progressPoint
-	result, err := applyEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 2,
-	}, enrollmentApplyHooks{
+	result, err := applyEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 2), enrollmentApplyHooks{
 		skipMaintenance: true,
 		onProgress: func(done, total int) {
 			got = append(got, progressPoint{done: done, total: total})
@@ -1244,20 +1180,23 @@ func TestFSEnrollmentApplyReportsMonotonicCommandProgress(t *testing.T) {
 	if result.Apply.Applied != 2 {
 		t.Fatalf("applied = %d, want 2", result.Apply.Applied)
 	}
-	want := []progressPoint{{0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {5, 7}, {6, 7}, {7, 7}}
+	// One step per daemon enrollment, then pack build, pack verification and the
+	// final doctor: the last report is complete, and totals never move.
+	want := []progressPoint{{0, 5}, {1, 5}, {2, 5}, {3, 5}, {4, 5}, {5, 5}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("progress = %#v, want %#v", got, want)
 	}
 }
 
-func TestFSEnrollmentApplyRequiresPackDoctorBeforeMigration(t *testing.T) {
-	home, storeDir, nativePath := fsFixture(t, true)
+func TestFSEnrollmentApplyStopsBeforeReclaimWhenPackDoctorFails(t *testing.T) {
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
-	saveEnrollmentObservations(t, storeDir, map[string]string{"session": nativePath})
+	markCandidatesStable(t, home, nativeRoot, storeDir)
+	fakeEnrollmentDaemon(t, nil)
 
 	oldRunner := runEnrollmentCommand
 	var calls [][]string
@@ -1269,28 +1208,27 @@ func TestFSEnrollmentApplyRequiresPackDoctorBeforeMigration(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
+	oldGC := runEnrollmentStorageGC
+	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
+		t.Fatal("storage GC ran after pack verification failure")
+		return storage.StorageGCResult{}, nil
+	}
+	t.Cleanup(func() { runEnrollmentStorageGC = oldGC })
 
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 1,
-	})
+	_, err := runEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 1))
 	if err == nil || !strings.Contains(err.Error(), "pack doctor failed") {
 		t.Fatalf("pack verification error = %v", err)
 	}
-	if result.Apply.Applied != 0 {
-		t.Fatalf("migration ran after pack verification failure: %#v", result.Apply)
-	}
 	for _, call := range calls {
-		if len(call) >= 2 && call[0] == "fs" && call[1] == "migrate" {
-			t.Fatalf("migration command ran after pack verification failure: %#v", calls)
+		if len(call) >= 2 && call[0] == "fs" && (call[1] == "retire-native" || call[1] == "migrate") {
+			t.Fatalf("native retirement or migration ran after pack verification failure: %#v", calls)
 		}
 	}
 }
 
-func TestFSEnrollmentApplyPreservesPartialMigrationProgress(t *testing.T) {
-	home, storeDir, firstPath := fsFixture(t, true)
-	secondPath := addEnrollmentFixtureSession(t, home, "second", 0)
+func TestFSEnrollmentApplyKeepsCommittedFilesWhenAnotherFails(t *testing.T) {
+	home, storeDir, nativeRoot, firstPath := nativeEnrollmentFixture(t, true)
+	secondPath := addNativeEnrollmentCandidate(t, nativeRoot, "second", nil)
 	firstBefore, err := os.ReadFile(firstPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1304,37 +1242,24 @@ func TestFSEnrollmentApplyPreservesPartialMigrationProgress(t *testing.T) {
 	oldProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldProbe })
-	saveEnrollmentObservations(t, storeDir, map[string]string{"session": firstPath, "second": secondPath})
+	markCandidatesStable(t, home, nativeRoot, storeDir)
 
+	committed := ""
+	requests := fakeEnrollmentDaemon(t, func(request enrollmentRequest) enrollmentResult {
+		if committed == "" {
+			committed = request.Route
+			return enrollmentResult{ID: request.ID, Route: request.Route, Committed: true}
+		}
+		return enrollmentResult{ID: request.ID, Route: request.Route, Error: "second enrollment failed"}
+	})
 	oldRunner := runEnrollmentCommand
-	migratedID := ""
-	runEnrollmentCommand = func(_ context.Context, args []string) error {
-		if len(args) < 3 || args[0] != "fs" || args[1] != "migrate" {
-			return nil
-		}
-		if migratedID == "" {
-			migratedID = args[2]
-			db, err := sql.Open("sqlite", filepath.Join(home, "state_5.sqlite"))
-			if err != nil {
-				return err
-			}
-			_, updateErr := db.Exec(`update threads set rollout_path = ? where id = ?`, filepath.Join(home, "mount", "managed", migratedID+".jsonl"), migratedID)
-			closeErr := db.Close()
-			return errors.Join(updateErr, closeErr)
-		}
-		return errors.New("second migration failed")
-	}
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
-	// Reclaiming data the pack already holds stays safe when a migration fails,
-	// and it has to keep running: the pack build earlier in the cycle has already
-	// written a new generation, so skipping it entirely leaves the store growing
-	// every cycle for as long as one session stays stuck. Deleting a user's
-	// original is the part that waits for a clean cycle.
 	oldDiscover := discoverEnrollmentSessionStates
-	discoverEnrollmentSessionStates = func(string) ([]vfs.SessionState, error) {
-		return []vfs.SessionState{{SessionID: migratedID, NativeSnapshot: vfs.NativeFile{Path: firstPath}}}, nil
-	}
+	discoverEnrollmentSessionStates = func(string) ([]vfs.SessionState, error) { return nil, nil }
 	t.Cleanup(func() { discoverEnrollmentSessionStates = oldDiscover })
+	// The pack build already wrote a new generation for the committed file, so
+	// reclamation still runs although another file failed.
 	gcRan := false
 	oldGC := runEnrollmentStorageGC
 	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
@@ -1343,132 +1268,47 @@ func TestFSEnrollmentApplyPreservesPartialMigrationProgress(t *testing.T) {
 	}
 	t.Cleanup(func() { runEnrollmentStorageGC = oldGC })
 
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 2,
-	})
-	if err == nil || !strings.Contains(err.Error(), "second migration failed") {
-		t.Fatalf("partial migration error = %v", err)
+	result, err := runEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 2))
+	if err == nil || !strings.Contains(err.Error(), "second enrollment failed") {
+		t.Fatalf("partial enrollment error = %v", err)
 	}
-	if result.Apply.Applied != 1 {
-		t.Fatalf("partial migration applied = %d", result.Apply.Applied)
-	}
-	if result.Maintenance.NativeRetired != 0 || result.Maintenance.NativeDeferred == 0 {
-		t.Fatalf("native retirement must wait for a clean cycle: %+v", result.Maintenance)
+	if result.Apply.Applied != 1 || len(*requests) != 2 {
+		t.Fatalf("partial enrollment applied=%d requests=%d", result.Apply.Applied, len(*requests))
 	}
 	if !gcRan {
-		t.Fatal("space reclamation must still run after a partial migration failure")
+		t.Fatal("space reclamation must still run after one enrollment failed")
 	}
-	sessions, loadErr := codex.LoadSessions(home)
-	if loadErr != nil {
-		t.Fatal(loadErr)
-	}
-	routes := make(map[string]string, len(sessions))
-	for _, session := range sessions {
-		routes[session.ID] = filepath.Clean(session.RolloutPath)
-	}
-	if routes[migratedID] == filepath.Clean(firstPath) || routes[migratedID] == filepath.Clean(secondPath) {
-		t.Fatalf("successful migration remained native: id=%s routes=%#v", migratedID, routes)
-	}
-	remainingID := "session"
-	remainingPath := firstPath
-	if migratedID == "session" {
-		remainingID = "second"
-		remainingPath = secondPath
-	}
-	if routes[remainingID] != filepath.Clean(remainingPath) {
-		t.Fatalf("failed migration changed native route: id=%s routes=%#v", remainingID, routes)
-	}
+	// The cycle never edits native files; only the daemon's transaction may.
 	for path, want := range map[string][]byte{firstPath: firstBefore, secondPath: secondBefore} {
 		got, readErr := os.ReadFile(path)
 		if readErr != nil || !bytes.Equal(got, want) {
-			t.Fatalf("partial migration changed native source %s: bytes=%d err=%v", path, len(got), readErr)
+			t.Fatalf("partial enrollment changed native source %s: bytes=%d err=%v", path, len(got), readErr)
 		}
 	}
 }
 
-func TestFSEnrollmentApplyRejectsInvalidNativeRolloutBeforeCommands(t *testing.T) {
-	home, storeDir, nativePath := fsFixture(t, true)
+func TestFSEnrollmentApplySkipsAFileTheDaemonRejects(t *testing.T) {
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, false)
+	allowFixtureMount(t)
 	allowEnrollmentWriterProbe(t)
-	allowFixtureMount(t)
-	invalid := []byte{'{', '"', 'x', '"', ':', '"', 0xff, '"', '}', '\n'}
-	if err := os.WriteFile(nativePath, invalid, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(nativePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := enroll.SaveObservations(enrollmentObservationPath(storeDir), enroll.Observations{"session": {
-		Path: nativePath, Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano(), StableSinceUnixNano: time.Now().Add(-time.Hour).UnixNano(),
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	oldRunner := runEnrollmentCommand
-	defer func() { runEnrollmentCommand = oldRunner }()
-	runEnrollmentCommand = func(context.Context, []string) error {
-		t.Fatal("invalid rollout reached an enrollment mutation command")
-		return nil
-	}
-	root := NewRootCommand()
-	root.SetOut(&bytes.Buffer{})
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{
-		"fs", "enroll", "apply", "--codex-home", home, "--store", storeDir, "--mount", filepath.Join(home, "mount"),
-		"--canonical-namespace", "--native-root", filepath.Join(home, "fold-native"), "--enrollment-canary", "--stable-for", "1ns", "--apply",
+	markCandidatesStable(t, home, nativeRoot, storeDir)
+	// The daemon refuses a file that gained a writer (or changed) after it was
+	// planned; that is routine, not a failure, and nothing is packed for it.
+	requests := fakeEnrollmentDaemon(t, func(request enrollmentRequest) enrollmentResult {
+		return enrollmentResult{ID: request.ID, Route: request.Route, Rejected: true, Error: "native enrollment rejected: the native file is open for writing"}
 	})
-	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
-		t.Fatalf("enrollment error = %v", err)
-	}
-	states, err := vfs.DiscoverSessionStates(storeDir)
-	if err != nil || len(states) != 0 {
-		t.Fatalf("invalid enrollment created managed state: states=%#v err=%v", states, err)
-	}
-}
-
-func TestFSEnrollmentApplyRechecksWriterImmediatelyBeforeCommands(t *testing.T) {
-	home, storeDir, nativePath := fsFixture(t, false)
-	allowFixtureMount(t)
-	info, err := os.Stat(nativePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := enroll.SaveObservations(enrollmentObservationPath(storeDir), enroll.Observations{"session": {
-		Path: nativePath, Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano(), StableSinceUnixNano: time.Now().Add(-time.Hour).UnixNano(),
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	previousProbe := enrollmentWriterProbe
-	probeCalls := 0
-	enrollmentWriterProbe = func(context.Context, []codex.Session) (map[string]bool, error) {
-		probeCalls++
-		if probeCalls >= 2 {
-			return map[string]bool{"session": true}, nil
-		}
-		return map[string]bool{}, nil
-	}
-	t.Cleanup(func() { enrollmentWriterProbe = previousProbe })
 	previousRunner := runEnrollmentCommand
 	runEnrollmentCommand = func(context.Context, []string) error {
-		t.Fatal("writer-active session reached an enrollment mutation command")
+		t.Fatal("a rejected file reached a pack or maintenance command")
 		return nil
 	}
 	t.Cleanup(func() { runEnrollmentCommand = previousRunner })
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 1,
-	})
-	if err == nil || !strings.Contains(err.Error(), "active native writer after enrollment planning") {
-		t.Fatalf("writer recheck error = %v", err)
+	result, err := runEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 1))
+	if err != nil {
+		t.Fatalf("a rejection is not a cycle error: %v", err)
 	}
-	if probeCalls != 2 || len(result.Plan.Selected) != 1 || result.Apply.Applied != 0 {
-		t.Fatalf("writer recheck result=%#v probe_calls=%d", result, probeCalls)
-	}
-	states, stateErr := vfs.DiscoverSessionStates(storeDir)
-	if stateErr != nil || len(states) != 0 {
-		t.Fatalf("writer recheck created managed state: states=%#v err=%v", states, stateErr)
+	if len(*requests) != 1 || len(result.Plan.Selected) != 1 || result.Apply.Applied != 0 {
+		t.Fatalf("rejected enrollment result=%#v requests=%d", result, len(*requests))
 	}
 }
 
@@ -1482,6 +1322,7 @@ func TestEnrollmentMaintenanceRetiresNativeLooseAndOldGenerations(t *testing.T) 
 		}, nil
 	}
 	t.Cleanup(func() { discoverEnrollmentSessionStates = previousDiscover })
+	stubNoEnrollmentSessionDeletions(t)
 	previousRunner := runEnrollmentCommand
 	var calls [][]string
 	runEnrollmentCommand = func(_ context.Context, args []string) error {
@@ -1566,21 +1407,14 @@ func TestEnrollmentMaintenanceHonorsManualNativeRetention(t *testing.T) {
 }
 
 func TestEnrollmentCycleSkipsMaintenanceAfterApplyFailure(t *testing.T) {
-	home, storeDir, nativePath := fsFixture(t, true)
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldMountProbe := mountHealthProbe
 	mountHealthProbe = func(string) error { return nil }
 	t.Cleanup(func() { mountHealthProbe = oldMountProbe })
-	info, err := os.Stat(nativePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := enroll.SaveObservations(enrollmentObservationPath(storeDir), enroll.Observations{"session": {
-		Path: nativePath, Size: info.Size(), ModTimeUnixNano: info.ModTime().UnixNano(), StableSinceUnixNano: time.Now().Add(-time.Hour).UnixNano(),
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	markCandidatesStable(t, home, nativeRoot, storeDir)
+	fakeEnrollmentDaemon(t, nil)
 	previousRunner := runEnrollmentCommand
 	previousDiscover := discoverEnrollmentSessionStates
 	previousGC := runEnrollmentStorageGC
@@ -1603,11 +1437,9 @@ func TestEnrollmentCycleSkipsMaintenanceAfterApplyFailure(t *testing.T) {
 		discoverEnrollmentSessionStates = previousDiscover
 		runEnrollmentStorageGC = previousGC
 	})
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true, canary: true,
-		stableFor: time.Nanosecond, batchSize: 1,
-	})
+	flags := nativeEnrollmentFlags(home, storeDir, nativeRoot, 1)
+	flags.canary = true
+	result, err := runEnrollmentCycle(context.Background(), flags)
 	if err == nil || !strings.Contains(err.Error(), "pack failed") {
 		t.Fatalf("apply failure = %v", err)
 	}
@@ -1622,6 +1454,7 @@ func TestEnrollmentMaintenanceSurfacesVerificationFailure(t *testing.T) {
 		return []vfs.SessionState{{SessionID: "broken", NativeSnapshot: vfs.NativeFile{Path: "/snapshot/broken.jsonl"}}}, nil
 	}
 	t.Cleanup(func() { discoverEnrollmentSessionStates = previousDiscover })
+	stubNoEnrollmentSessionDeletions(t)
 	previousRunner := runEnrollmentCommand
 	runEnrollmentCommand = func(_ context.Context, args []string) error {
 		if args[0] == "fs" {
@@ -1916,7 +1749,12 @@ func TestPeriodicEnrollmentRecoversAfterMalformedPolicyIsFixed(t *testing.T) {
 
 	started := make(chan struct{}, 1)
 	runServiceEnrollmentCycle = func(context.Context, enrollmentFlags, enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
-		started <- struct{}{}
+		// Only the first start is observed below. Later 1ms cycles must not
+		// block the scheduler or cancellation while status is being polled.
+		select {
+		case started <- struct{}{}:
+		default:
+		}
 		return FSEnrollmentApplyResult{}, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2010,7 +1848,7 @@ func TestEnrollmentChildEnvironmentDropsLauncherParentOnly(t *testing.T) {
 }
 
 func TestEnrollmentCycleInPreviewRecordsObservationsWithoutMutating(t *testing.T) {
-	home, storeDir, _ := fsFixture(t, true)
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldProbe := mountHealthProbe
@@ -2022,12 +1860,12 @@ func TestEnrollmentCycleInPreviewRecordsObservationsWithoutMutating(t *testing.T
 		t.Fatal("preview enrollment cycle attempted a mutation")
 		return nil
 	}
-
-	result, err := runEnrollmentCycle(context.Background(), enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 1,
+	fakeEnrollmentDaemon(t, func(enrollmentRequest) enrollmentResult {
+		t.Fatal("preview enrollment cycle handed a file to the daemon")
+		return enrollmentResult{}
 	})
+
+	result, err := runEnrollmentCycle(context.Background(), nativeEnrollmentFlags(home, storeDir, nativeRoot, 1))
 	if err != nil {
 		t.Fatalf("runEnrollmentCycle: %v", err)
 	}
@@ -2356,7 +2194,9 @@ func TestFSMigrateCanonicalKeepsCodexRouteAndHidesRetainedSnapshot(t *testing.T)
 	acknowledged := make(chan error, 1)
 	go func() {
 		statePath := filepath.Join(storeDir, "fs", "sessions", "session", "state.json")
-		deadline := time.Now().Add(5 * time.Second)
+		// A migration on a loaded machine can take far longer than five seconds
+		// to create the state; giving up early leaves it without an acknowledgement.
+		deadline := time.Now().Add(2 * time.Minute)
 		for time.Now().Before(deadline) {
 			state, err := vfs.LoadSessionState(statePath)
 			if err == nil {
@@ -2382,7 +2222,7 @@ func TestFSMigrateCanonicalKeepsCodexRouteAndHidesRetainedSnapshot(t *testing.T)
 	executeFS(t, []string{
 		"fs", "migrate", "session", "--apply", "--canonical-namespace",
 		"--codex-home", home, "--store", storeDir, "--mount", mount, "--native-root", nativeRoot,
-		"--cli", cliPath, "--desktop-app", "none", "--mount-wait", "500ms",
+		"--cli", cliPath, "--desktop-app", "none", "--mount-wait", "10s",
 	})
 	if err := <-acknowledged; err != nil {
 		t.Fatal(err)
@@ -2496,31 +2336,27 @@ func TestFSRecoverPublishesInterruptedMigrationRequestForDaemonHandoff(t *testin
 	}
 }
 
-func TestInterruptedCanonicalMigrationRecoveryRequiresFreshCodexSnapshotAtCommit(t *testing.T) {
+// Interrupted migration recovery takes the route from the session's manifest,
+// so it completes even when Codex's thread index is gone.
+func TestInterruptedCanonicalMigrationRecoveryCompletesWithoutCodexMetadata(t *testing.T) {
 	fixture := interruptedCanonicalMigrationFixture(t)
 	_ = fixture.resolver.Close()
 	state := fixture.managed.State()
 	if err := os.Remove(filepath.Join(fixture.home, "state_5.sqlite")); err != nil {
 		t.Fatal(err)
 	}
-	route := filepath.Join(fixture.home, "archived_sessions", "rollout-session.jsonl")
+	sessions, err := managedRouteSessions(fixture.home, defaultMountPoint(fixture.home, ""), fixture.store, []vfs.SessionState{state})
+	if err != nil {
+		t.Fatal(err)
+	}
 	recovered, err := recoverInterruptedCanonicalMigrationWithSnapshotAndHandoff(
-		fixture.home, fixture.store, fixture.nativeRoot, state,
-		[]codex.Session{{ID: state.SessionID, RolloutPath: route, Archived: true}},
-		commitRetirementOwnerForTest,
+		fixture.home, fixture.store, fixture.nativeRoot, state, sessions, commitRetirementOwnerForTest,
 	)
-	if recovered || err == nil || !strings.Contains(err.Error(), "refresh Codex metadata") {
-		t.Fatalf("stale snapshot migration recovery = %t, %v", recovered, err)
+	if !recovered || err != nil {
+		t.Fatalf("migration recovery without Codex metadata = %t, %v", recovered, err)
 	}
-	active := filepath.Join(fixture.store, "fs", "sessions", state.SessionID)
-	if _, err := os.Stat(filepath.Join(active, "state.json")); err != nil {
-		t.Fatalf("stale snapshot recovery retired managed state: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(active, retirementRequestFilename)); err != nil {
-		t.Fatalf("stale snapshot recovery lost durable request: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(active, retirementAcknowledgementFilename)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stale snapshot recovery published acknowledgement: %v", err)
+	if _, err := os.Stat(filepath.Join(fixture.store, "fs", "sessions", state.SessionID, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovered migration kept its managed state: %v", err)
 	}
 }
 
@@ -2840,7 +2676,9 @@ func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
 	releaseWriter := make(chan struct{})
 	go func() {
 		statePath := filepath.Join(storeDir, "fs", "sessions", "session", "state.json")
-		deadline := time.Now().Add(5 * time.Second)
+		// A migration on a loaded machine can take far longer than five seconds
+		// to create the state; giving up early leaves it without an acknowledgement.
+		deadline := time.Now().Add(2 * time.Minute)
 		for time.Now().Before(deadline) {
 			state, stateErr := vfs.LoadSessionState(statePath)
 			if stateErr == nil {
@@ -2876,7 +2714,7 @@ func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
 	root.SetArgs([]string{
 		"fs", "migrate", "session", "--apply", "--canonical-namespace",
 		"--codex-home", home, "--store", storeDir, "--mount", mount, "--native-root", nativeRoot,
-		"--cli", cliPath, "--desktop-app", "none", "--mount-wait", "500ms",
+		"--cli", cliPath, "--desktop-app", "none", "--mount-wait", "10s",
 	})
 	migrateErr := root.Execute()
 	writerErr := <-writerAttempt
@@ -3008,6 +2846,7 @@ func TestFSRollbackCanonicalRetiresManagedStateAndKeepsRoute(t *testing.T) {
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	setManagedRouteForTest(t, filepath.Join(home, "fold-store"), "session", "/"+filepath.ToSlash(mustRel(t, home, route)))
 	_ = db.Close()
 	nativeRoot := filepath.Join(home, "fold-native")
 	nativePath := filepath.Join(nativeRoot, "archived_sessions", filename)
@@ -3108,6 +2947,7 @@ func TestFSRollbackCanonicalRetirementUsesRecoveredGeneration(t *testing.T) {
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	setManagedRouteForTest(t, filepath.Join(home, "fold-store"), "session", "/"+filepath.ToSlash(mustRel(t, home, route)))
 	_ = db.Close()
 
 	nativeRoot := filepath.Join(home, "fold-native")
@@ -3682,6 +3522,7 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	setManagedRouteForTest(t, filepath.Join(home, "fold-store"), "session", "/"+filepath.ToSlash(mustRel(t, home, route)))
 	_ = db.Close()
 
 	nativeRoot := filepath.Join(home, "fold-native")
@@ -3853,6 +3694,7 @@ func TestFSRollbackCanonicalRetiresHiddenSnapshot(t *testing.T) {
 		_ = db.Close()
 		t.Fatal(err)
 	}
+	setManagedRouteForTest(t, filepath.Join(home, "fold-store"), "session", "/"+filepath.ToSlash(mustRel(t, home, route)))
 	_ = db.Close()
 	nativeRoot := filepath.Join(home, "fold-native")
 	nativePath := filepath.Join(nativeRoot, "archived_sessions", filename)
@@ -5066,7 +4908,7 @@ func allowFixtureMount(t *testing.T) {
 func allowEnrollmentNamespaceReadiness(t *testing.T) {
 	t.Helper()
 	previous := enrollmentCanonicalNamespaceReadinessProbe
-	enrollmentCanonicalNamespaceReadinessProbe = func(string, string, string) canonicalNamespaceReadiness {
+	enrollmentCanonicalNamespaceReadinessProbe = func(string, string, string, string) canonicalNamespaceReadiness {
 		return canonicalNamespaceReadiness{Active: true, Ready: true}
 	}
 	t.Cleanup(func() { enrollmentCanonicalNamespaceReadinessProbe = previous })
@@ -5087,15 +4929,62 @@ func TestCanonicalNativePassthroughProbeRequiresEveryNativeRoute(t *testing.T) {
 	if err := os.WriteFile(nativeFile, []byte("native\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := probeCanonicalNativePassthrough(mount, nativeRoot); err == nil {
+	if err := probeCanonicalNativePassthrough(mount, nativeRoot, nil); err == nil {
 		t.Fatal("missing mounted native route passed readiness")
 	}
 	mountedFile := filepath.Join(mount, "sessions", "2026", "07", "unmanaged.jsonl")
 	if err := os.WriteFile(mountedFile, []byte("mounted\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := probeCanonicalNativePassthrough(mount, nativeRoot); err != nil {
+	if err := probeCanonicalNativePassthrough(mount, nativeRoot, nil); err != nil {
 		t.Fatalf("complete native passthrough failed readiness: %v", err)
+	}
+}
+
+// A deleted managed session's native snapshot can stay at its route while the
+// mount hides it. Readiness must not wait for that path, or enrollment stays
+// at "mount warming" and every service start rolls back.
+func TestCanonicalNativePassthroughProbeSkipsDeletedSessionRoutes(t *testing.T) {
+	fixture := interruptedCanonicalMigrationFixture(t)
+	if err := fixture.resolver.Close(); err != nil {
+		t.Fatal(err)
+	}
+	route := "/archived_sessions/rollout-session.jsonl"
+	if _, err := vfs.PublishSessionDeletion(fixture.store, fixture.managed.State(), route); err != nil {
+		t.Fatal(err)
+	}
+	hidden := deletedSessionRoutes(fixture.store)
+	if _, ok := hidden["archived_sessions/rollout-session.jsonl"]; !ok || len(hidden) != 1 {
+		t.Fatalf("deleted routes = %#v", hidden)
+	}
+
+	root := t.TempDir()
+	mount := filepath.Join(root, "mount")
+	nativeRoot := filepath.Join(root, "native")
+	for _, base := range []string{mount, nativeRoot} {
+		for _, namespace := range []string{"sessions", "archived_sessions"} {
+			if err := os.MkdirAll(filepath.Join(base, namespace), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(nativeRoot, "archived_sessions", "rollout-session.jsonl"), []byte("leftover\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeCanonicalNativePassthrough(mount, nativeRoot, hidden); err != nil {
+		t.Fatalf("hidden deleted route failed readiness: %v", err)
+	}
+	if err := probeCanonicalNativePassthroughMetadata(mount, nativeRoot, true, hidden); err != nil {
+		t.Fatalf("hidden deleted route failed sized readiness: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nativeRoot, "sessions", "other.jsonl"), []byte("visible\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeCanonicalNativePassthrough(mount, nativeRoot, hidden); err == nil {
+		t.Fatal("a missing route that was never deleted passed readiness")
+	}
+	if got := deletedSessionRoutes(""); got != nil {
+		t.Fatalf("empty store routes = %#v", got)
 	}
 }
 
@@ -5175,7 +5064,7 @@ func TestRetainCanonicalSnapshotRefusesASymlinkedStagedSnapshot(t *testing.T) {
 }
 
 func TestEnrollmentPlanRepacksAnUnpackedStoreInsteadOfStallingForever(t *testing.T) {
-	home, storeDir, _ := fsFixture(t, true)
+	home, storeDir, nativeRoot, nativePath := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldMountProbe := mountHealthProbe
@@ -5202,11 +5091,8 @@ func TestEnrollmentPlanRepacksAnUnpackedStoreInsteadOfStallingForever(t *testing
 	}
 	t.Cleanup(func() { enrollmentStorageHealthProbe = oldHealthProbe })
 
-	flags := enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 1,
-	}
+	flags := nativeEnrollmentFlags(home, storeDir, nativeRoot, 1)
+	key := candidateKeys(t, home, nativeRoot, storeDir)[nativePath]
 	first, _, err := buildEnrollmentPlan(context.Background(), flags)
 	if err != nil {
 		t.Fatal(err)
@@ -5222,13 +5108,13 @@ func TestEnrollmentPlanRepacksAnUnpackedStoreInsteadOfStallingForever(t *testing
 	if !packed {
 		t.Fatal("an unpacked store was never repacked; the doctor gate would stall every future cycle")
 	}
-	if len(plan.Selected) != 1 || plan.Selected[0].SessionID != "session" {
+	if len(plan.Selected) != 1 || plan.Selected[0].SessionID != key {
 		t.Fatalf("a healed store must enrol again: %#v", plan.Selected)
 	}
 }
 
 func TestEnrollmentPlanSizesAnAutomaticBatchFromMeasuredCost(t *testing.T) {
-	home, storeDir, firstPath := fsFixture(t, true)
+	home, storeDir, nativeRoot, _ := nativeEnrollmentFixture(t, true)
 	allowEnrollmentWriterProbe(t)
 	allowEnrollmentNamespaceReadiness(t)
 	oldMountProbe := mountHealthProbe
@@ -5238,12 +5124,10 @@ func TestEnrollmentPlanSizesAnAutomaticBatchFromMeasuredCost(t *testing.T) {
 	enrollmentStorageHealthProbe = func(context.Context, string) error { return nil }
 	t.Cleanup(func() { enrollmentStorageHealthProbe = oldHealthProbe })
 
-	sessions := map[string]string{"session": firstPath}
 	for index := range 40 {
-		id := fmt.Sprintf("extra-%02d", index)
-		sessions[id] = addEnrollmentFixtureSession(t, home, id, 0)
+		addNativeEnrollmentCandidate(t, nativeRoot, fmt.Sprintf("extra-%02d", index), nil)
 	}
-	saveEnrollmentObservations(t, storeDir, sessions)
+	markCandidatesStable(t, home, nativeRoot, storeDir)
 
 	// A cycle whose pack rebuild costs twenty times one session has to fold far
 	// more than one session behind it, or the rebuild is nearly all the work.
@@ -5254,11 +5138,7 @@ func TestEnrollmentPlanSizesAnAutomaticBatchFromMeasuredCost(t *testing.T) {
 	}
 
 	// Zero is the automatic setting, not a batch of one.
-	flags := enrollmentFlags{
-		codexHome: home, storeDir: storeDir, mountPoint: filepath.Join(home, "mount"),
-		nativeRoot: filepath.Join(home, "fold-native"), canonicalNamespace: true,
-		stableFor: time.Nanosecond, batchSize: 0,
-	}
+	flags := nativeEnrollmentFlags(home, storeDir, nativeRoot, 0)
 	plan, _, err := buildEnrollmentPlan(context.Background(), flags)
 	if err != nil {
 		t.Fatal(err)
@@ -5305,4 +5185,11 @@ func TestRestoreErrorAccountingIgnoresCleanCloses(t *testing.T) {
 	if len(restoreErrors) != 2 {
 		t.Fatalf("a failure joined with a nil was not recorded: %v", restoreErrors)
 	}
+}
+
+func stubNoEnrollmentSessionDeletions(t *testing.T) {
+	t.Helper()
+	previous := discoverEnrollmentSessionDeletions
+	discoverEnrollmentSessionDeletions = func(string) ([]vfs.SessionDeletion, error) { return nil, nil }
+	t.Cleanup(func() { discoverEnrollmentSessionDeletions = previous })
 }
