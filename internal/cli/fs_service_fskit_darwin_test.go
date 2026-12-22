@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -230,6 +232,60 @@ func TestStopCodexFoldFSKitHostProcessesStopsStagedLeftoverMenuBar(t *testing.T)
 	}
 	if _, ok := alive[202]; !ok {
 		t.Fatal("helper process was stopped")
+	}
+}
+
+func TestStopStaleFSKitIncidentMonitorsKeepsTheCurrentOne(t *testing.T) {
+	originalList := listFSKitUserProcessIDs
+	originalExecutable := inspectFSKitProcessExecutable
+	originalSignal := signalFSKitProcess
+	t.Cleanup(func() {
+		listFSKitUserProcessIDs = originalList
+		inspectFSKitProcessExecutable = originalExecutable
+		signalFSKitProcess = originalSignal
+	})
+	executables := map[int]string{
+		101: "/tmp/.codexfold-fskit-stage-1/CodexFoldFSKit.app/Contents/MacOS/CodexFoldIncidentMonitor",
+		202: "/tmp/CodexFoldFSKit.app/Contents/MacOS/CodexFoldIncidentMonitor",
+		303: "CodexFoldIncidentMonitor",
+	}
+	listFSKitUserProcessIDs = func(_ context.Context, name string) ([]int, error) {
+		if name != codexFoldMonitorProcessName {
+			t.Fatalf("listed %q", name)
+		}
+		return []int{101, 202, 303}, nil
+	}
+	inspectFSKitProcessExecutable = func(_ context.Context, pid int) (string, error) {
+		return executables[pid], nil
+	}
+	var signaled []int
+	signalFSKitProcess = func(pid int, _ unix.Signal) error {
+		signaled = append(signaled, pid)
+		return nil
+	}
+	if err := stopStaleFSKitIncidentMonitors(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(signaled, []int{101}) {
+		t.Fatalf("signaled=%v, want only the replaced monitor", signaled)
+	}
+}
+
+func TestFSKitProcessExecutablePathResolvesABareName(t *testing.T) {
+	command := &exec.Cmd{Path: "/bin/sleep", Args: []string{"sleep", "30"}}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+	})
+	got, err := fsKitProcessExecutablePath(context.Background(), command.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/bin/sleep" {
+		t.Fatalf("executable = %q, want /bin/sleep", got)
 	}
 }
 
@@ -532,10 +588,10 @@ func TestReapIdleFSKitModuleProcessesKillsOnlySocketlessDuplicates(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	alive := map[int]bool{101: true, 202: true}
+	alive := map[int]bool{101: true, 202: true, 303: true}
 	listFSKitUserProcessIDs = func(context.Context, string) ([]int, error) {
 		var pids []int
-		for _, pid := range []int{101, 202} {
+		for _, pid := range []int{101, 202, 303} {
 			if alive[pid] {
 				pids = append(pids, pid)
 			}
@@ -567,14 +623,20 @@ func TestReapIdleFSKitModuleProcessesKillsOnlySocketlessDuplicates(t *testing.T)
 		return nil
 	}
 
-	if err := reapIdleCodexFoldFSKitModuleProcesses(context.Background(), app); err != nil {
+	if err := reapIdleCodexFoldFSKitModuleProcesses(context.Background(), app, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(signals) != 0 {
+		t.Fatalf("signals = %#v, want none for modules the new service started", signals)
+	}
+	if err := reapIdleCodexFoldFSKitModuleProcesses(context.Background(), app, []int{101}); err != nil {
 		t.Fatal(err)
 	}
 	if len(signals) != 1 || signals[0].pid != 101 {
 		t.Fatalf("signals = %#v, want SIGKILL for idle pid 101", signals)
 	}
-	if !alive[202] {
-		t.Fatal("live FSKit module did not remain alive")
+	if !alive[202] || !alive[303] {
+		t.Fatal("a module of the current mount did not remain alive")
 	}
 }
 

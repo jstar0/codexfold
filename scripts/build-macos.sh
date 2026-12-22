@@ -91,7 +91,19 @@ fi
 mkdir -p "$output"
 output=$(cd "$output" && pwd -P)
 build=$(mktemp -d "${TMPDIR:-/tmp}/codexfold-macos.XXXXXX")
-trap 'rm -rf "$build"' EXIT
+
+# Xcode registers the App it archives with LaunchServices, and macOS may pick
+# that copy of the module over the installed one.
+cleanup() {
+  local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  "$lsregister" -dump 2>/dev/null |
+    sed -n "s/^path: *\(.*\/$(basename "$build")\/.*\) (0x[0-9a-f]*)\$/\1/p" | sort -u |
+    while IFS= read -r copy; do
+      "$lsregister" -u "$copy" >/dev/null 2>&1 || true
+    done
+  rm -rf "$build"
+}
+trap cleanup EXIT
 
 mkdir "$build/fskit"
 (cd "$source_fskit" && tar -cf - --exclude ./build .) | tar -xf - -C "$build/fskit"
@@ -115,8 +127,6 @@ echo "Building $version for team $team"
   -X $identity_package.FSKitAppGroupIdentifier=$group_id" ./cmd/codexfold) &
 helper_build=$!
 
-# An archive build never registers its output with LaunchServices, so a
-# half-built module can not shadow an installed one.
 provisioning=()
 [[ $register == 0 ]] || provisioning=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration)
 if ! xcodebuild archive \

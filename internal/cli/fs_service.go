@@ -515,6 +515,12 @@ func newFSServiceInstallCommand() *cobra.Command {
 					}
 				}
 			}
+			var previousModules []int
+			if apply && frontend == "native-fskit" {
+				if previousModules, err = fsKitModuleProcessIDs(command.Context(), fskitAppPath); err != nil {
+					return err
+				}
+			}
 			if apply {
 				restartPreviousService = restartPreviousService || hadExistingDefinition
 				if err := installPlatformService(command.Context(), platform, plist, binary, mount); err != nil {
@@ -537,7 +543,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 				return cleanupErr
 			}
 			if apply && frontend == "native-fskit" {
-				if err := reapIdleCodexFoldFSKitModuleProcesses(command.Context(), fskitAppPath); err != nil {
+				if err := reapIdleCodexFoldFSKitModuleProcesses(command.Context(), fskitAppPath, previousModules); err != nil {
 					return err
 				}
 			}
