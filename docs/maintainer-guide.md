@@ -47,6 +47,8 @@ Never use `pluginkit -r` for an installed FSKit module during an update. Apple k
 
 Windows CI compiles every package and test binary but does not execute the full runtime suite. That is intentional until a real Windows/WinFsp host validates directory durability, locking, service, mount, and file-sharing semantics. A green Windows compile check is not Windows readiness evidence.
 
+The same holds for the Verification App: its builder swaps `Contents` in place. Do not ask an operator to approve a module just to check an App update. Check the update under the production identity, which is already approved, against a disposable home while Codex is closed and before the production mount comes back.
+
 ## Isolated Native FSKit Validation
 
 Never point development tests at `~/.codex`. Create a disposable Codex home, store, native root, mount point, service label, and service definition. Production `com.codexfold.fs` must remain disabled during preview work.
