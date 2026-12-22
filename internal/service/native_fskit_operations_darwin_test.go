@@ -47,6 +47,14 @@ func TestProbeNativeFSKitMountStateDoesNotStatThroughAnOrdinaryDirectory(t *test
 	}
 }
 
+func TestUnmountNativeFSKitSucceedsWhenTheMountIsAlreadyGone(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		if err := UnmountNativeFSKit(context.Background(), t.TempDir(), force); err != nil {
+			t.Fatalf("force=%t: %v", force, err)
+		}
+	}
+}
+
 func TestLookupNativeFSKitMountStateSeesRootAsMountedForeign(t *testing.T) {
 	state, err := lookupNativeFSKitMountState("/")
 	if err != nil {
