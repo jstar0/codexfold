@@ -95,7 +95,7 @@ function renderLogs() {
   const pieces = {
     o1: '# AGENTS.md\\n- Keep changes focused. Follow existing conventions. Run the tests before you finish.',
     o2: 'package pack\\n\\n// Build writes one verified generation of packed objects.\\nfunc Build(ctx context.Context, store *Store) error {',
-    o3: 'ok  \\tgithub.com/samekind/codexfold/internal/pack\\t1.84s\\nok  \\tgithub.com/samekind/codexfold/internal/fold\\t0.92s',
+    o3: 'ok  \\tgithub.com/jstar0/codexfold/internal/pack\\t1.84s\\nok  \\tgithub.com/jstar0/codexfold/internal/fold\\t0.92s',
     o4: '09:14:22 WARN restore: retrying after transient EAGAIN on manifest read',
   }
   const asks = ['Why does pack doctor report one stale generation?', 'Make the restore path verify size before hashing.', 'Add a dry run to gc and show what it would remove.', 'Explain the fold manifest format in the README.', 'The Windows tray shows an old build. Check the version handshake.', 'Run the storage tests again with -race.']
