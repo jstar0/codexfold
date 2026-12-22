@@ -121,16 +121,17 @@ func stopWhenDiskFills(ctx context.Context, store string) (context.Context, func
 		return ctx, func() {}
 	}
 	floor := limits.FreeSpaceReserveBytes / 2
+	available, interval := availableStoreBytes, diskSpacePollInterval
 	watched, cancel := context.WithCancelCause(ctx)
 	go func() {
-		ticker := time.NewTicker(diskSpacePollInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-watched.Done():
 				return
 			case <-ticker.C:
-				if available, err := availableStoreBytes(store); err == nil && available < floor {
+				if free, err := available(store); err == nil && free < floor {
 					cancel(errDiskFilling)
 					return
 				}

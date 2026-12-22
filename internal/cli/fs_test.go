@@ -2093,6 +2093,7 @@ func TestCompatibilityCanaryRequiresIsolatedCanonicalHomeAndSkippedClients(t *te
 }
 
 func TestFSStatusDoesNotClaimTransparentReadiness(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
 	root := NewRootCommand()
 	var output bytes.Buffer
 	root.SetOut(&output)
