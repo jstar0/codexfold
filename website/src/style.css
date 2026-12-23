@@ -22,7 +22,6 @@
   --stage-ink-2: #a9b2c4;
   --stage-ink-3: #7f8899;
   --stage-rule: rgba(255, 255, 255, .1);
-  --stage-accent: #5b78ff;
   --term-bg: #12151c;
   --term-ink: #d6dbe4;
   --term-dim: #7c8596;
@@ -82,10 +81,6 @@ h3 { font-size: 1.05rem; line-height: 1.35; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--stage-ink); text-decoration: none; font-weight: 600; font-size: 1.05rem; letter-spacing: -.01em; }
 .brand:hover { color: #fff; }
 .mark { width: 26px; height: 26px; }
-.mark-bg { fill: #fff; }
-.mark-a { fill: var(--stage); }
-.mark-b { fill: var(--stage); opacity: .5; }
-.mark-c { fill: var(--stage-accent); }
 .links { display: flex; gap: 24px; margin-left: auto; }
 .links a { color: var(--stage-ink-2); text-decoration: none; font-size: .94rem; }
 .links a:hover { color: #fff; }
@@ -137,7 +132,7 @@ h1 { color: #fff; font-size: clamp(2.3rem, 1.5rem + 2.9vw, 3.9rem); line-height:
 .menubar { display: flex; justify-content: flex-end; align-items: center; gap: 16px; height: 30px; padding: 0 14px; border-radius: 11px; background: rgba(255, 255, 255, .08); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); color: rgba(255, 255, 255, .9); font-size: 13px; font-weight: 500; }
 .menubar svg { display: block; fill: currentColor; }
 .mb-cf { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 6px; font-variant-numeric: tabular-nums; transition: background-color .2s ease; }
-.mb-cf svg { width: 14px; height: 14px; }
+.mb-cf svg { width: 18px; height: 11px; }
 .mb-ic svg { height: 13px; width: auto; }
 .mb-ic + .mb-ic svg { height: 12px; }
 .mb-clock { font-variant-numeric: tabular-nums; }
