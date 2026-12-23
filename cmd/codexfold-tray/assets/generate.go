@@ -1,6 +1,7 @@
 //go:build ignore
 
-// Draw the Windows storage glyph at multiple resolutions without external assets.
+// Draw the product mark at multiple resolutions without external assets.
+// The outline is the one in platform/darwin/fskit/Host/FoldMark.swift.
 // Run from cmd/codexfold-tray: go run assets/generate.go
 package main
 
@@ -20,6 +21,29 @@ func rounded(x, y, left, top, right, bottom, radius float64) bool {
 	return x >= left && x <= right && y >= top && y <= bottom && dx*dx+dy*dy <= radius*radius
 }
 
+// mark places a point on the 18 x 11 strip: 0 outside, 1 on a lit part, 2 on a shaded pleat.
+func mark(x, y float64) int {
+	if x < 0 || x >= 18 {
+		return 0
+	}
+	if x < 6 {
+		if rounded(x, y, 0, 0, 8, 9, 1.6) {
+			return 1
+		}
+		return 0
+	}
+	pleat := int(x-6) / 2
+	drop := x - 6 - float64(pleat*2)
+	shade := 2
+	if pleat%2 == 1 {
+		drop, shade = 2-drop, 1
+	}
+	if y < drop || y > drop+9 {
+		return 0
+	}
+	return shade
+}
+
 func glyph(size int, warning bool) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	const samples = 4
@@ -32,14 +56,13 @@ func glyph(size int, warning bool) *image.NRGBA {
 					py := (float64(y) + (float64(sy)+.5)/samples) * 64 / float64(size)
 					c := color.NRGBA{}
 					if rounded(px, py, 2, 2, 62, 62, 14) {
-						c = color.NRGBA{uint8(66 - py*.13), uint8(125 - py*.2), uint8(201 - py*.15), 255}
+						c = color.NRGBA{43, 72, 220, 255}
 					}
-					// Stacked sheets flowing into a compact storage drive.
-					if rounded(px, py, 19, 15, 45, 18, 1.5) || rounded(px, py, 16, 22, 48, 25, 1.5) || rounded(px, py, 12, 30, 52, 49, 4) {
-						c = color.NRGBA{248, 251, 255, 255}
-					}
-					if rounded(px, py, 18, 38, 35, 41, 1.5) || math.Hypot(px-44, py-39.5) <= 1.8 {
-						c = color.NRGBA{58, 112, 185, 255}
+					switch mark((px-9.5)/2.5, (py-18.25)/2.5) {
+					case 1:
+						c = color.NRGBA{255, 255, 255, 255}
+					case 2:
+						c = color.NRGBA{160, 173, 240, 255}
 					}
 					if warning && math.Hypot(px-51, py-51) <= 10 {
 						c = color.NRGBA{255, 255, 255, 255}

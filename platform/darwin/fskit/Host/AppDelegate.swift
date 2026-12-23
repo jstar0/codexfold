@@ -33,11 +33,9 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.statusItem = statusItem
         if let button = statusItem.button {
-            button.image = statusSymbol(for: .unknown)
+            button.image = FoldMark.statusImage(for: .unknown)
             button.imagePosition = .imageOnly
-            button.imageScaling = .scaleProportionallyDown
-            button.imageHugsTitle = false
-            button.contentTintColor = .secondaryLabelColor
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
             button.toolTip = L10n.text(.productName)
             button.target = self
             button.action = #selector(togglePopover(_:))
@@ -77,6 +75,12 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             }
         }
 #endif
+    }
+
+    /// Opening the App again is the way in when macOS has no room for the menu bar item.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openDashboard()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -147,14 +151,12 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private func updateStatusItem() {
         guard let store = statusStore, let button = statusItem?.button else { return }
-        button.image = statusSymbol(for: store.overallHealth)
-        let menuBarTitle = store.menuBarTitle
-        button.attributedTitle = Self.menuBarAttributedTitle(menuBarTitle)
-        button.imagePosition = menuBarTitle.isEmpty ? .imageOnly : .imageLeading
+        button.image = FoldMark.statusImage(for: store.overallHealth)
+        button.title = store.menuBarTitle
+        button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
         button.toolTip = store.storageMetrics.map {
             "\(store.summary) · \(L10n.text(.spaceSaved)) \(ByteCountFormatter.string(fromByteCount: $0.savedBytes, countStyle: .file))"
         } ?? store.summary
-        button.contentTintColor = statusIconColor(for: store.overallHealth)
         button.setAccessibilityLabel(L10n.text(.productName))
         button.setAccessibilityValue(button.toolTip ?? store.summary)
     }
@@ -229,68 +231,6 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private func revealStatusFiles() {
         guard let directory = statusStore?.statusDirectoryURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([directory])
-    }
-
-    private func statusSymbol(for health: ComponentHealth) -> NSImage? {
-        let names: [String]
-        switch health {
-        case .healthy:
-            names = ["externaldrive.fill.badge.checkmark", "externaldrive.fill", "checkmark.circle.fill"]
-        case .recovering:
-            names = ["externaldrive.fill.badge.exclamationmark", "arrow.triangle.2.circlepath.circle.fill"]
-        case .failed:
-            names = ["externaldrive.fill.badge.xmark", "exclamationmark.circle.fill", "exclamationmark.triangle.fill"]
-        case .unknown:
-            names = ["externaldrive.fill.badge.questionmark", "externaldrive.fill", "questionmark.circle"]
-        }
-        let sizeConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        let iconColor = statusIconColor(for: health)
-        let colorConfiguration = NSImage.SymbolConfiguration(
-            paletteColors: [iconColor, iconColor]
-        )
-        for name in names {
-            if let image = NSImage(
-                systemSymbolName: name,
-                accessibilityDescription: L10n.text(.productName)
-            )?.withSymbolConfiguration(sizeConfiguration)?.withSymbolConfiguration(colorConfiguration) {
-                // Status-bar buttons on this macOS path ignore
-                // contentTintColor for template symbols. Keep the image
-                // non-template so the health tint remains visible.
-                image.isTemplate = false
-                return image
-            }
-        }
-        return nil
-    }
-
-    private static func menuBarAttributedTitle(_ title: String) -> NSAttributedString {
-        NSAttributedString(
-            string: title,
-            attributes: [
-                // Menu-bar vibrancy can be darker than the app's own Aqua
-                // appearance. Keep the compact metric readable in both the
-                // normal and highlighted status-item states.
-                .foregroundColor: NSColor.white,
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-                .kern: 0,
-            ]
-        )
-    }
-
-    private func statusColor(for health: ComponentHealth) -> NSColor {
-        switch health {
-        case .healthy: return .systemGreen
-        case .recovering: return .systemOrange
-        case .failed: return .systemRed
-        case .unknown: return .secondaryLabelColor
-        }
-    }
-
-    private func statusIconColor(for health: ComponentHealth) -> NSColor {
-        switch health {
-        case .healthy: return .labelColor
-        default: return statusColor(for: health)
-        }
     }
 
     private static let filenameTimestamp: DateFormatter = {

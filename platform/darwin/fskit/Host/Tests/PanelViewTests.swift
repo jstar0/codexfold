@@ -16,6 +16,15 @@ final class PanelViewTests: XCTestCase {
         XCTAssertEqual(FoldStrip.foldedWidth(0, 0, in: 500), 500)
     }
 
+    /// The menu bar colors the plain mark itself; every other state has its own badge and tint.
+    func testEachStateHasItsOwnMenuBarImage() {
+        let states: [ComponentHealth] = [.healthy, .unknown, .recovering, .failed]
+        let images = states.map(FoldMark.statusImage(for:))
+        XCTAssertEqual(images.map(\.isTemplate), [true, false, false, false])
+        XCTAssertEqual(images[0].size, FoldMark.size)
+        XCTAssertEqual(Set(images.compactMap(\.tiffRepresentation)).count, states.count)
+    }
+
     func testMonthOfHistoryIsThinnedWithoutLosingItsEnds() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let samples = (0 ..< 43_200).map { i in

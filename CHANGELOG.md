@@ -16,11 +16,17 @@ pre-1.0, so a minor version may contain compatibility changes.
   to the original size. The panel gives every state one line, with a button when
   there is something to do. The main window has two pages, one for the settings
   and one for the history.
+- CodexFold has one mark, the folded strip, in the macOS menu bar, on the App,
+  which had no icon, and in the Windows tray.
 
 ### Fixed
 
 - The history charts draw at most 240 points. A month of history was over 40,000,
   drawn again every second while the window was open.
+- Opening the macOS App while it runs shows its main window. It did nothing, so
+  there was no way in when a full menu bar hid the icon.
+- The number next to the macOS menu bar icon is readable on a light menu bar.
+  It was always white.
 - The App notices that its login item was allowed in System Settings without
   being started again.
 - `fs service install` on macOS starts the new App. The previous one kept running

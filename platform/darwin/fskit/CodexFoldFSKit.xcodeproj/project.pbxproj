@@ -31,16 +31,19 @@
 		68399BE2088A0EB8A09E1D50 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D51257DA9412E8D619331A65 /* XCTest.framework */; };
 		6A2D4F5EEFC99467C2FCF79D /* StatusModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5FC430A47ABBFFE41EEF4C /* StatusModel.swift */; };
 		76A1D3488702FA761C286F5A /* ReadAheadDecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95714CB6ED7BB110B40B7A94 /* ReadAheadDecisionTests.swift */; };
+		772FE69BD26DA348649E47C7 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 758190D09EE02FC9D60A80F6 /* AppIcon.icon */; };
 		89F80D5558330E48C346416B /* FoldGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8679888921D3CF8D8B9B4E43 /* FoldGauge.swift */; };
 		8C2A6A70877C8222C02BB474 /* ReadAheadDecision.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D1F01CA40798E56411384CC /* ReadAheadDecision.swift */; };
 		8EE5BB4AACB30CF1EB309212 /* BackendRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22B5D22E40036D703D2431E8 /* BackendRecoveryTests.swift */; };
 		9297F0C042326ABA4E5DAA3A /* FoldGauge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8679888921D3CF8D8B9B4E43 /* FoldGauge.swift */; };
 		9E3FEAE6555FA9C4E7CD2D8A /* ResidencyConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F3F37862E2FB5E245ECC936 /* ResidencyConfigurationTests.swift */; };
+		A8F1A0C15D5ECC1501627D24 /* FoldMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B731235C1480B63B572616A6 /* FoldMark.swift */; };
 		AC5E7B1EB1279405828432A1 /* Wire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 442319991E8D02494E8E8966 /* Wire.swift */; };
 		AFA1CF4359A57AAEBDA8561D /* StatusModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCBA69E301AA452CF7B4C6CA /* StatusModelTests.swift */; };
 		AFA637AFD0D3BF96599439C0 /* CodexFoldMenuBar.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = D90AE362E14F3C28884B6FBC /* CodexFoldMenuBar.plist */; };
 		B32FC887AE78D2D3EBD86405 /* IncidentPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F1A0AA13077222EA426E43C /* IncidentPresentation.swift */; };
 		B8F5FB6EDD6BBE50688DE99D /* PanelViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFE48F6636D48E069B6D05F /* PanelViewTests.swift */; };
+		BDFBE449C45742CF0BE9CCEA /* FoldMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = B731235C1480B63B572616A6 /* FoldMark.swift */; };
 		BEF25DAE1E92E442DB771940 /* EnrollmentControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D0C15348FB9611175F51EC /* EnrollmentControl.swift */; };
 		BF70C720D0B5FB65F89776EB /* IncidentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2AB4621162C7F4027D18CF7 /* IncidentView.swift */; };
 		C90CD99DB351C756EB0E7BB5 /* CodexFoldIncidentMonitor.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = D2CB59DC1709B5B78BA6397E /* CodexFoldIncidentMonitor.plist */; };
@@ -131,12 +134,14 @@
 		5D1F01CA40798E56411384CC /* ReadAheadDecision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadAheadDecision.swift; sourceTree = "<group>"; };
 		683C4E970391FE59129607C0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6EF4D4AABC87888341A8F9E6 /* DurableAppGroupFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurableAppGroupFileTests.swift; sourceTree = "<group>"; };
+		758190D09EE02FC9D60A80F6 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		7B372BEA7948BF76AB0EC35A /* DurableAppGroupFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DurableAppGroupFile.swift; sourceTree = "<group>"; };
 		7F3F37862E2FB5E245ECC936 /* ResidencyConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResidencyConfigurationTests.swift; sourceTree = "<group>"; };
 		8679888921D3CF8D8B9B4E43 /* FoldGauge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoldGauge.swift; sourceTree = "<group>"; };
 		8B37F589115C048AA0DA2C76 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		95714CB6ED7BB110B40B7A94 /* ReadAheadDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadAheadDecisionTests.swift; sourceTree = "<group>"; };
 		A321270CF90754EFB5FB4F82 /* ProfileModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileModule.swift; sourceTree = "<group>"; };
+		B731235C1480B63B572616A6 /* FoldMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoldMark.swift; sourceTree = "<group>"; };
 		C4CB65E9E7A527A2D26907E7 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		D2CB59DC1709B5B78BA6397E /* CodexFoldIncidentMonitor.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = CodexFoldIncidentMonitor.plist; sourceTree = "<group>"; };
 		D4D0C15348FB9611175F51EC /* EnrollmentControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnrollmentControl.swift; sourceTree = "<group>"; };
@@ -207,11 +212,13 @@
 			isa = PBXGroup;
 			children = (
 				2A16429B9F847F716D1C76DC /* AppDelegate.swift */,
+				758190D09EE02FC9D60A80F6 /* AppIcon.icon */,
 				D2CB59DC1709B5B78BA6397E /* CodexFoldIncidentMonitor.plist */,
 				D90AE362E14F3C28884B6FBC /* CodexFoldMenuBar.plist */,
 				E74CD6E4E7CFA0E02A948857 /* DashboardView.swift */,
 				D4D0C15348FB9611175F51EC /* EnrollmentControl.swift */,
 				8679888921D3CF8D8B9B4E43 /* FoldGauge.swift */,
+				B731235C1480B63B572616A6 /* FoldMark.swift */,
 				0299A73CFDD46513958B3173 /* Host.swift */,
 				F105D02F11FEDC0664735D55 /* IncidentMonitorMain.swift */,
 				2F1A0AA13077222EA426E43C /* IncidentPresentation.swift */,
@@ -281,6 +288,7 @@
 			buildConfigurationList = 830559E5E3522260B246A010 /* Build configuration list for PBXNativeTarget "CodexFoldFSKit" */;
 			buildPhases = (
 				0E5DA05244BDCF249A088B8C /* Sources */,
+				79A8F06986CE01114E9C11A9 /* Resources */,
 				9A7CACAE0F936A633D2B3F2C /* CopyFiles */,
 				7F086318D92AAA862935176E /* Embed ExtensionKit Extensions */,
 				81DCD2F8A86189BCBFE77AD9 /* Embed Dependencies */,
@@ -382,6 +390,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		79A8F06986CE01114E9C11A9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				772FE69BD26DA348649E47C7 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		0E5DA05244BDCF249A088B8C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -393,6 +412,7 @@
 				D9A1DBBF0387421FB21C0E54 /* DurableAppGroupFile.swift in Sources */,
 				F4C46EE7F8491E6BD3147F64 /* EnrollmentControl.swift in Sources */,
 				89F80D5558330E48C346416B /* FoldGauge.swift in Sources */,
+				A8F1A0C15D5ECC1501627D24 /* FoldMark.swift in Sources */,
 				5A3E15ED0688984A0382281F /* Host.swift in Sources */,
 				B32FC887AE78D2D3EBD86405 /* IncidentPresentation.swift in Sources */,
 				367AF6E3DA95B47F0B58A183 /* IncidentView.swift in Sources */,
@@ -414,6 +434,7 @@
 				42EF2EEC88C5DED699EA0902 /* EnrollmentControl.swift in Sources */,
 				35EFE7B3725EB18A3295A026 /* EnrollmentControlTests.swift in Sources */,
 				9297F0C042326ABA4E5DAA3A /* FoldGauge.swift in Sources */,
+				BDFBE449C45742CF0BE9CCEA /* FoldMark.swift in Sources */,
 				6143C972E3993BF09AE585C9 /* IncidentPresentation.swift in Sources */,
 				E97C6453BE419B70A4E0FA5D /* IncidentPresentationTests.swift in Sources */,
 				BF70C720D0B5FB65F89776EB /* IncidentView.swift in Sources */,
@@ -542,7 +563,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 120;
+				CURRENT_PROJECT_VERSION = 121;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = Y987FUR837;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -675,7 +696,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 120;
+				CURRENT_PROJECT_VERSION = 121;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = Y987FUR837;
 				ENABLE_NS_ASSERTIONS = NO;
