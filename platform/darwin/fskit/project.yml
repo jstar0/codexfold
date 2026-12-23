@@ -8,7 +8,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "120"
+    CURRENT_PROJECT_VERSION: "121"
 targets:
   CodexFoldFSKit:
     type: application
@@ -75,6 +75,7 @@ targets:
       - path: Host/Localization.swift
       - path: Host/IncidentView.swift
       - path: Host/FoldGauge.swift
+      - path: Host/FoldMark.swift
       - path: Host/StatusPopoverView.swift
       - path: Host/DashboardView.swift
       - path: Host/EnrollmentControl.swift
