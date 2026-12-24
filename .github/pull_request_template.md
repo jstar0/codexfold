@@ -15,7 +15,8 @@ List the exact commands and real environments used. Distinguish unit, synthetic,
 - [ ] The change matches the product contract and does not weaken a release gate.
 - [ ] Tests cover the behavior or regression.
 - [ ] `go test ./...`, race tests, vet, formatting, and required cross-builds pass.
-- [ ] Platform-specific validation was run when platform code changed.
+- [ ] It follows [AGENTS.md](https://github.com/jstar0/codexfold/blob/main/AGENTS.md): one change, shared behavior in shared code, differences only where they are allowed.
+- [ ] Platform code was run on that system, and what was not tested is written down.
 - [ ] Documentation and readiness language match the available evidence.
 - [ ] No real rollout, credential, private prompt, local path, database, log, build artifact, or Xcode user state is included.
 - [ ] Production Codex data and production service definitions were not used for development validation.

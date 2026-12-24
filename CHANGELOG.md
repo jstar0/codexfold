@@ -15,6 +15,11 @@ pre-1.0, so a minor version may contain compatibility changes.
   on ordinary files stay available on Windows.
 - `fs enroll run` and `fs enroll stop`, which only the Windows preview used.
 
+### Added
+
+- `AGENTS.md`, the rules for contributors and their agents: what every platform
+  shares, what may differ, and what has to pass before merging.
+
 ### Fixed
 
 - `fs repair-rollout` and `fs reconcile-rollout` work on Windows. They always
