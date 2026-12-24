@@ -71,10 +71,10 @@ jobs:
           version: "~> v2"
           args: check
 
-  # Builds what a release would ship and follows the README with it, on the
-  # oldest Ubuntu the Linux archive has to run on.
-  linux-mount:
-    name: linux-mount
+  # Builds what a release would ship, on the oldest Ubuntu the Linux archive
+  # has to run on.
+  linux-archive:
+    name: linux-archive
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -84,10 +84,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Install FUSE3 and the arm64 compiler
+      - name: Install the mount headers and the arm64 compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y fuse3 libfuse3-dev gcc-aarch64-linux-gnu
+          sudo apt-get install -y libfuse3-dev gcc-aarch64-linux-gnu
       - name: Build the release archives
         uses: goreleaser/goreleaser-action@v7.2.3
         with:
@@ -103,6 +103,39 @@ jobs:
               *) tar -tzf "$archive" ;;
             esac
           done
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: linux-archives
+          path: dist/codexfold_*_linux_*.tar.gz
+          retention-days: 3
+
+  # Follows the README with that archive and the real Codex: the oldest Ubuntu,
+  # the newest one with its different libfuse, and arm64.
+  linux-mount:
+    name: linux-mount (${{ matrix.os }})
+    needs: linux-archive
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: x86_64 }
+          - { os: ubuntu-26.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: linux-archives
+          path: ${{ runner.temp }}/archives
+      - name: Install FUSE3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 libfuse3-dev
       - name: Start a systemd user session
         run: |
           sudo loginctl enable-linger "$USER"
@@ -111,7 +144,7 @@ jobs:
       - name: Install, fold, write and uninstall from the archive
         run: |
           mkdir "$RUNNER_TEMP/archive"
-          tar -xzf dist/codexfold_*_linux_x86_64.tar.gz -C "$RUNNER_TEMP/archive"
+          tar -xzf "$RUNNER_TEMP"/archives/codexfold_*_linux_${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/archive"
           npm install --global @openai/codex@0.177.3
           ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold" codex
       - name: Test the FUSE3 mount and the systemd service
