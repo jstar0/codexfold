@@ -17,8 +17,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
-- `AGENTS.md`, the rules for contributors and their agents: what every platform
-  shares, what may differ, and what has to pass before merging.
+- `AGENTS.md`, the rules for contributors and their agents: the result, the
+  limits and the proof every platform needs.
 
 ### Fixed
 
