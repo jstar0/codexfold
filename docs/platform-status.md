@@ -14,7 +14,7 @@ its platform pass.
 The transparent filesystem preview has these explicit boundaries:
 
 - macOS now targets an Apple-native Swift FSKit extension connected over a versioned Unix-domain-socket protocol to the Go CodexFold daemon. The signed 2026-07-23 build 102 App/extension and its then-current helper historically passed the isolated mounted-operation, exact-byte, cache-coherency, performance, crash/host-restart, rollback, and real Codex CLI/Desktop matrix. That evidence does not automatically transfer to the current worktree candidate.
-- FSKit source metadata is `0.5.0 (122)`. Dated local reports below identify the exact installed helper/UI subsets and their checks; historical build 102 client evidence does not automatically qualify the complete combined source.
+- FSKit source metadata is `0.6.0 (123)`. Dated local reports below identify the exact installed helper/UI subsets and their checks; historical build 102 client evidence does not automatically qualify the complete combined source.
 - The earlier synchronous FUSE-T NFS route remains historical validation evidence and a development fallback only. FUSE-T's third-party FSKit backend remains rejected after deterministic byte-loss and cache-invalidation failures; it is not the Apple-native FSKit implementation in this repository.
 - Linux FUSE3 has real unprivileged read, append, copy-on-write, truncate, archive rename, crash recovery, remount, performance, and `systemd --user` lifecycle evidence. The Codex CLI starts and continues sessions on it; a local stand-in answers for the model. There is no interface yet.
 - The first Windows adapter (WinFsp, services and tray) ended with `v0.5.0-beta.1`. It was never mounted in CI, and restarts, power loss and the full Codex desktop flow were untested.
