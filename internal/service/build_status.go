@@ -57,6 +57,15 @@ func InspectBuild(platform Platform, definitionPath string, mountPoint string) B
 	return status
 }
 
+// VerifyBuild fails unless the mount is served by the installed program.
+func VerifyBuild(platform Platform, definitionPath string, mountPoint string) error {
+	status := InspectBuild(platform, definitionPath, mountPoint)
+	if !status.Healthy {
+		return fmt.Errorf("filesystem service build verification failed: %s", status.Error)
+	}
+	return nil
+}
+
 func DefinitionBinary(platform Platform, definitionPath string) (string, error) {
 	if !filepath.IsAbs(definitionPath) {
 		return "", errors.New("absolute service definition path is required")
@@ -65,15 +74,11 @@ func DefinitionBinary(platform Platform, definitionPath string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	var binary string
-	switch platform {
-	case PlatformLaunchd:
-		binary, err = launchdDefinitionBinary(definition)
-	case PlatformSystemd:
-		binary, err = systemdDefinitionBinary(definition)
-	default:
-		err = errors.New("unknown service platform")
+	format, err := formatOf(platform)
+	if err != nil {
+		return "", err
 	}
+	binary, err := format.Binary(definition)
 	if err != nil {
 		return "", err
 	}
@@ -261,15 +266,11 @@ func DefinitionLabel(platform Platform, definitionPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var label string
-	switch platform {
-	case PlatformLaunchd:
-		label, err = launchdDefinitionLabel(definition)
-	case PlatformSystemd:
-		label = strings.TrimSuffix(filepath.Base(definitionPath), ".service")
-	default:
-		err = errors.New("unknown service platform")
+	format, err := formatOf(platform)
+	if err != nil {
+		return "", err
 	}
+	label, err := format.Label(definitionPath, definition)
 	if err != nil {
 		return "", err
 	}

@@ -1,4 +1,4 @@
-//go:build (!darwin && !linux) || (darwin && (!fuse || !cgo)) || (linux && (!fuse || !fuse3 || !cgo))
+//go:build (!darwin && !linux && !windows) || (darwin && (!fuse || !cgo)) || (linux && (!fuse || !fuse3 || !cgo))
 
 package mountfs
 

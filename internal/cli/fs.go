@@ -840,10 +840,8 @@ func newFSServeCommand() *cobra.Command {
 				defer managedReportMu.Unlock()
 				reportManagedReload(command.ErrOrStderr(), err, &lastReloadError)
 			}
-			managedStatusPath := ""
-			if frontend == "native-fskit" {
-				managedStatusPath = service.FSKitStatusPath(nativeFSKitResource, "managed")
-			}
+			// The status files are what an interface shows, on every platform.
+			managedStatusPath := service.FSKitStatusPath(nativeFSKitResource, "managed")
 			managedStatus := newManagedStatusReporterForStore(managedStatusPath, store, mount, nativeFSKitResource, func(err error) {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "write managed session status: %v\n", err)
 			})
@@ -1392,24 +1390,23 @@ func newFSServeCommand() *cobra.Command {
 				}
 				return serviceStartupStorageGC(ctx, store)
 			})
-			var storageStatusDone <-chan struct{}
 			var activityCounter *mountfs.IOActivityCounter
+			storageScan := storage.Scan
+			if canonicalNamespace {
+				storageScan = withNativeFootprint(nativeRoot, storage.Scan)
+			}
+			storageStatusDone := startStorageStatusReporter(
+				ctx,
+				command.ErrOrStderr(),
+				store,
+				service.FSKitStatusPath(nativeFSKitResource, "storage"),
+				10*time.Minute,
+				storageMaintenanceDone,
+				storageStatusRefresh,
+				storageScan,
+				fskitstatus.Write,
+			)
 			if frontend == "native-fskit" {
-				storageScan := storage.Scan
-				if canonicalNamespace {
-					storageScan = withNativeFootprint(nativeRoot, storage.Scan)
-				}
-				storageStatusDone = startStorageStatusReporter(
-					ctx,
-					command.ErrOrStderr(),
-					store,
-					service.FSKitStatusPath(nativeFSKitResource, "storage"),
-					10*time.Minute,
-					storageMaintenanceDone,
-					storageStatusRefresh,
-					storageScan,
-					fskitstatus.Write,
-				)
 				activityCounter = &mountfs.IOActivityCounter{}
 			}
 			runtimeMemoryMaintenanceDone := startRuntimeMemoryMaintenance(ctx, filesystem)
@@ -1457,9 +1454,7 @@ func newFSServeCommand() *cobra.Command {
 			<-managedHeartbeatDone
 			<-watcherDone
 			<-storageMaintenanceDone
-			if storageStatusDone != nil {
-				<-storageStatusDone
-			}
+			<-storageStatusDone
 			<-runtimeMemoryMaintenanceDone
 			<-namespaceMaintenanceDone
 			if enrollmentRequestsDone != nil {
@@ -3492,13 +3487,6 @@ func startStorageStatusReporter(
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if after != nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-after:
-			}
-		}
 		if interval <= 0 {
 			interval = time.Minute
 		}
@@ -3512,6 +3500,17 @@ func startStorageStatusReporter(
 			}
 			if publishErr := publish(statusPath, storageStatusSnapshot(inventory, err, time.Now())); publishErr != nil {
 				_, _ = fmt.Fprintf(diagnostics, "write storage status: %v\n", publishErr)
+			}
+		}
+		// A new installation has no earlier numbers to show while it waits.
+		if _, err := os.Stat(statusPath); errors.Is(err, os.ErrNotExist) {
+			publishCurrent()
+		}
+		if after != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-after:
 			}
 		}
 		publishCurrent()

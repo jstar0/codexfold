@@ -5,9 +5,98 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
+
+type systemdFormat struct{}
+
+func (systemdFormat) Render(options Options) ([]byte, error) { return RenderSystemd(options) }
+
+func (systemdFormat) Binary(definition []byte) (string, error) {
+	return systemdDefinitionBinary(definition)
+}
+
+func (systemdFormat) Label(path string, _ []byte) (string, error) {
+	return strings.TrimSuffix(filepath.Base(path), ".service"), nil
+}
+
+// SystemdAdapter runs the service as a systemd user unit.
+type SystemdAdapter struct{}
+
+func (SystemdAdapter) DefinitionPath(label string) (string, error) {
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(configHome) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		configHome = filepath.Join(home, ".config")
+	}
+	unit, err := SystemdUnitName(label)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(configHome, "systemd", "user", unit), nil
+}
+
+func (SystemdAdapter) Start(ctx context.Context, definitionPath, mountPoint string) error {
+	unit, err := systemdUnitOf(definitionPath)
+	if err != nil {
+		return err
+	}
+	manager := SystemdManager{}
+	_ = manager.Stop(ctx, unit)
+	if err := manager.Start(ctx, unit); err != nil {
+		return err
+	}
+	if _, err := manager.WaitHealthy(ctx, unit, mountPoint, 15*time.Second); err != nil {
+		_ = manager.Stop(ctx, unit)
+		return err
+	}
+	if err := VerifyBuild(PlatformSystemd, definitionPath, mountPoint); err != nil {
+		_ = manager.Stop(ctx, unit)
+		return err
+	}
+	return nil
+}
+
+func (SystemdAdapter) Stop(ctx context.Context, definitionPath string) error {
+	unit, err := systemdUnitOf(definitionPath)
+	if err != nil {
+		return err
+	}
+	return SystemdManager{}.Stop(ctx, unit)
+}
+
+func (SystemdAdapter) Status(ctx context.Context, definitionPath, mountPoint string) (Status, error) {
+	label, err := DefinitionLabel(PlatformSystemd, definitionPath)
+	if err != nil {
+		return Status{}, err
+	}
+	unit, err := SystemdUnitName(label)
+	if err != nil {
+		return Status{}, err
+	}
+	return SystemdManager{}.Status(ctx, unit, mountPoint), nil
+}
+
+func systemdUnitOf(definitionPath string) (string, error) {
+	label, err := DefinitionLabel(PlatformSystemd, definitionPath)
+	if err != nil {
+		return "", err
+	}
+	unit, err := SystemdUnitName(label)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Base(definitionPath) != unit {
+		return "", fmt.Errorf("systemd definition filename must be %s", unit)
+	}
+	return unit, nil
+}
 
 type SystemdManager struct {
 	Runner     Runner

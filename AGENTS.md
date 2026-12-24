@@ -2,7 +2,7 @@
 
 CodexFold stores people's original session files. A wrong byte is worse than a missing feature.
 
-If you take on a platform, these rules set the result, the limits and the proof. The rest is yours: how to mount, how to organize the code, what to do first, whether there is an interface and how to build it, and how to test. Doing less is fine, as long as what is there works.
+If you take on a platform, these rules set the result, the limits and the proof. The rest is yours: how to mount, how to organize the code, what to do first, whether there is an interface and how to build it, and how to test. Doing less is fine, as long as what is there works. [platform/README.md](platform/README.md) shows what is already there to build on; use it or replace it.
 
 ## The result
 
