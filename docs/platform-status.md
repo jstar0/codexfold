@@ -8,7 +8,7 @@ its platform pass.
 | Platform | Adapter | Evidence in current source | Readiness |
 |---|---|---|---|
 | macOS 27 | Apple-native Swift FSKit | Historical signed build 102 real-client and native-mount matrix; current worktree requalification is partial | `fs-engine-preview` |
-| Linux | FUSE3 | Real unprivileged mount, mutation, remount, recovery, performance, and user-service lifecycle | Preview; real Codex client validation remains incomplete |
+| Linux | FUSE3 | Every change to `main` installs the release archive on Ubuntu 22.04, 24.04 (arm64) and 26.04, then folds, writes, kills the service and removes it, with the real Codex CLI in use throughout | Preview; machine restarts, power loss, a full disk, updates and other distributions are untested |
 | Windows | None | Commands on ordinary files, tested in CI | Commands only |
 
 The transparent filesystem preview has these explicit boundaries:
@@ -16,7 +16,7 @@ The transparent filesystem preview has these explicit boundaries:
 - macOS now targets an Apple-native Swift FSKit extension connected over a versioned Unix-domain-socket protocol to the Go CodexFold daemon. The signed 2026-07-23 build 102 App/extension and its then-current helper historically passed the isolated mounted-operation, exact-byte, cache-coherency, performance, crash/host-restart, rollback, and real Codex CLI/Desktop matrix. That evidence does not automatically transfer to the current worktree candidate.
 - FSKit source metadata is `0.5.0 (122)`. Dated local reports below identify the exact installed helper/UI subsets and their checks; historical build 102 client evidence does not automatically qualify the complete combined source.
 - The earlier synchronous FUSE-T NFS route remains historical validation evidence and a development fallback only. FUSE-T's third-party FSKit backend remains rejected after deterministic byte-loss and cache-invalidation failures; it is not the Apple-native FSKit implementation in this repository.
-- Linux FUSE3 has real unprivileged read, append, copy-on-write, truncate, archive rename, crash recovery, remount, performance, and `systemd --user` lifecycle evidence.
+- Linux FUSE3 has real unprivileged read, append, copy-on-write, truncate, archive rename, crash recovery, remount, performance, and `systemd --user` lifecycle evidence. The Codex CLI starts and continues sessions on it; a local stand-in answers for the model. There is no interface yet.
 - The first Windows adapter (WinFsp, services and tray) ended with `v0.5.0-beta.1`. It was never mounted in CI, and restarts, power loss and the full Codex desktop flow were untested.
 - Production routing remains opt-in. The dated macOS reports below record authorized local helper/UI updates, real mounted checks and continuity observations. The complete combined macOS/Windows source is not installed by this integration, and those subset observations do not establish a new combined-binary Desktop or fault-recovery result.
 - CodexFold recovery operates only on CodexFold-owned components. It never quits, restarts, signals, or reopens a running Codex process. On macOS the backend, supervisor, and incident helper are resident; the menu-bar App is restarted after a crash but an explicit user Quit remains a quit.

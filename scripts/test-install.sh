@@ -90,7 +90,7 @@ codex_says() {
   [[ -n "$codex" ]] || return 0
   local resume=() text before
   if [[ -n "$session" ]]; then resume=(resume "$session"); else said=(); fi
-  (cd "$work/project" && "$codex" exec "${resume[@]}" --skip-git-repo-check "$1") </dev/null >"$work/codex.log" 2>&1
+  (cd "$work/project" && timeout 60 "$codex" exec "${resume[@]}" --skip-git-repo-check "$1") </dev/null >"$work/codex.log" 2>&1
   said+=("$1")
   for text in "${said[@]}"; do
     grep -qF -- "$text" <<< "$(tail -n 1 "$work/requests")" || { echo "Codex forgot: $text" >&2; return 1; }

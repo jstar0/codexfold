@@ -27,9 +27,19 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The service writes its status files on Linux too, so an interface there can
   show the same numbers as the macOS App.
 - A new installation has its sizes at once instead of after 15 minutes.
+- CI installs the Linux archive on Ubuntu 22.04, 24.04 (arm64) and 26.04 and
+  uses the real Codex CLI on the mount, before, during and after.
 
 ### Fixed
 
+- The mount works on Ubuntu 26.04, Debian 13 and other systems that have
+  `libfuse3.so.4` instead of `libfuse3.so.3`.
+- Going back to ordinary folders no longer gets stuck after the service was
+  killed while it removed an original copy. Nothing was lost, but
+  `fs restore-all` failed every time.
+- The original copy of a file that was shortened after folding is removed like
+  any other. Until now it stayed on disk, and folding reported an error in
+  every round.
 - `fs repair-rollout` and `fs reconcile-rollout` work on Windows. They always
   failed with "Access is denied", which CI missed because it ran only tests
   picked by name there.
