@@ -4,7 +4,7 @@ CodexFold handles private local session data and implements storage and filesyst
 
 ## Before You Start
 
-- Read [AGENTS.md](AGENTS.md): the result, the limits and the proof every platform needs.
+- Read [AGENTS.md](AGENTS.md): the result, the limits and the proof every platform needs, and who decides what. For anything people see, read [DESIGN.md](DESIGN.md) too.
 - Read the [product contract](docs/superpowers/specs/2026-07-11-transparent-session-filesystem-design.md), the [implementation alignment](docs/superpowers/specs/2026-07-14-transparent-session-filesystem-implementation-alignment.md), and the [maintainer guide](docs/maintainer-guide.md).
 - Open an issue for product behavior, format, compatibility, or architecture changes before implementing a large change.
 - Never use a real rollout, state database, credential, signing export, or private prompt as a fixture.

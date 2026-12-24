@@ -1,7 +1,7 @@
 import AppKit
 
 /// The product mark: the panel's strip, flat on the left and pleated on the right.
-/// The same 18 x 11 outline is in AppIcon.icon and in cmd/codexfold-tray/assets/generate.go.
+/// The same 18 x 11 outline is in AppIcon.icon.
 enum FoldMark {
     static let size = NSSize(width: 18, height: 11)
 
