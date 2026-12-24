@@ -5,8 +5,13 @@ set -euo pipefail
 # activate, fold, write, survive a crash, uninstall. Every step compares
 # complete files. The steps are the same everywhere; what only one system can
 # answer comes from scripts/test-install/<system>.sh.
+#
+# With a second argument, the real Codex works in the same home: it starts
+# sessions, continues them after every step, and has to remember all of it. A
+# local stand-in answers for the model, so this needs no account.
 
-codexfold=$(realpath "${1:?usage: test-install.sh /path/to/codexfold}")
+codexfold=$(realpath "${1:?usage: test-install.sh /path/to/codexfold [codex]}")
+codex=${2:-}
 case "$(uname -s)" in
   Linux) system=linux ;;
   MINGW* | MSYS*) system=windows ;;
@@ -35,8 +40,9 @@ finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
     show_service || true
-    tail -n 60 "$CODEX_HOME/fold-store/service/logs/"*.log 2>/dev/null || true
+    tail -n 60 "$CODEX_HOME/fold-store/service/logs/"*.log "$work/codex.log" 2>/dev/null || true
   fi
+  [[ -z "${model_pid:-}" ]] || kill "$model_pid" 2>/dev/null || true
   remove_service || true
   chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work"
@@ -60,6 +66,53 @@ wait_for() {
   return 1
 }
 
+if [[ -n "$codex" ]]; then
+  mkdir "$work/project"
+  go build -o "$work/model.exe" "$(dirname "${BASH_SOURCE[0]}")/test-install/model.go"
+  "$work/model.exe" "$work/address" "$work/requests" &
+  model_pid=$!
+  wait_for "the stand-in for the model" test -s "$work/address"
+  cat > "$CODEX_HOME/config.toml" <<EOF
+model = "test"
+model_provider = "local"
+check_for_update_on_startup = false
+[analytics]
+enabled = false
+[model_providers.local]
+name = "local"
+base_url = "http://$(cat "$work/address")/v1"
+wire_api = "responses"
+EOF
+fi
+session='' rollout='' said=()
+# codex_says TEXT continues the current session, or starts one if session is empty.
+codex_says() {
+  [[ -n "$codex" ]] || return 0
+  local resume=() text before
+  if [[ -n "$session" ]]; then resume=(resume "$session"); else said=(); fi
+  (cd "$work/project" && "$codex" exec "${resume[@]}" --skip-git-repo-check "$1") </dev/null >"$work/codex.log" 2>&1
+  said+=("$1")
+  for text in "${said[@]}"; do
+    grep -qF -- "$text" <<< "$(tail -n 1 "$work/requests")" || { echo "Codex forgot: $text" >&2; return 1; }
+  done
+  if [[ -z "$session" ]]; then
+    rollout=$(cd "$CODEX_HOME" && find sessions/ -type f -name 'rollout-*.jsonl' | while read -r file; do
+      [[ -e "$expected/$file" ]] || echo "$file"
+    done)
+    [[ -f "$CODEX_HOME/$rollout" ]] || { echo "not exactly one new session: $rollout" >&2; return 1; }
+    session=${rollout%.jsonl}
+    session=${session: -36}
+    mkdir -p "$(dirname "$expected/$rollout")"
+  else
+    # Codex only appends, so everything before this turn has to be unchanged.
+    before=$(wc -c < "$expected/$rollout")
+    [[ $(wc -c < "$CODEX_HOME/$rollout") -gt $before ]] || { echo "Codex wrote nothing" >&2; return 1; }
+    cmp -n "$before" "$expected/$rollout" "$CODEX_HOME/$rollout"
+  fi
+  cp "$CODEX_HOME/$rollout" "$expected/$rollout"
+  printf 'Codex remembers %d messages\n' "${#said[@]}"
+}
+
 step "create sessions Codex would write, plus one in a format nobody has seen"
 day="sessions/2026/01/02"
 mkdir -p "$CODEX_HOME/$day" "$CODEX_HOME/archived_sessions"
@@ -73,6 +126,7 @@ head -c 700000 /dev/urandom > "$CODEX_HOME/archived_sessions/future-format.v9"
 mkdir "$expected"
 cp -a "$CODEX_HOME/sessions" "$CODEX_HOME/archived_sessions" "$expected/"
 touch -d '2 hours ago' "$CODEX_HOME/$day/"* "$CODEX_HOME/archived_sessions/"*
+codex_says "said before CodexFold was installed"
 
 step "install and activate"
 "$codexfold" fs service install --apply --canonical-namespace \
@@ -80,11 +134,13 @@ step "install and activate"
 "$codexfold" fs namespace activate --apply
 [[ -L "$CODEX_HOME/sessions" ]]
 same
+codex_says "said through the mount"
 
-step "wait for all three files to fold"
-all_folded() { [[ $(folded) -eq 3 ]]; }
-wait_for "three folded files" all_folded
+step "wait for every file to fold"
+all_folded() { [[ $(folded) -eq $(find "$expected" -type f | wc -l) ]]; }
+wait_for "every file to fold" all_folded
 same
+codex_says "said in a folded session"
 
 step "read the numbers an interface shows"
 numbers="$CODEX_HOME/fold-store/fs/status/storage.json"
@@ -114,6 +170,11 @@ restarted() {
 }
 wait_for "the service to restart" restarted
 same
+codex_says "said after the crash"
+session=''
+codex_says "a new session on the mount"
+codex_says "and continued"
+same
 
 step "uninstall"
 "$codexfold" fs restore-all --apply
@@ -121,6 +182,7 @@ step "uninstall"
 "$codexfold" fs namespace deactivate --apply
 [[ -d "$CODEX_HOME/sessions" && ! -L "$CODEX_HOME/sessions" ]]
 same
+codex_says "said after CodexFold was removed"
 # Codex may have saved paths inside the mount; they have to stay readable.
 cmp "$expected/$one" "$CODEX_HOME/fold-fs/$one"
 
