@@ -6,6 +6,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `fs repair-rollout` and `fs reconcile-rollout` work on Windows. They always
+  failed with "Access is denied", which CI missed because it ran only tests
+  picked by name there.
+
 ## [0.5.0-beta.1] - 2026-12-25
 
 ### Changed
