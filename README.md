@@ -45,7 +45,7 @@ Needs a systemd user session and FUSE3 (`sudo apt install fuse3`). Tested on Ubu
 
 Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` in a folder where it can stay and that is on your `PATH`, such as `~/.local/bin`.
 
-Ubuntu 26.04, Debian 13 and other systems with `libfuse3.so.4` need a version newer than v0.5.0-beta.1. Until it is out, build it with Go:
+Or build it with Go:
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc

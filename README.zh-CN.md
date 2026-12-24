@@ -41,7 +41,7 @@ CodexFold 还是预览版。第一次使用前，请先备份 `~/.codex`。
 
 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 压缩包，把里面的 `codexfold` 放到一个固定的、在 `PATH` 里的文件夹，比如 `~/.local/bin`。
 
-Ubuntu 26.04、Debian 13 等使用 `libfuse3.so.4` 的系统，需要比 v0.5.0-beta.1 更新的版本。新版发布前，可以用 Go 自己编译：
+也可以用 Go 自己编译：
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora：fuse3 fuse3-devel gcc
