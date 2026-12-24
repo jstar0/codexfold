@@ -60,7 +60,7 @@ func Inspect(options Options) (Result, error) {
 			// The client has not made this directory yet.
 		} else if err != nil {
 			return Result{}, fmt.Errorf("inspect %s: %w", homePath, err)
-		} else if isNamespaceLink(info) {
+		} else if info.Mode()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(homePath)
 			if err != nil || filepath.Clean(target) != filepath.Join(options.Mount, name) {
 				return Result{}, fmt.Errorf("unexpected namespace link %s", homePath)
@@ -142,7 +142,7 @@ func Activate(options Options) (Result, error) {
 		if err := os.Rename(homePath, nativePath); err != nil {
 			return rollbackAfterError(options, err)
 		}
-		if err := createNamespaceLink(filepath.Join(options.Mount, name), homePath); err != nil {
+		if err := os.Symlink(filepath.Join(options.Mount, name), homePath); err != nil {
 			return rollbackAfterError(options, err)
 		}
 	}
@@ -211,7 +211,7 @@ func Recover(options Options) (Result, error) {
 	for _, name := range names {
 		homePath := filepath.Join(options.Home, name)
 		nativePath := filepath.Join(options.NativeRoot, name)
-		if info, err := os.Lstat(homePath); err == nil && isNamespaceLink(info) {
+		if info, err := os.Lstat(homePath); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(homePath); err != nil {
 				return Result{}, err
 			}

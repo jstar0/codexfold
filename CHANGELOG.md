@@ -6,6 +6,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Removed
+
+- The first Windows preview: the WinFsp mount, its services, the tray and the
+  setup scripts. It had its own defaults, numbers and wording, and CI never
+  mounted it. Anyone using it should go back to ordinary folders with
+  `v0.5.0-beta.1` before installing a newer version. The commands that work
+  on ordinary files stay available on Windows.
+- `fs enroll run` and `fs enroll stop`, which only the Windows preview used.
+
 ### Fixed
 
 - `fs repair-rollout` and `fs reconcile-rollout` work on Windows. They always

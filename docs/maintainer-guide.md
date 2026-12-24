@@ -15,7 +15,7 @@ Changing architecture, safety guarantees, or readiness language requires updatin
 
 ## Current Architecture and Status
 
-The storage engine is released separately from the transparent filesystem preview. The macOS terminal candidate is Apple-native Swift FSKit -> versioned UDS -> Go daemon. Linux uses FUSE3 and Windows targets WinFsp. Production Codex routing remains disabled until the named platform gates pass.
+The storage engine is released separately from the transparent filesystem preview. The macOS terminal candidate is Apple-native Swift FSKit -> versioned UDS -> Go daemon. Linux uses FUSE3. Windows has no mount. Production Codex routing remains disabled until the named platform gates pass.
 
 FUSE-T NFS evidence is retained to preserve regression knowledge. FUSE-T's own FSKit backend is rejected and must not be confused with the native Swift extension in `platform/darwin/fskit`.
 
@@ -45,7 +45,7 @@ FSKit wire-protocol changes must remain capability-negotiated. A native descript
 
 Never use `pluginkit -r` for an installed FSKit module during an update. Apple keeps module-election state in the login session, and deregistration can leave an otherwise enabled module unavailable until the next login. Preserve the installed App bundle root, atomically swap `Contents`, register the target with LaunchServices, and use `lsregister -u` only to remove disposable candidate App registrations.
 
-Windows CI compiles every package and test binary but does not execute the full runtime suite. That is intentional until a real Windows/WinFsp host validates directory durability, locking, service, mount, and file-sharing semantics. A green Windows compile check is not Windows readiness evidence.
+Windows CI runs the packages behind the commands that work on ordinary files. It says nothing about a mount, which Windows does not have.
 
 The same holds for the Verification App: its builder swaps `Contents` in place. Do not ask an operator to approve a module just to check an App update. Check the update under the production identity, which is already approved, against a disposable home while Codex is closed and before the production mount comes back.
 

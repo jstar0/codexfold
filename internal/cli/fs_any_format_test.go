@@ -17,6 +17,7 @@ import (
 // they fold, read back and take later writes like any other. These cases stand
 // for format changes nobody has announced, so none of them may need code.
 func TestAnyFileFoldsWhateverItsNameOrContent(t *testing.T) {
+	needsMount(t)
 	random := rand.New(rand.NewPCG(1, 2))
 	binary := make([]byte, 300<<10)
 	for index := range binary {

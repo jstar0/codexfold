@@ -4,12 +4,13 @@ project_name: codexfold
 
 builds:
   # The mount on macOS is the signed App, which scripts/build-macos.sh builds.
-  - id: darwin
+  # Windows has no mount.
+  - id: commands
     main: ./cmd/codexfold
     binary: codexfold
     env:
       - CGO_ENABLED=0
-    goos: [darwin]
+    goos: [darwin, windows]
     goarch: [amd64, arm64]
     flags: &flags
       - -trimpath
@@ -30,53 +31,13 @@ builds:
     flags: *flags
     ldflags: *ldflags
 
-  - id: windows
-    main: ./cmd/codexfold
-    binary: codexfold
-    env: &windows_env
-      - CGO_ENABLED=0
-    goos: [windows]
-    goarch: [amd64, arm64]
-    tags: [winfsp]
-    flags: *flags
-    ldflags: *ldflags
-
-  # The same program without a console window, for the folding service.
-  - id: windows-enroll
-    main: ./cmd/codexfold
-    binary: codexfold-enroll
-    env: *windows_env
-    goos: [windows]
-    goarch: [amd64, arm64]
-    tags: [winfsp]
-    flags: *flags
-    ldflags: &windows_gui_ldflags
-      - -s -w -H=windowsgui -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
-
-  - id: windows-tray
-    main: ./cmd/codexfold-tray
-    binary: codexfold-tray
-    env: *windows_env
-    goos: [windows]
-    goarch: [amd64, arm64]
-    flags: *flags
-    ldflags: *windows_gui_ldflags
-
-  - id: windows-backup
-    main: ./scripts/windows-full-fixture.go
-    binary: codexfold-home-backup
-    env: *windows_env
-    goos: [windows]
-    goarch: [amd64, arm64]
-    flags: *flags
-    ldflags:
-      - -s -w
-
 archives:
   - id: codexfold
-    ids: [darwin, linux]
     formats: [tar.gz]
-    name_template: &archive_name >-
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_
       {{- if eq .Arch "amd64" }}x86_64
       {{- else }}{{ .Arch }}{{ end }}
@@ -85,24 +46,6 @@ archives:
       - NOTICE
       - README.md
       - CHANGELOG.md
-
-  - id: windows
-    ids: [windows, windows-enroll, windows-tray, windows-backup]
-    formats: [zip]
-    name_template: *archive_name
-    files:
-      - LICENSE
-      - NOTICE
-      - README.md
-      - CHANGELOG.md
-      - docs/windows-preview.md
-      - "*.cmd"
-      - scripts/windows-local-common.ps1
-      - scripts/enable-windows-local.ps1
-      - scripts/enable-windows-enrollment-service.ps1
-      - scripts/launch-windows-local.ps1
-      - scripts/restore-windows-local.ps1
-      - scripts/upgrade-windows-core.ps1
 
 checksum:
   name_template: checksums.txt

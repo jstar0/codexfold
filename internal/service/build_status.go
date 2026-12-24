@@ -28,13 +28,6 @@ func InspectBuild(platform Platform, definitionPath string, mountPoint string) B
 		status.Error = err.Error()
 		return status
 	}
-	if platform == PlatformWindows {
-		binaryPath, err = configuredWindowsCoreImage(binaryPath)
-		if err != nil {
-			status.Error = err.Error()
-			return status
-		}
-	}
 	status.ConfiguredBinaryPath = binaryPath
 	status.ConfiguredBuildSHA256, err = buildid.FileSHA256(binaryPath)
 	if err != nil {
@@ -78,17 +71,13 @@ func DefinitionBinary(platform Platform, definitionPath string) (string, error) 
 		binary, err = launchdDefinitionBinary(definition)
 	case PlatformSystemd:
 		binary, err = systemdDefinitionBinary(definition)
-	case PlatformWindows:
-		var config WindowsConfig
-		config, err = ParseWindowsConfig(definition)
-		binary = config.BinaryPath
 	default:
 		err = errors.New("unknown service platform")
 	}
 	if err != nil {
 		return "", err
 	}
-	if !filepath.IsAbs(binary) && !absoluteWindowsServicePath(binary) {
+	if !filepath.IsAbs(binary) {
 		return "", errors.New("configured service binary path is not absolute")
 	}
 	return filepath.Clean(binary), nil
@@ -179,9 +168,6 @@ func DefinitionFSKitResource(platform Platform, definitionPath string) (string, 
 // DefinitionMountPoint reports the --mount argument of a native-fskit launchd
 // definition. It returns an empty string for non-native-fskit definitions.
 func DefinitionMountPoint(platform Platform, definitionPath string) (string, error) {
-	if platform == PlatformWindows {
-		return windowsDefinitionPath(definitionPath, "--mount")
-	}
 	frontend, err := DefinitionFrontend(platform, definitionPath)
 	if err != nil {
 		return "", err
@@ -210,9 +196,6 @@ func DefinitionMountPoint(platform Platform, definitionPath string) (string, err
 }
 
 func DefinitionStore(platform Platform, definitionPath string) (string, error) {
-	if platform == PlatformWindows {
-		return windowsDefinitionPath(definitionPath, "--store")
-	}
 	if !filepath.IsAbs(definitionPath) {
 		return "", errors.New("absolute service definition path is required")
 	}
@@ -244,9 +227,6 @@ func DefinitionStore(platform Platform, definitionPath string) (string, error) {
 // native FSKit is the macOS frontend and other service definitions do not yet
 // expose an equivalent introspection contract.
 func DefinitionNativeRoot(platform Platform, definitionPath string) (string, error) {
-	if platform == PlatformWindows {
-		return windowsDefinitionPath(definitionPath, "--native-root")
-	}
 	if !filepath.IsAbs(definitionPath) {
 		return "", errors.New("absolute service definition path is required")
 	}
@@ -287,10 +267,6 @@ func DefinitionLabel(platform Platform, definitionPath string) (string, error) {
 		label, err = launchdDefinitionLabel(definition)
 	case PlatformSystemd:
 		label = strings.TrimSuffix(filepath.Base(definitionPath), ".service")
-	case PlatformWindows:
-		var config WindowsConfig
-		config, err = ParseWindowsConfig(definition)
-		label = config.ServiceName
 	default:
 		err = errors.New("unknown service platform")
 	}

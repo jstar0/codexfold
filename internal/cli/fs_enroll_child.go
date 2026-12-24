@@ -1,14 +1,9 @@
-//go:build !windows
-
 package cli
 
 import (
 	"os"
-	"os/exec"
 	"runtime"
 )
-
-func configureEnrollmentChild(*exec.Cmd) {}
 
 // backgroundCommand wraps a command so that it runs below everything the user
 // does. Each wrapper replaces itself with the command, so signals and the exit
