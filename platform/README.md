@@ -38,7 +38,7 @@ Implement `Format` and `Adapter` from [`platform.go`](../internal/service/platfo
 
 ## 4. Install test
 
-[`scripts/test-install.sh`](../scripts/test-install.sh) installs, folds, writes, kills the service and uninstalls, and compares whole files after each step. It is the same on every system. Write the few functions in `scripts/test-install/<system>.sh`; CI already calls it and runs it in full once there is a service.
+[`scripts/test-install.sh`](../scripts/test-install.sh) installs, folds, writes, kills the service and uninstalls, and compares whole files after each step. Given Codex as a second argument, it also uses the real Codex the whole way and checks that it remembers everything; no account is needed. It is the same on every system. Write the few functions in `scripts/test-install/<system>.sh`; CI already calls it and runs it in full once there is a service.
 
 On Windows, also take `mountfs`, `service` and `vfs` off the list of packages that [CI](../.github/workflows/ci.yml) leaves out.
 
@@ -58,3 +58,11 @@ The archive carries the program with the mount, so nobody has to build it. The L
 | Whether everything works | `codexfold fs service status --json` |
 | The settings, and the only file it writes | `enrollment/policy.json` |
 
+## What is open on Linux
+
+Linux works from the command line and CI tests it with the real Codex, but nobody looks after it full time. Each of these can be taken on its own:
+
+- An interface. The service already writes everything in the table above.
+- A machine restart, a full disk and an update from an older version, tested on a real machine.
+- Fedora, Arch and others, and Btrfs and XFS. So far only Ubuntu and Debian on ext4 are tested.
+- The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.
