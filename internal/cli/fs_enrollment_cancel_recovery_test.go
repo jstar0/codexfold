@@ -17,6 +17,7 @@ import (
 )
 
 func TestFSMigrateCancellationAfterManagedPublishRecoversWithoutMismatch(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	store := filepath.Join(home, "fold-store")

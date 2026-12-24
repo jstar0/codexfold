@@ -305,6 +305,7 @@ func TestFSNamespaceDeactivateRejectsManagedSessions(t *testing.T) {
 }
 
 func TestCanonicalMountRouteMirrorsCodexSessionNamespace(t *testing.T) {
+	needsMount(t)
 	home := filepath.Join(string(filepath.Separator), "tmp", "codex-home")
 	mount := filepath.Join(string(filepath.Separator), "tmp", "codex-fold")
 	route := filepath.Join(home, "archived_sessions", "rollout-session.jsonl")
@@ -432,6 +433,7 @@ func TestManagedReloadDelayStaysFastUntilRecoveryDeadline(t *testing.T) {
 }
 
 func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *testing.T) {
+	needsMount(t)
 	_, store, nativePath := fsFixture(t, true)
 	manifest, err := fold.LoadManifestPath(fold.ManifestPath(store, "session"))
 	if err != nil {
@@ -606,6 +608,7 @@ func TestCanonicalFSServeRequiresAbsoluteNativeRoot(t *testing.T) {
 }
 
 func TestFSServiceInstallIsDryRunByDefaultAndApplyRequiresFuseBuild(t *testing.T) {
+	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	plistPath := filepath.Join(home, "LaunchAgents", "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -802,6 +805,7 @@ func TestFSServiceInstallCustomLabelUsesCustomDefinitionPath(t *testing.T) {
 }
 
 func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
+	needsMount(t)
 	home := t.TempDir()
 	definition := filepath.Join(home, "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -822,6 +826,7 @@ func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingManagedRoute(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -2112,6 +2117,7 @@ func TestFSStatusDoesNotClaimTransparentReadiness(t *testing.T) {
 }
 
 func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
+	needsMount(t)
 	_, storeDir, _ := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
 	root := NewRootCommand()
@@ -2129,6 +2135,7 @@ func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
 }
 
 func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -2162,6 +2169,7 @@ func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing
 }
 
 func TestFSMigrateCanonicalKeepsCodexRouteAndHidesRetainedSnapshot(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2642,6 +2650,7 @@ func interruptedCanonicalMigrationFixture(t *testing.T) interruptedCanonicalFixt
 }
 
 func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2740,6 +2749,7 @@ func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
 }
 
 func TestFSRollbackUsesLatestVisibleBytesAfterVirtualAppend(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -3801,6 +3811,7 @@ func TestFSRollbackCanonicalRetiresHiddenSnapshot(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingNativeFallback(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -4369,6 +4380,7 @@ func TestFSBenchmarkUsesManagedVisibleBytesAfterAppendAndCompact(t *testing.T) {
 }
 
 func TestFSDoctorUsesExplicitServiceDefinition(t *testing.T) {
+	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	definition := filepath.Join(t.TempDir(), "isolated-service-definition")
 	root := NewRootCommand()

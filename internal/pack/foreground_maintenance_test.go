@@ -182,6 +182,7 @@ func countSurvivalProofs(t *testing.T) *int {
 // which old generation goes, so one pass proves it once, not once or twice per
 // generation.
 func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
+	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 4)
 	runs := countSurvivalProofs(t)
@@ -201,6 +202,7 @@ func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
 }
 
 func TestPackGCProvesAgainWhenAManifestChangesMidPass(t *testing.T) {
+	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 3)
 	runs := countSurvivalProofs(t)

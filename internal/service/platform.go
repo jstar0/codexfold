@@ -10,7 +10,6 @@ type Platform string
 const (
 	PlatformLaunchd Platform = "launchd"
 	PlatformSystemd Platform = "systemd-user"
-	PlatformWindows Platform = "windows-service"
 )
 
 func CurrentPlatform() (Platform, error) {
@@ -19,10 +18,8 @@ func CurrentPlatform() (Platform, error) {
 		return PlatformLaunchd, nil
 	case "linux":
 		return PlatformSystemd, nil
-	case "windows":
-		return PlatformWindows, nil
 	default:
-		return "", errors.New("transparent filesystem services are supported only on macOS, Linux, and Windows")
+		return "", errors.New("transparent filesystem services are supported only on macOS and Linux")
 	}
 }
 
@@ -32,8 +29,6 @@ func RenderDefinition(platform Platform, options Options) ([]byte, error) {
 		return RenderLaunchd(options)
 	case PlatformSystemd:
 		return RenderSystemd(options)
-	case PlatformWindows:
-		return RenderWindowsConfig(options)
 	default:
 		return nil, errors.New("unknown service platform")
 	}

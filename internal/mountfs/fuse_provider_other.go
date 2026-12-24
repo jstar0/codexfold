@@ -1,4 +1,4 @@
-//go:build (linux && fuse && fuse3 && cgo) || (windows && winfsp)
+//go:build linux && fuse && fuse3 && cgo
 
 package mountfs
 

@@ -25,7 +25,7 @@ import (
 
 // Enrollment hands each selected native file to the daemon, which is the only
 // writer of the managed namespace. The enrollment cycle may run inside the
-// daemon (macOS, Linux) or in a separate worker (Windows); both write a request
+// daemon or in a separate command; both write a request
 // file and wait for the daemon's result. The daemon folds the file in its
 // one namespace transaction (mountfs.EnrollNativeFile); the fold itself runs in
 // a child process so a large rollout cannot inflate the daemon.

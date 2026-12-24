@@ -14,19 +14,6 @@ import (
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
-func namespaceFoldingEnabled(flags enrollmentFlags, interval time.Duration, allowExternal bool) bool {
-	if resolveEnrollmentControl(flags, interval).Enabled {
-		return true
-	}
-	if !allowExternal {
-		return false
-	}
-	// Windows can move the policy to its independent worker. Reuse that
-	// worker's effective policy, including the fresh paused-builtin check.
-	flags.externalWorker = true
-	return resolveEnrollmentControl(flags, interval).Enabled
-}
-
 func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, enabled func() bool, diagnostics io.Writer) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -35,8 +22,8 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 		defer ticker.Stop()
 		previous, previousCleanup := "", ""
 		for {
-			// A cleanup that cannot run yet (an open handle on Windows, or a
-			// file that changed and is preserved) must not hold up the rest.
+			// A cleanup that cannot run yet (a file that changed and is
+			// preserved) must not hold up the rest.
 			if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
 				fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
 				previousCleanup = cleanupErr.Error()

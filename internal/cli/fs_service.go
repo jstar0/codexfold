@@ -119,7 +119,6 @@ func newFSServiceCommand() *cobra.Command {
 	command.AddCommand(newFSServiceUpdateBinaryCommand())
 	addLiveDaemonUpdateCommand(command)
 	command.AddCommand(newFSServiceUpdatePreflightCommand())
-	addPlatformServiceCommands(command)
 	return command
 }
 
@@ -209,29 +208,15 @@ func newFSServiceUpdateBinaryCommand() *cobra.Command {
 					}
 					return errors.Join(fmt.Errorf("promote filesystem service binary: %w", err), rollbackErr, cleanupErr, restartErr)
 				}
-				restoreEngineBinding := func() error { return nil }
-				if platform == service.PlatformWindows {
-					restoreEngineBinding, err = service.PrepareWindowsCoreOfflineUpdate(target)
-					if err != nil {
-						rollbackErr := update.Rollback()
-						var restartErr error
-						if rollbackErr == nil {
-							restartErr = startPlatformService(command.Context(), platform, definition, mount)
-							_ = update.Commit()
-						}
-						return errors.Join(err, rollbackErr, restartErr)
-					}
-				}
 				if err := startPlatformService(command.Context(), platform, definition, mount); err != nil {
 					_ = stopPlatformService(command.Context(), platform, definition)
-					bindingErr := restoreEngineBinding()
 					rollbackErr := update.Rollback()
 					var restartErr error
-					if rollbackErr == nil && bindingErr == nil {
+					if rollbackErr == nil {
 						restartErr = startPlatformService(command.Context(), platform, definition, mount)
 						_ = update.Commit()
 					}
-					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), bindingErr, rollbackErr, restartErr)
+					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), rollbackErr, restartErr)
 				}
 				if err := update.Commit(); err != nil {
 					return fmt.Errorf("remove filesystem binary rollback artifact: %w", err)
@@ -523,7 +508,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 			}
 			if apply {
 				restartPreviousService = restartPreviousService || hadExistingDefinition
-				if err := installPlatformService(command.Context(), platform, plist, binary, mount); err != nil {
+				if err := startPlatformService(command.Context(), platform, plist, mount); err != nil {
 					return err
 				}
 			}
@@ -861,21 +846,6 @@ func newFSServiceStatusCommand() *cobra.Command {
 	return command
 }
 
-func installPlatformService(ctx context.Context, platform service.Platform, definitionPath string, binaryPath string, mountPoint string) error {
-	label, err := service.DefinitionLabel(platform, definitionPath)
-	if err != nil {
-		return err
-	}
-	if platform == service.PlatformWindows {
-		manager := service.WindowsManager{}
-		_ = manager.Stop(ctx, label)
-		if err := manager.Install(ctx, label, binaryPath, definitionPath); err != nil {
-			return err
-		}
-	}
-	return startPlatformService(ctx, platform, definitionPath, mountPoint)
-}
-
 func startPlatformService(ctx context.Context, platform service.Platform, definitionPath string, mountPoint string) error {
 	frontend, err := service.DefinitionFrontend(platform, definitionPath)
 	if err != nil {
@@ -965,24 +935,6 @@ func startPlatformService(ctx context.Context, platform service.Platform, defini
 			return err
 		}
 		return nil
-	case service.PlatformWindows:
-		manager := service.WindowsManager{}
-		_ = manager.Stop(ctx, label)
-		if err := manager.Start(ctx, label); err != nil {
-			return err
-		}
-		// Canonical startup validates the retained native history before
-		// publishing the mount. A complete multi-gigabyte home can exceed
-		// the short timeout used for the original engine-only preview.
-		if _, err := manager.WaitHealthy(ctx, label, mountPoint, 5*time.Minute); err != nil {
-			_ = manager.Stop(ctx, label)
-			return err
-		}
-		if err := verifyServiceBuild(service.PlatformWindows, definitionPath, mountPoint); err != nil {
-			_ = manager.Stop(ctx, label)
-			return err
-		}
-		return nil
 	default:
 		return errors.New("unknown service platform")
 	}
@@ -1020,8 +972,6 @@ func stopPlatformService(ctx context.Context, platform service.Platform, definit
 			return err
 		}
 		return (service.SystemdManager{}).Stop(ctx, unit)
-	case service.PlatformWindows:
-		return (service.WindowsManager{}).Stop(ctx, label)
 	default:
 		return errors.New("unknown service platform")
 	}
@@ -1070,8 +1020,6 @@ func platformServiceStatus(ctx context.Context, platform service.Platform, mount
 			return service.Status{}, err
 		}
 		status = (service.SystemdManager{}).Status(ctx, unit, mountPoint)
-	case service.PlatformWindows:
-		status = (service.WindowsManager{}).Status(ctx, label, mountPoint)
 	default:
 		return service.Status{}, errors.New("unknown service platform")
 	}
@@ -1983,12 +1931,6 @@ func resolveServiceDefinitionPath(explicit string) (string, error) {
 			return "", err
 		}
 		return filepath.Join(configHome, "systemd", "user", unit), nil
-	case service.PlatformWindows:
-		programData := os.Getenv("ProgramData")
-		if programData == "" {
-			return "", errors.New("ProgramData is not set")
-		}
-		return filepath.Join(programData, "CodexFold", "service.json"), nil
 	default:
 		return "", errors.New("unknown service platform")
 	}

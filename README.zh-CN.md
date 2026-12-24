@@ -70,7 +70,9 @@ git clone https://github.com/jstar0/codexfold && cd codexfold
 
 ### Windows
 
-需要 [WinFsp](https://winfsp.dev)、WebView2 运行时和 NTFS 磁盘。请按 [Windows 指南](docs/windows-preview.md)操作，里面也写了怎么恢复成普通文件夹。
+Windows 暂时没有挂载，可以用下面的命令行。
+
+第一个 Windows 预览版到 v0.5.0-beta.1 为止。如果你正在用它，请先用这个版本按[它的指南](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)恢复成普通文件夹，再安装更新的版本。
 
 ### 不挂载，只用命令行
 
@@ -106,7 +108,7 @@ CodexFold 默认折叠 `sessions` 和 `archived_sessions`。如果 Codex 以后�
 
 - 各个平台都还是预览版。[平台状态](docs/platform-status.md)列出了哪些测过、哪些没测过。
 - macOS 还没有经过公证、可以直接下载的 App。
-- Windows 上完整的桌面流程、重启和断电还没有测试；Codex 已经压缩过的会话也不会折叠。
+- Windows 上只有命令行，没有挂载。
 - Codex App 的存储页面会跳过链接目录，所以启用期间它不统计会话占用的空间。
 
 ## 文档

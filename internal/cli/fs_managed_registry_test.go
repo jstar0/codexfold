@@ -12,6 +12,7 @@ import (
 )
 
 func TestManagedSessionRegistryBootstrapAndRoundTrip(t *testing.T) {
+	needsMount(t)
 	store := newManagedSessionRegistryStore(t)
 	if _, err := LoadManagedSessionRegistry(store); !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrManagedSessionRegistryCorrupt) {
 		t.Fatalf("missing registry error = %v", err)

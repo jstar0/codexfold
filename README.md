@@ -74,7 +74,9 @@ The menu bar shows the space saved, a switch for automatic folding, and anything
 
 ### Windows
 
-Needs [WinFsp](https://winfsp.dev), the WebView2 runtime and an NTFS drive. Follow the [Windows guide](docs/windows-preview.md); it also covers going back to ordinary folders.
+Windows has no mount for now. The commands below work on it.
+
+The first Windows preview ended with v0.5.0-beta.1. If you use it, go back to ordinary folders with that version, as [its guide](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md) describes, before you install a newer one.
 
 ### Without the mount
 
@@ -110,7 +112,7 @@ CodexFold folds `sessions` and `archived_sessions`. If Codex starts using other 
 
 - It is a preview on every platform. [Platform status](docs/platform-status.md) lists what has and has not been tested.
 - There is no notarized macOS download yet.
-- On Windows, the full desktop flow, reboots and power loss are untested, and sessions Codex has already compressed are not folded.
+- Windows has the commands only, no mount.
 - The Codex app's storage page skips linked folders, so it does not count sessions while CodexFold is on.
 
 ## Documentation

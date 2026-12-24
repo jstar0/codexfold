@@ -84,7 +84,6 @@ func runEnrollmentChild(ctx context.Context, args []string) ([]byte, error) {
 		return nil
 	}
 	command.WaitDelay = enrollmentChildStopGrace
-	configureEnrollmentChild(command)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err = command.Run()

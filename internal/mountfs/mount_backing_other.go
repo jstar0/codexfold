@@ -1,4 +1,4 @@
-//go:build (darwin && fuse && cgo) || (windows && winfsp)
+//go:build darwin && fuse && cgo
 
 package mountfs
 
