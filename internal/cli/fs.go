@@ -251,7 +251,13 @@ func newFSRetireNativeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			materializedPath := filepath.Join(store, "fs", "sessions", state.SessionID, fmt.Sprintf(".native-retirement-proof-%d.jsonl", time.Now().UnixNano()))
+			sessionDirectory := filepath.Join(store, "fs", "sessions", state.SessionID)
+			if apply {
+				if err := vfs.RemoveStaleNativeRetirementFiles(sessionDirectory); err != nil {
+					return fmt.Errorf("remove what an interrupted retirement left: %w", err)
+				}
+			}
+			materializedPath := vfs.NativeRetirementProofPath(sessionDirectory)
 			visible, err := managed.MaterializeCurrent(command.Context(), materializedPath, false)
 			if err != nil {
 				return err
@@ -263,6 +269,11 @@ func newFSRetireNativeCommand() *cobra.Command {
 			}
 			if beforeVisible != afterVisible || managed.State().Generation != state.Generation || managed.State().NativeSnapshot != state.NativeSnapshot {
 				return errors.New("managed session changed during native retirement proof")
+			}
+			// Its size and hash are all the proof needs. Removing it before the
+			// retirement means a crash can only leave it where a retry cleans up.
+			if err := os.Remove(materializedPath); err != nil {
+				return err
 			}
 			result.VisibleBytes = visible.Bytes
 			result.VisibleSHA256 = visible.SHA256

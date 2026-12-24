@@ -2,9 +2,24 @@
 
 ## Status
 
-The Linux adapter has passed a real FUSE3 gate on Debian 12 as an unprivileged user. The same validation run used a race-enabled binary built with `CGO_ENABLED=1` and `-tags "fuse fuse3"`. The default non-CGo Linux build still compiles to the explicit prerequisite stub and does not silently select FUSE2.
+Since December 25, 2026, CI tests the archive a release would ship on every change: on Ubuntu 22.04 and 26.04 (x86-64) and on Ubuntu 24.04 (arm64), as an unprivileged user with a real FUSE3 mount and a real `systemd --user` service. [`scripts/test-install.sh`](../scripts/test-install.sh) does this:
 
-This evidence validates the Linux adapter and the `systemd --user` service lifecycle. It does not validate a real Linux Codex client, a client upgrade, the Linux real-client/restart/fault-injection recovery matrix, or a real Windows host. The project therefore remains `fs-engine-preview`.
+1. Create sessions in an ordinary Codex home, one of them with the real Codex CLI.
+2. Install the service and activate the mount.
+3. Wait until every file is folded.
+4. Append, overwrite and truncate folded files.
+5. Kill the service with `SIGKILL` and wait for systemd to bring it back.
+6. Unfold everything, stop the service and go back to ordinary folders.
+
+Complete files are compared after each step. Codex continues its session after each step too, and the request it sends has to contain everything said before. A local stand-in answers for the model, so no account or network model is involved.
+
+The adapter suite described below runs on the same three systems.
+
+Not tested on Linux: a machine restart, power loss, a full disk, updating to a newer version, the Codex desktop app and IDE extensions, and distributions other than Ubuntu and Debian. The project therefore remains `fs-engine-preview`.
+
+### libfuse 3.17 and later
+
+Ubuntu 26.04 and Debian 13 ship `libfuse3.so.4`. Its interface is that of 3.10, which the archive is built against, but the FUSE binding looks only for `libfuse3.so.3`. `internal/mountfs/libfuse_linux.c` tries the new name when the old one is missing.
 
 ## Managed Deletion Identity Boundary
 
@@ -12,11 +27,11 @@ Purge receipt v3 code on Linux now requires an explicit `linux-statx-btime-fs-io
 
 This is deliberately not a universal Linux capability claim. A filesystem or kernel that does not provide `STATX_BTIME`, rejects `FS_IOC_GETVERSION`, returns a zero generation, or produces inconsistent identity fields cannot authorize physical purge. CodexFold fails closed: the tombstone and quarantined content remain available for diagnosis or a later retry. `statx.mnt_id`, device/inode alone, UID/GID, file bytes, and content hashes are not accepted as substitutes for inode generation.
 
-The Debian 12 evidence below predates this stronger deletion-identity gate. No fresh real-host run has yet proved both `STATX_BTIME` and `FS_IOC_GETVERSION` on the target filesystem, so Linux managed-deletion runtime parity remains unvalidated until that gate is executed successfully. Cross-compilation or mocked syscall tests do not satisfy that evidence requirement.
+The Debian 12 evidence below predates this gate. The purge tests in `internal/vfs` use the real system calls and pass in CI on the ext4 disks of Ubuntu 22.04 and 26.04. Other filesystems, such as Btrfs and XFS, have not been tried.
 
 ## Real Adapter Gate
 
-The race-enabled FUSE3 suite passed all of the following against disposable roots:
+Recorded on Debian 12. The race-enabled FUSE3 suite passed all of the following against disposable roots:
 
 - Exact managed reads, append plus `fsync`, random writes through complete copy-on-write, truncate, clean unmount, and remount.
 - Canonical archive and unarchive renames, managed-over-native preference, native fallback, and managed-state removal.
@@ -40,12 +55,6 @@ The generated unit passed `systemd-analyze --user verify`. A FUSE3-enabled Codex
 
 `systemd --user` must already be available to the invoking user. A headless machine that must start the user service before login may require an administrator to enable user lingering. CodexFold does not self-elevate or change linger policy.
 
-## Windows Boundary
-
-The Windows path currently includes a WinFsp-tagged host, Windows mount identity probe, SCM configuration renderer, native service installation and status commands, restart policy, and an SCM handler that runs the same in-process `fs serve` implementation and cancels it on stop or shutdown. Default and `winfsp` CLI, adapter, and test binaries cross-compile as PE32+ x86-64 executables.
-
-No real Windows plus WinFsp machine has executed mount, append, copy-on-write, rename, crash, service restart, performance, upgrade quarantine, or rollback tests. Windows remains implementation and compile evidence only.
-
 ## Reproduction Gates
 
 ```bash
@@ -55,5 +64,5 @@ go vet ./...
 CGO_ENABLED=1 go test -tags fuse ./... -count=1 -timeout 5m
 CODEXFOLD_RUN_FUSE3_TEST=1 CGO_ENABLED=1 go test -race -tags "fuse fuse3" ./internal/mountfs -count=1 -timeout 5m
 CODEXFOLD_RUN_SYSTEMD_USER_TEST=1 go test ./internal/service -count=1 -timeout 2m
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags winfsp ./cmd/codexfold
+./scripts/test-install.sh /path/to/codexfold codex
 ```

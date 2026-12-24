@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -267,6 +268,18 @@ func durationString(value time.Duration) string {
 	return value.String()
 }
 
+// replaceFile waits for readers on Windows, which refuses to replace a file
+// while someone has it open.
+func replaceFile(source, target string) error {
+	for attempt := 0; ; attempt++ {
+		err := os.Rename(source, target)
+		if err == nil || runtime.GOOS != "windows" || attempt == 100 || !errors.Is(err, os.ErrPermission) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func writeAtomicJSON(path string, temporaryPattern string, value any) error {
 	return writeAtomicJSONWith(path, temporaryPattern, value, true)
 }
@@ -312,7 +325,7 @@ func writeAtomicJSONWith(path string, temporaryPattern string, value any, durabl
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
+	if err := replaceFile(temporaryPath, path); err != nil {
 		return err
 	}
 	published = true

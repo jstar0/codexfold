@@ -281,6 +281,10 @@ func recoverCanonicalRetirementsWithOptions(
 			_ = guard.Close()
 			return result, fmt.Errorf("clean stale retirement control temporaries for %s: %w", transaction.SessionID, err)
 		}
+		if err := vfs.RemoveStaleNativeRetirementFiles(transaction.Directory); err != nil {
+			_ = guard.Close()
+			return result, fmt.Errorf("remove what an interrupted retirement left for %s: %w", transaction.SessionID, err)
+		}
 		if transaction.Active {
 			if _, err := vfs.RecoverSessionJournalWithWriterLease(ctx, filepath.Join(transaction.Directory, "state.json")); err != nil {
 				_ = guard.Close()
