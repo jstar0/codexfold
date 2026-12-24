@@ -112,7 +112,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/archive"
           tar -xzf dist/codexfold_*_linux_x86_64.tar.gz -C "$RUNNER_TEMP/archive"
-          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold"
+          npm install --global @openai/codex@0.177.3
+          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold" codex
       - name: Test the FUSE3 mount and the systemd service
         env:
           CGO_ENABLED: "1"
