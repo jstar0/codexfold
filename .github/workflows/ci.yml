@@ -112,7 +112,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/archive"
           tar -xzf dist/codexfold_*_linux_x86_64.tar.gz -C "$RUNNER_TEMP/archive"
-          ./scripts/test-linux-install.sh "$RUNNER_TEMP/archive/codexfold"
+          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold"
       - name: Test the FUSE3 mount and the systemd service
         env:
           CGO_ENABLED: "1"
@@ -136,6 +136,10 @@ jobs:
           cache: true
       - run: go build ./cmd/codexfold
       - run: go vet ./...
+      # Reports "not built yet" until Windows has a service, then runs in full.
+      - name: Install, fold, write and uninstall
+        shell: bash
+        run: ./scripts/test-install.sh ./codexfold.exe
       - name: Test everything except the packages that only serve a mount
         shell: bash
         run: go test $(go list ./... | grep -vE '/internal/(compat|fskitstatus|mountfs|service|vfs)$') -count=1

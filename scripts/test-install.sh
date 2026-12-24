@@ -1,27 +1,43 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Follow the README on a real Linux machine with a disposable Codex home:
-# install, activate, fold, write, survive a crash, uninstall. Every step
-# compares complete files. Needs fuse3 and a systemd user session.
+# Follow the README on a real machine with a disposable Codex home: install,
+# activate, fold, write, survive a crash, uninstall. Every step compares
+# complete files. The steps are the same everywhere; what only one system can
+# answer comes from scripts/test-install/<system>.sh.
 
-codexfold=$(realpath "${1:?usage: test-linux-install.sh /path/to/codexfold}")
-unit="$HOME/.config/systemd/user/com.codexfold.fs.service"
-[[ ! -e "$unit" ]] || { echo "a CodexFold service is already installed: $unit" >&2; exit 1; }
+codexfold=$(realpath "${1:?usage: test-install.sh /path/to/codexfold}")
+case "$(uname -s)" in
+  Linux) system=linux ;;
+  MINGW* | MSYS*) system=windows ;;
+  *) echo "no install test for $(uname -s)" >&2; exit 1 ;;
+esac
 
 work=$(mktemp -d)
 export CODEX_HOME="$work/codex"
 expected="$work/expected"
+mkdir -p "$CODEX_HOME"
+if ! preview=$("$codexfold" fs service install --canonical-namespace 2>&1); then
+  rm -rf "$work"
+  # Runs by itself as soon as the platform has a service.
+  if [[ "$preview" == *"on this system yet"* ]]; then
+    printf '%s install: SKIPPED, not built yet\n' "$system"
+    exit 0
+  fi
+  echo "$preview" >&2
+  exit 1
+fi
+
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/test-install/$system.sh"
+refuse_existing_service
 finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
-    systemctl --user status com.codexfold.fs.service --no-pager 2>&1 | tail -n 20 || true
+    show_service || true
     tail -n 60 "$CODEX_HOME/fold-store/service/logs/"*.log 2>/dev/null || true
   fi
-  systemctl --user disable --now com.codexfold.fs.service >/dev/null 2>&1 || true
-  fusermount3 -uz "$CODEX_HOME/fold-fs" 2>/dev/null || true
-  rm -f "$unit"
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  remove_service || true
   chmod -R u+w "$work" 2>/dev/null || true
   rm -rf "$work"
   exit "$status"
@@ -70,6 +86,13 @@ all_folded() { [[ $(folded) -eq 3 ]]; }
 wait_for "three folded files" all_folded
 same
 
+step "read the numbers an interface shows"
+numbers="$CODEX_HOME/fold-store/fs/status/storage.json"
+number() { sed -n "s/.*\"$1\": *\([0-9][0-9]*\).*/\1/p" "$numbers"; }
+has_numbers() { [[ -s "$numbers" && -n $(number logical_bytes) && -n $(number physical_bytes) ]]; }
+wait_for "the sizes in $numbers" has_numbers
+[[ -s "$CODEX_HOME/fold-store/fs/status/managed.json" ]]
+
 step "append, overwrite and truncate folded files"
 one="$day/rollout-one.jsonl"
 two="$day/rollout-two.jsonl"
@@ -81,13 +104,13 @@ done
 sync
 same
 
-step "kill the service and let systemd bring it back"
-old=$(systemctl --user show -P MainPID com.codexfold.fs.service)
-kill -KILL "$old"
+step "kill the service and let the system bring it back"
+old=$(service_pid)
+kill_process "$old"
 restarted() {
   local now
-  now=$(systemctl --user show -P MainPID com.codexfold.fs.service)
-  [[ "$now" != 0 && "$now" != "$old" ]] && mountpoint -q "$CODEX_HOME/fold-fs" && [[ -r "$CODEX_HOME/$one" ]]
+  now=$(service_pid)
+  [[ "$now" != 0 && "$now" != "$old" ]] && is_mounted "$CODEX_HOME/fold-fs" && [[ -r "$CODEX_HOME/$one" ]]
 }
 wait_for "the service to restart" restarted
 same
@@ -101,4 +124,4 @@ same
 # Codex may have saved paths inside the mount; they have to stay readable.
 cmp "$expected/$one" "$CODEX_HOME/fold-fs/$one"
 
-printf '\nlinux install: PASS\n'
+printf '\n%s install: PASS\n' "$system"

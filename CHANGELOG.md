@@ -21,6 +21,12 @@ pre-1.0, so a minor version may contain compatibility changes.
   limits and the proof every platform needs, and who decides what.
 - `DESIGN.md`, the rules for every interface: what it shows, its words and its
   look.
+- `platform/README.md` and a head start for new platforms: one interface for the
+  filesystem service, empty Windows parts to fill in, and one install test for
+  every system.
+- The service writes its status files on Linux too, so an interface there can
+  show the same numbers as the macOS App.
+- A new installation has its sizes at once instead of after 15 minutes.
 
 ### Fixed
 

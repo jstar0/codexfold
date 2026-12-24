@@ -4584,11 +4584,15 @@ func TestStorageStatusReporterWaitsForStartupMaintenanceAndStopsWithService(t *t
 	startupDone := make(chan struct{})
 	refresh := make(chan struct{}, 1)
 	published := make(chan fskitstatus.Snapshot, 2)
+	statusPath := filepath.Join(t.TempDir(), "storage.json")
+	if err := os.WriteFile(statusPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := startStorageStatusReporter(
 		ctx,
 		io.Discard,
 		"store",
-		"/status/storage.json",
+		statusPath,
 		time.Hour,
 		startupDone,
 		refresh,
@@ -4627,6 +4631,28 @@ func TestStorageStatusReporterWaitsForStartupMaintenanceAndStopsWithService(t *t
 	case <-time.After(time.Second):
 		t.Fatal("storage status reporter did not stop with its service")
 	}
+}
+
+func TestStorageStatusReporterHasNumbersAtOnceOnANewInstallation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	published := make(chan fskitstatus.Snapshot, 1)
+	done := startStorageStatusReporter(
+		ctx, io.Discard, "store", filepath.Join(t.TempDir(), "storage.json"), time.Hour, make(chan struct{}), nil,
+		func(context.Context, storage.Options) (storage.Inventory, error) {
+			return storage.Inventory{LogicalSessionBytes: 100, TotalPhysicalBytes: 25}, nil
+		},
+		func(_ string, snapshot fskitstatus.Snapshot) error {
+			published <- snapshot
+			return nil
+		},
+	)
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("a new installation has no numbers to show")
+	}
+	cancel()
+	<-done
 }
 
 func TestStartStorageMaintenanceReportsCandidatesWithoutExactDeletionProof(t *testing.T) {
