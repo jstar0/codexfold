@@ -18,7 +18,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 ### Added
 
 - `AGENTS.md`, the rules for contributors and their agents: the result, the
-  limits and the proof every platform needs.
+  limits and the proof every platform needs, and who decides what.
+- `DESIGN.md`, the rules for every interface: what it shows, its words and its
+  look.
 
 ### Fixed
 
