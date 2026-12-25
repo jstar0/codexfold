@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -799,5 +800,79 @@ func TestFileThatCannotBeLoadedIsNotMissing(t *testing.T) {
 	}
 	if attribute, errno := filesystem.Getattr(name); errno != 0 || attribute.Size != int64(len(content)) {
 		t.Fatalf("after loading: %+v %v", attribute, errno)
+	}
+}
+
+// Whoever has a folded file open for reading goes on in the ordinary file that
+// takes its place, also when both happen at the same moment.
+func TestOpenFileIsUnfolded(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 50 {
+		id := fmt.Sprintf("s%d", round)
+		name, renamed := "/sessions/"+id+".jsonl", "/sessions/"+id+"-renamed.jsonl"
+		target := filepath.Join(native, "sessions", id+".jsonl")
+		if err := filesystem.AddSessionAt(id, name, mountSessionFixture(t, id, []byte("one\n"))); err != nil {
+			t.Fatal(err)
+		}
+		before, errno := filesystem.Open(name, os.O_RDONLY)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		meanwhile := make(chan uint64)
+		go func() {
+			handle, errno := filesystem.Open(name, os.O_RDONLY)
+			if errno != 0 {
+				t.Errorf("open while it is unfolded: %v", errno)
+			}
+			meanwhile <- handle
+		}()
+		if err := filesystem.RemoveSessionWithCommit(id, func() error { return os.WriteFile(target, []byte("one\n"), 0o600) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := filesystem.ForgetManagedName(id); err != nil {
+			t.Fatal(err)
+		}
+		handles := []uint64{before, <-meanwhile}
+		if errno := filesystem.Rename(name, renamed); errno != 0 {
+			t.Fatal(errno)
+		}
+		writer, errno := filesystem.Open(renamed, os.O_WRONLY)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno := filesystem.Write(writer, []byte("two\n"), 4); errno != 0 {
+			t.Fatal(errno)
+		}
+		for index, handle := range handles {
+			got := make([]byte, 16)
+			if n, errno := filesystem.Read(handle, got, 0); errno != 0 || string(got[:n]) != "one\ntwo\n" {
+				t.Fatalf("round %d: open file %d reads %q %v", round, index, got[:n], errno)
+			}
+			if at, errno := filesystem.HandlePath(handle); errno != 0 || at != renamed {
+				t.Fatalf("open file %d is at %q %v", index, at, errno)
+			}
+			if errno := filesystem.Fsync(handle); errno != 0 {
+				t.Fatal(errno)
+			}
+		}
+		for _, handle := range append(handles, writer) {
+			if errno := filesystem.Release(handle); errno != 0 {
+				t.Fatal(errno)
+			}
+		}
+	}
+	if len(filesystem.handles) != 0 {
+		t.Fatalf("%d open files are left", len(filesystem.handles))
 	}
 }
