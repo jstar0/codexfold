@@ -11,7 +11,7 @@ This is a head start, not a plan. If you have a better way or another order, tak
 | 3. Service | done | done | to write: [`windows.go`](../internal/service/windows.go) |
 | 4. Install test | on the maintainer's Mac | done | to write: [`windows.sh`](../scripts/test-install/windows.sh) |
 | 5. Release archive | the App, built from source | done | to write: the mount build in [`.goreleaser.yaml`](../.goreleaser.yaml) |
-| 6. Interface | done | none | none |
+| 6. Interface | done | done: [`cmd/codexfold-app`](../cmd/codexfold-app) | the same program, ready; it needs the service of part 3 |
 
 A part that is not written fails with a clear message instead of guessing.
 
@@ -50,19 +50,22 @@ The archive carries the program with the mount, so nobody has to build it. The L
 
 [DESIGN.md](../DESIGN.md) says what people see. An interface shows what the service has written and changes one file. It computes nothing. All paths are inside `<Codex home>/fold-store`.
 
+Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app). It works as soon as the service writes these files and `service.DefinitionBinary` and `service.DefinitionArguments` can read its definition. To ship it on Windows, add it to the archive with `-ldflags -H=windowsgui`.
+
 | Shows | Read |
 |---|---|
 | Original size and size on disk | `fs/status/storage.json`: `logical_bytes`, `physical_bytes` |
 | Number of folded files | `fs/status/managed.json`: `managedSessions` |
+| How fast files are read and written | `fs/status/managed.json`: `read_bytes_total`, `written_bytes_total`, counted since the service started |
 | What folding is doing | `enrollment/status.json` |
 | Whether everything works | `codexfold fs service status --json` |
 | The settings, and the only file it writes | `enrollment/policy.json` |
 
 ## What is open on Linux
 
-Linux works from the command line and CI tests it with the real Codex, but nobody looks after it full time. Each of these can be taken on its own:
+The maintainer looks after Linux. Help is welcome, and each of these can be taken on its own:
 
-- An interface. The service already writes everything in the table above.
+- The tray icon and window on KDE and other desktops. So far only GNOME on Ubuntu is tested.
 - A power cut and long everyday use on a physical machine. A restart, a full disk and an update have been tested in a virtual machine.
 - Fedora, Arch and others, and Btrfs and XFS. So far only Ubuntu and Debian on ext4 are tested.
 - The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.

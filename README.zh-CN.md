@@ -88,7 +88,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 ## 安装
 
 <table>
-<tr><td nowrap><b>Linux</b></td><td>下载就能装，在 Ubuntu 22.04、24.04、26.04 上测过</td><td nowrap><a href="docs/install.zh-CN.md#linux">安装</a></td></tr>
+<tr><td nowrap><b>Linux</b></td><td>下载就能装，有托盘和窗口，在 Ubuntu 22.04、24.04、26.04 上测过</td><td nowrap><a href="docs/install.zh-CN.md#linux">安装</a></td></tr>
 <tr><td nowrap><b>macOS 27</b></td><td>原生 App，从源码编译，需要付费的 Apple 开发者账号</td><td nowrap><a href="docs/install.zh-CN.md#macos">编译和安装</a></td></tr>
 <tr><td nowrap><b>Windows</b></td><td>用命令行折叠和还原文件，Codex 还不能直接读折好的会话</td><td nowrap><a href="docs/command-line.zh-CN.md">命令行</a></td></tr>
 </table>

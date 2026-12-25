@@ -293,6 +293,7 @@ func heartbeatContent(snapshot Snapshot) ([]byte, error) {
 	snapshot.UpdatedAt = ""
 	snapshot.ObservationSequence = 0
 	snapshot.ElapsedMilliseconds = 0
+	snapshot.ReadBytesTotal, snapshot.WrittenBytesTotal = nil, nil
 	return json.Marshal(snapshot)
 }
 

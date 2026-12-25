@@ -375,31 +375,63 @@ func launchdDefinitionLabel(definition []byte) (string, error) {
 }
 
 func systemdDefinitionBinary(definition []byte) (string, error) {
+	arguments, err := systemdDefinitionArguments(definition)
+	if err != nil {
+		return "", err
+	}
+	return arguments[0], nil
+}
+
+// systemdDefinitionArguments undoes quoteSystemdArgument.
+func systemdDefinitionArguments(definition []byte) ([]string, error) {
 	for _, line := range strings.Split(string(definition), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "ExecStart=:") {
+		value, found := strings.CutPrefix(strings.TrimSpace(line), "ExecStart=:")
+		if !found {
 			continue
 		}
-		value := strings.TrimSpace(strings.TrimPrefix(line, "ExecStart=:"))
-		if len(value) < 2 || value[0] != '"' {
-			return "", errors.New("systemd ExecStart binary is not quoted")
-		}
-		var binary strings.Builder
-		for index := 1; index < len(value); index++ {
-			switch value[index] {
-			case '"':
-				return strings.ReplaceAll(binary.String(), "%%", "%"), nil
-			case '\\':
-				index++
-				if index >= len(value) {
-					return "", errors.New("systemd ExecStart binary has an incomplete escape")
-				}
-				binary.WriteByte(value[index])
-			default:
-				binary.WriteByte(value[index])
+		var arguments []string
+		for value = strings.TrimSpace(value); value != ""; value = strings.TrimSpace(value) {
+			if value[0] != '"' {
+				return nil, errors.New("systemd ExecStart argument is not quoted")
 			}
+			var argument strings.Builder
+			index := 1
+			for ; index < len(value) && value[index] != '"'; index++ {
+				if value[index] == '\\' {
+					index++
+					if index == len(value) {
+						break
+					}
+				}
+				argument.WriteByte(value[index])
+			}
+			if index >= len(value) {
+				return nil, errors.New("systemd ExecStart argument is missing its closing quote")
+			}
+			arguments = append(arguments, strings.ReplaceAll(argument.String(), "%%", "%"))
+			value = value[index+1:]
 		}
-		return "", errors.New("systemd ExecStart binary is missing its closing quote")
+		if len(arguments) == 0 {
+			break
+		}
+		return arguments, nil
 	}
-	return "", errors.New("systemd definition has no ExecStart binary")
+	return nil, errors.New("systemd definition has no ExecStart binary")
+}
+
+// DefinitionArguments is the command line an installed service runs, the
+// program first.
+func DefinitionArguments(platform Platform, definitionPath string) ([]string, error) {
+	definition, err := os.ReadFile(filepath.Clean(definitionPath))
+	if err != nil {
+		return nil, err
+	}
+	switch platform {
+	case PlatformLaunchd:
+		return launchdDefinitionArguments(definition)
+	case PlatformSystemd:
+		return systemdDefinitionArguments(definition)
+	default:
+		return nil, ErrNotBuilt
+	}
 }

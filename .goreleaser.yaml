@@ -35,8 +35,24 @@ builds:
     flags: *flags
     ldflags: *ldflags
 
+  # The tray icon and window. The same program runs on Windows, whose archive
+  # gets it together with the mount. Go has to know it there as a program
+  # without a console: ldflags -H=windowsgui.
+  - id: app
+    main: ./cmd/codexfold-app
+    binary: codexfold-app
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *flags
+    ldflags:
+      - -s -w -X main.Version={{ .Version }}
+
 archives:
   - id: codexfold
+    # Only the Linux archive has codexfold-app until Windows has a mount.
+    allow_different_binary_count: true
     formats: [tar.gz]
     format_overrides:
       - goos: windows

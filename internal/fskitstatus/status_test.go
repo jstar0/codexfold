@@ -83,6 +83,20 @@ func TestWriteRoundTripsIOActivityTotals(t *testing.T) {
 	}
 }
 
+// Totals grow whenever a file is read. That alone is no reason to sync the
+// disk every second.
+func TestIOActivityTotalsAreHeartbeatFields(t *testing.T) {
+	small, large := uint64(1), uint64(1<<40)
+	before, err := heartbeatContent(Snapshot{State: "healthy", ReadBytesTotal: &small, WrittenBytesTotal: &small})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := heartbeatContent(Snapshot{State: "healthy", ReadBytesTotal: &large, WrittenBytesTotal: &large})
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("%s\n%s\n%v", before, after, err)
+	}
+}
+
 func TestPublisherNeverBlocksOnStatusIOAndKeepsLatestPendingState(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})

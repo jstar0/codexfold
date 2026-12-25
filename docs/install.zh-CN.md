@@ -18,7 +18,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
    v0.6.0-beta.1 和更早的版本还需要 `lsof`，没装就一直不折：`sudo apt install lsof`。
 
-2. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后把 `codexfold` 放进一个不会再挪动、又在 `PATH` 里的文件夹，比如 `~/.local/bin`。
+2. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后把 `codexfold` 和 `codexfold-app` 放进一个不会再挪动、又在 `PATH` 里的文件夹，比如 `~/.local/bin`。
 
 3. 关掉 Codex，然后运行：
 
@@ -27,6 +27,15 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
    codexfold fs namespace activate --apply
    ```
 
+4. 有桌面的话，再装上托盘和窗口：
+
+   ```bash
+   sudo apt install libwebkit2gtk-4.1-0
+   codexfold-app install
+   ```
+
+   在那里看省了多少，开关自动折叠。Debian 和 Fedora 的 GNOME 没有托盘，从应用列表里打开 CodexFold。
+
 现在就能重新打开 Codex。服务随登录启动；只用 SSH 登录的机器，要先运行 `sudo loginctl enable-linger "$USER"`，退出登录后它才会继续运行。
 
 也可以自己编译：
@@ -34,6 +43,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora：fuse3 fuse3-devel gcc
 CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
+go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 ```
 
 ## macOS
@@ -77,15 +87,16 @@ codexfold fs service status
 
 更新前要完全退出 Codex，否则命令会拒绝执行。已经折好的会话照样能读。换上新版后如果起不来，会自动换回旧版。
 
-- **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。
+- **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，换上新的 `codexfold-app`，再运行 `codexfold-app install`。
 - **macOS**：在源码文件夹里运行 `git pull && ./scripts/build-macos.sh`，再运行它打印的安装命令。
 
 ## 它往系统里加了什么
 
 | | Linux | macOS |
 |---|---|---|
-| 程序 | 你放的 `codexfold` | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` |
+| 程序 | 你放的 `codexfold` 和 `codexfold-app` | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` |
 | 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 |
+| 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 |
 | 折好的内容 | `~/.codex/fold-store` | 同左 |
 | 还没折的文件 | `~/.codex/fold-native` | 同左 |
 | 挂载点 | `~/.codex/fold-fs` | 同左 |

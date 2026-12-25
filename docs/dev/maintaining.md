@@ -15,7 +15,7 @@ What a maintainer needs beyond [CONTRIBUTING.md](../../CONTRIBUTING.md): what a 
 
 ## Before merging
 
-CI checks formatting, runs `go vet`, the tests on Linux, macOS and Windows, the race detector and the install test on three Ubuntu versions, and builds every release target. For changes under `platform/darwin/fskit`, also:
+CI checks formatting, runs `go vet`, the tests on Linux, macOS and Windows, the race detector and the install test on three Ubuntu versions, the tray program with its real window on Ubuntu and Windows, and builds every release target. For changes under `platform/darwin/fskit`, also:
 
 - change `project.yml`, run XcodeGen and commit both;
 - run `scripts/test-native-fskit-cache.sh`;

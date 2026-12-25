@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -237,6 +238,22 @@ func TestManagedStatusHeartbeatPreservesIncidentWithoutReloading(t *testing.T) {
 	reporter.Observe(managedReloadObservation{Sequence: 2})
 	if len(snapshots) != 3 || snapshots[2].State != "healthy" || snapshots[2].IncidentID != snapshots[0].IncidentID {
 		t.Fatalf("real recovery was not published: %#v", snapshots)
+	}
+}
+
+// The window on Linux works out its speeds from these totals.
+func TestManagedStatusCarriesTheTotalsOfAFuseMount(t *testing.T) {
+	reporter := newManagedStatusReporterForStore("", "/store", "/mount", "", nil)
+	var snapshot fskitstatus.Snapshot
+	reporter.publish = func(s fskitstatus.Snapshot) { snapshot = s }
+	reporter.Observe(managedReloadObservation{Sequence: 1})
+	if snapshot.ReadBytesTotal != nil {
+		t.Fatal("a mount that counts nothing reported a total")
+	}
+	reporter.activity = &mountfs.IOActivityCounter{}
+	reporter.Heartbeat()
+	if snapshot.ReadBytesTotal == nil || snapshot.WrittenBytesTotal == nil {
+		t.Fatalf("%+v", snapshot)
 	}
 }
 

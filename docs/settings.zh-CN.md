@@ -6,7 +6,7 @@
 
 ## 改设置
 
-macOS 在 App 的窗口里改。Linux 还没有界面，改 `~/.codex/fold-store/enrollment/policy.json`，没有就新建一个，几秒后生效，不用重启：
+在 App 的窗口里改。没有桌面的机器，改 `~/.codex/fold-store/enrollment/policy.json`，没有就新建一个，几秒后生效，不用重启：
 
 ```json
 {

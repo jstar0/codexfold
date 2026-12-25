@@ -18,7 +18,7 @@ Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUS
 
    v0.6.0-beta.1 and older also need `lsof` and fold nothing without it: `sudo apt install lsof`.
 
-2. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` in a folder where it can stay and that is on your `PATH`, such as `~/.local/bin`.
+2. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` and `codexfold-app` in a folder where they can stay and that is on your `PATH`, such as `~/.local/bin`.
 
 3. Close Codex, then run:
 
@@ -27,6 +27,15 @@ Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUS
    codexfold fs namespace activate --apply
    ```
 
+4. On a desktop, add the tray icon and the window:
+
+   ```bash
+   sudo apt install libwebkit2gtk-4.1-0
+   codexfold-app install
+   ```
+
+   They show how much space you have saved and have the switch for automatic folding. GNOME on Debian and Fedora has no tray; open CodexFold from the app list there.
+
 You can open Codex again now. The service starts when you log in. On a machine you only reach over SSH, run `sudo loginctl enable-linger "$USER"` so that it keeps running after you log out.
 
 Or build it yourself:
@@ -34,6 +43,7 @@ Or build it yourself:
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc
 CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
+go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 ```
 
 ## macOS
@@ -77,15 +87,16 @@ It works when the line starts with `daemon=true` and has `mount=true`. On Linux,
 
 Quit Codex completely first, or the command refuses. Everything already folded stays readable. If the new version does not start, the old one is put back.
 
-- **Linux**: unpack the new version in another folder and run `codexfold fs service update-binary ./codexfold --apply` there.
+- **Linux**: unpack the new version in another folder and run `codexfold fs service update-binary ./codexfold --apply` there. For the tray icon and window, run `codexfold-app quit`, replace `codexfold-app` with the new one and run `codexfold-app install`.
 - **macOS**: run `git pull && ./scripts/build-macos.sh` in the source folder, then the install command it prints.
 
 ## What it adds to your system
 
 | | Linux | macOS |
 |---|---|---|
-| The program | `codexfold`, where you put it | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` |
+| The programs | `codexfold` and `codexfold-app`, where you put them | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` |
 | Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name |
+| The tray icon and window | `codexfold.desktop` in `~/.config/autostart` and `~/.local/share/applications`, an icon in `~/.local/share/icons`, and `~/.local/state/codexfold` | In the App |
 | Folded content | `~/.codex/fold-store` | The same |
 | Files not folded yet | `~/.codex/fold-native` | The same |
 | Mount point | `~/.codex/fold-fs` | The same |

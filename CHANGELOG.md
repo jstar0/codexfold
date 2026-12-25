@@ -8,6 +8,13 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- A tray icon and a window for Linux, with the same numbers, settings, history
+  and words as the macOS App: `codexfold-app` in the Linux archive. It uses the
+  desktop's own fonts, colors and dark mode, and WebKitGTK for the window. The
+  same program runs on Windows and will be in that archive once Codex can read
+  folded sessions there.
+- The Linux service writes how much was read and written, which the window shows
+  as speeds.
 - Every release archive carries `THIRD_PARTY_LICENSES.txt`, the licenses of the
   libraries inside the programs.
 

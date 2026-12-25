@@ -856,6 +856,9 @@ func newFSServeCommand() *cobra.Command {
 			managedStatus := newManagedStatusReporterForStore(managedStatusPath, store, mount, nativeFSKitResource, func(err error) {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "write managed session status: %v\n", err)
 			})
+			if frontend != "native-fskit" {
+				managedStatus.activity = &mountfs.IOActivityCounter{}
+			}
 			defer func() { _ = managedStatus.Close(500 * time.Millisecond) }()
 			storage.PrepareReadReserve(store)
 			var loadMu sync.Mutex
@@ -1459,7 +1462,7 @@ func newFSServeCommand() *cobra.Command {
 				})
 			} else {
 				startEnrollment()
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder})
+				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity})
 			}
 			cancel()
 			<-managedHeartbeatDone

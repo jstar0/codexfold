@@ -27,6 +27,7 @@ type fuseFilesystem struct {
 	mountIdentity []byte
 	statRoot      string
 	mountReady    atomic.Bool
+	activity      *IOActivityCounter
 }
 
 const healthHandle = ^uint64(0) - 1
@@ -184,6 +185,7 @@ func (f *fuseFilesystem) Read(name string, destination []byte, offset int64, han
 		f.recordIO("read", name, handle, offset, len(destination), result)
 		return result
 	}
+	f.activity.recordRead(n)
 	f.recordIO("read", name, handle, offset, len(destination), n)
 	return n
 }
@@ -195,6 +197,7 @@ func (f *fuseFilesystem) Write(name string, data []byte, offset int64, handle ui
 		f.recordIO("write", name, handle, offset, len(data), result)
 		return result
 	}
+	f.activity.recordWrite(n)
 	f.recordIO("write", name, handle, offset, len(data), n)
 	return n
 }
@@ -510,6 +513,7 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 	filesystem := &fuseFilesystem{
 		core:          options.Filesystem,
 		recorder:      options.OperationRecorder,
+		activity:      options.Activity,
 		mountIdentity: []byte(identity),
 		statRoot:      statRoot,
 	}
