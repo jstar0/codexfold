@@ -42,6 +42,28 @@ type FSRestoreAllResult struct {
 	Ready       bool     `json:"ready_to_deactivate"`
 }
 
+// hurryWhileRestoring wakes the service for each file that is written back. The
+// files go one by one, and each would wait up to ten seconds to be noticed.
+func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.Filesystem, wake chan<- struct{}) {
+	pause := time.Second
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+		pause = time.Second
+		if !restoreAllInProgress(store) || !filesystem.HasManagedFiles() {
+			continue
+		}
+		pause = 100 * time.Millisecond
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func newFSRestoreAllCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
 	var apply, cancel, jsonOutput bool

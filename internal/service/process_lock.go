@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type ProcessLock struct {
@@ -16,7 +17,7 @@ type ProcessLock struct {
 
 type ProcessLockStatus struct {
 	Held bool
-	PID  int
+	PID  int // 0 when a full disk had no room for it
 }
 
 func AcquireProcessLock(path string) (*ProcessLock, error) {
@@ -39,20 +40,17 @@ func AcquireProcessLock(path string) (*ProcessLock, error) {
 		_ = file.Close()
 		return nil, errors.New("filesystem service process lock is already held")
 	}
-	if err := file.Truncate(0); err != nil {
-		_ = unlockProcessFile(file)
-		_ = file.Close()
-		return nil, err
-	}
-	if _, err := fmt.Fprintf(file, "%d\n", os.Getpid()); err != nil {
-		_ = unlockProcessFile(file)
-		_ = file.Close()
-		return nil, err
-	}
-	if err := file.Sync(); err != nil {
-		_ = unlockProcessFile(file)
-		_ = file.Close()
-		return nil, err
+	// Written over the last number, which needs no room on most disks.
+	_, writeErr := file.WriteAt(fmt.Appendf(nil, "%-19d\n", os.Getpid()), 0)
+	if err := errors.Join(writeErr, file.Sync()); err != nil {
+		// The lock counts, not the number. A full disk may have no room for
+		// that, and the service has to start all the same.
+		if !errors.Is(err, syscall.ENOSPC) {
+			_ = unlockProcessFile(file)
+			_ = file.Close()
+			return nil, err
+		}
+		_ = file.Truncate(0)
 	}
 	return &ProcessLock{file: file}, nil
 }
@@ -96,6 +94,9 @@ func InspectProcessLock(path string) (ProcessLockStatus, error) {
 	value, err := io.ReadAll(io.LimitReader(file, 64))
 	if err != nil {
 		return ProcessLockStatus{Held: true}, err
+	}
+	if len(value) == 0 {
+		return ProcessLockStatus{Held: true}, nil
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(value)))
 	if err != nil || pid <= 1 {

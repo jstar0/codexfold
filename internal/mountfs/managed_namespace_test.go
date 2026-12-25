@@ -653,6 +653,30 @@ func TestDeletedNameCanBeUsedAgain(t *testing.T) {
 			t.Fatalf("a deleted session came back: %v", errno)
 		}
 	}
+
+	// What is deleted is deleted, also when that cannot be written down.
+	handle, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := filesystem.Release(handle); errno != 0 {
+		t.Fatal(errno)
+	}
+	folder := filepath.Join(store, "fs")
+	if err := os.Rename(folder, folder+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	unlink()
+	if err := os.Rename(folder+"-away", folder); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if _, errno := filesystem.Getattr(name); errno != syscall.ENOENT {
+		t.Fatalf("a deleted file came back: %v", errno)
+	}
+	if err := filesystem.FoldNativeReplacements(t.Context(), nil); err != nil || len(filesystem.managedNamespace.Native) != 0 {
+		t.Fatalf("%v is still remembered: %v", filesystem.managedNamespace.Native, err)
+	}
 }
 
 // Folding moves a file from the native folder to the store. Whoever looks at
@@ -725,5 +749,55 @@ func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A folded file that the service could not load is still there. If it looked
+// deleted, a program would write a new one in its place.
+func TestFileThatCannotBeLoadedIsNotMissing(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func() *Filesystem {
+		t.Helper()
+		filesystem := NewCanonical()
+		filesystem.SetNativeRoot(native)
+		if err := filesystem.SetManagedStore(store); err != nil {
+			t.Fatal(err)
+		}
+		return filesystem
+	}
+	name, content := "/sessions/day/a.jsonl", []byte("folded\n")
+	filesystem := start()
+	if err := filesystem.PublishRouteBackfill(map[string]string{"a": name}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	filesystem = start()
+	if entries, errno := filesystem.ReadDir("/sessions/day"); errno != 0 || !slices.Equal(entries, []string{"a.jsonl"}) {
+		t.Fatalf("the folder lists %v %v", entries, errno)
+	}
+	if _, errno := filesystem.Getattr(name); errno != syscall.EIO {
+		t.Fatalf("lookup: %v", errno)
+	}
+	for _, flags := range []int{os.O_RDONLY, os.O_WRONLY | os.O_CREATE, os.O_WRONLY | os.O_CREATE | os.O_EXCL} {
+		if _, errno := filesystem.Open(name, flags); errno != syscall.EIO {
+			t.Fatalf("open with %#x: %v", flags, errno)
+		}
+	}
+	if errno := filesystem.Rmdir("/sessions/day"); errno != syscall.ENOTEMPTY {
+		t.Fatalf("its folder could be removed: %v", errno)
+	}
+	if _, errno := filesystem.Open("/sessions/b.jsonl", os.O_RDWR|os.O_CREATE); errno != 0 {
+		t.Fatalf("other names are affected: %v", errno)
+	}
+	if err := filesystem.UpsertSessionAt("a", name, mountSessionFixture(t, "a", content)); err != nil {
+		t.Fatal(err)
+	}
+	if attribute, errno := filesystem.Getattr(name); errno != 0 || attribute.Size != int64(len(content)) {
+		t.Fatalf("after loading: %+v %v", attribute, errno)
 	}
 }

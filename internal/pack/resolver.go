@@ -267,7 +267,7 @@ func readPackGenerationFile(root *os.Root, name string) ([]byte, error) {
 
 func loadResolverResources(key resolverResourceKey, generationRoot *os.Root) (*resolverResources, error) {
 	directory := key.directory
-	lease, err := storage.AcquireLease(filepath.Join(directory, "leases"), "resolver")
+	lease, err := storage.AcquireReadLease(filepath.Join(directory, "leases"))
 	if err != nil {
 		return nil, fmt.Errorf("acquire pack generation lease: %w", err)
 	}

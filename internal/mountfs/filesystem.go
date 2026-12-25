@@ -928,6 +928,11 @@ func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
 				entrySet[path.Base(route)] = struct{}{}
 			}
 		}
+		for route := range f.notLoadedLocked() {
+			if path.Dir(route) == cleaned {
+				entrySet[path.Base(route)] = struct{}{}
+			}
+		}
 		f.mu.RUnlock()
 		if nativeRoot != "" && cleaned != "/" {
 			if nativeEntries, err := os.ReadDir(nativePathFromRoot(nativeRoot, cleaned)); err == nil {
@@ -966,6 +971,26 @@ func (f *Filesystem) changedSince(version uint64) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.namespaceVersion.Load() != version
+}
+
+// notLoadedLocked names the folded files that the store knows of but that could
+// not be loaded. They must not look deleted: a program would put a new file
+// there and hide them.
+func (f *Filesystem) notLoadedLocked() map[string]struct{} {
+	names := make(map[string]struct{})
+	for id, entry := range f.managedNamespace.Names {
+		if _, deleted := f.deletedManagedSessions[id]; entry.Path != "" && !entry.Pending && f.sessions[id] == nil && !deleted {
+			names[entry.Path] = struct{}{}
+		}
+	}
+	return names
+}
+
+func (f *Filesystem) notLoaded(name string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	_, found := f.notLoadedLocked()[name]
+	return found
 }
 
 func (f *Filesystem) Getattr(name string) (Attr, syscall.Errno) {
@@ -1016,6 +1041,9 @@ func (f *Filesystem) getattr(name string) (Attr, syscall.Errno) {
 			if !errors.Is(err, os.ErrNotExist) {
 				return Attr{}, errnoFor(err)
 			}
+		}
+		if f.notLoaded(cleaned) {
+			return Attr{}, syscall.EIO
 		}
 	}
 	session, _, errno := f.sessionForPath(cleaned)
@@ -1217,6 +1245,9 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 			f.handles[handleID] = &fileHandle{id: handleID, path: cleanPath(name), nativePath: nativePath, folded: reader}
 			f.mu.Unlock()
 			return handleID, 0
+		}
+		if _, err := os.Lstat(nativePath); errors.Is(err, os.ErrNotExist) && f.notLoaded(cleanPath(name)) {
+			return 0, syscall.EIO
 		}
 		// Every write arrives with its offset, so the descriptor must honour
 		// it: O_APPEND would send a resent page to the end of the file.
@@ -1647,7 +1678,16 @@ func (f *Filesystem) fsync(handleID uint64, onlyWritten bool) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
-	handle.mu.Lock()
+	if handle.session != nil && handle.write == nil {
+		// Opened for reading. A sync is about the file, so it covers what
+		// another handle wrote into it.
+		if handle = f.lockActiveWriter(handle.session); handle == nil {
+			return 0
+		}
+		onlyWritten = true
+	} else {
+		handle.mu.Lock()
+	}
 	defer handle.mu.Unlock()
 	if onlyWritten && !handle.unsynced {
 		return 0
@@ -1987,9 +2027,10 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 		if f.managedNamespace.Native[cleaned] {
 			n := f.cloneManagedNamespaceLocked()
 			delete(n.Native, cleaned)
-			if publishErr := f.publishManagedNamespaceLocked(n); publishErr != nil {
+			// The file is gone, so this has succeeded. The mark of a missing file
+			// means nothing, and the next change writes the list again.
+			if err := f.publishManagedNamespaceLocked(n); err != nil {
 				f.managedNamespace = n
-				err = publishErr
 			}
 		}
 		f.mu.Unlock()
@@ -2009,6 +2050,12 @@ func (f *Filesystem) Rmdir(name string) syscall.Errno {
 	f.mu.RLock()
 	for route := range f.paths {
 		if path.Dir(route) == cleaned || strings.HasPrefix(route, cleaned+"/") {
+			f.mu.RUnlock()
+			return syscall.ENOTEMPTY
+		}
+	}
+	for route := range f.notLoadedLocked() {
+		if strings.HasPrefix(route, cleaned+"/") {
 			f.mu.RUnlock()
 			return syscall.ENOTEMPTY
 		}

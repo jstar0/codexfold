@@ -339,6 +339,11 @@ func (f *Filesystem) SetManagedStore(store string) error {
 		n.Names[id] = entry
 	}
 	f.managedNamespace = n
+	for _, entry := range n.Names {
+		if entry.Path != "" {
+			f.ensureDirectoryChainLocked(path.Dir(entry.Path))
+		}
+	}
 	// A committed rename may have crashed before unlinking its old native
 	// temporary. Only the exact unchanged source inode may be removed on replay.
 	// A cleanup that cannot run now (an open handle on Windows) stays for the
@@ -474,6 +479,18 @@ type ManagedNamespaceSnapshot struct {
 	NativeReplacements int
 	Cleanups           int
 	Moving             bool
+}
+
+// HasManagedFiles reports whether any folded file has a name.
+func (f *Filesystem) HasManagedFiles() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	for _, entry := range f.managedNamespace.Names {
+		if entry.Path != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *Filesystem) ManagedNamespaceSnapshot() ManagedNamespaceSnapshot {

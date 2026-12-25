@@ -195,6 +195,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 	if recovered, err := LoadSessionState(statePath); err == nil {
 		session.state = recovered
 	}
+	session.prepareReading(session.state.Generation)
 	return session, writer, nil
 }
 
@@ -257,18 +258,32 @@ func (s *Session) VisibleInfo() (VisibleInfo, error) {
 	return VisibleInfo{Size: size, ModTime: info.ModTime(), Generation: state.Generation}, nil
 }
 
+func (s *Session) readLeaseDirectory(generation uint64) (string, error) {
+	root := filepath.Join(s.directory, "leases")
+	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", fmt.Errorf("create reader lease root: %w", err)
+	}
+	return filepath.Join(root, fmt.Sprintf("generation-%020d", generation)), nil
+}
+
+// prepareReading does ahead of time what reading needs room on the disk for.
+// Failing is fine: the first reader tries again.
+func (s *Session) prepareReading(generation uint64) {
+	if directory, err := s.readLeaseDirectory(generation); err == nil {
+		_ = storage.PrepareReadLease(directory)
+	}
+}
+
 func (s *Session) OpenReader() (*ReadHandle, error) {
 	s.mu.Lock()
 	state := s.state
 	view := s.view
 	if s.readerLeases[state.Generation] == 0 {
-		leaseRoot := filepath.Join(s.directory, "leases")
-		if err := os.Mkdir(leaseRoot, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			s.mu.Unlock()
-			return nil, fmt.Errorf("create reader lease root: %w", err)
+		leaseDirectory, err := s.readLeaseDirectory(state.Generation)
+		var lease *storage.Lease
+		if err == nil {
+			lease, err = storage.AcquireReadLease(leaseDirectory)
 		}
-		leaseDirectory := filepath.Join(s.directory, "leases", fmt.Sprintf("generation-%020d", state.Generation))
-		lease, err := storage.AcquireLease(leaseDirectory, "reader")
 		if err != nil {
 			s.mu.Unlock()
 			return nil, fmt.Errorf("acquire reader generation lease: %w", err)
@@ -573,6 +588,7 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		return "", err
 	}
 	s.state = next
+	s.prepareReading(next.Generation)
 	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "state-published", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
 		return "", err
 	}
