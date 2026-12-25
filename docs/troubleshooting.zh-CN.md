@@ -2,26 +2,26 @@
 
 [English](troubleshooting.md) · [全部文档](README.zh-CN.md)
 
-先看服务在不在运行：
+先看服务在不在运行。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把 `codexfold` 写成 `./codexfold`。
 
 ```bash
 codexfold fs service status
 ```
 
-开头是 `daemon=true`，后面有 `mount=true`，就是正常的。macOS 要先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再用 `./codexfold`。
+开头是 `daemon=true`，后面有 `mount=true`，就是正常的。
 
 ## 会话打不开，或者会话文件夹是空的
 
-多半是服务没在运行。文件都还在，启动服务就能看到：
+先别新建会话文件夹，也别往 `~/.codex/fold-fs` 里放文件，否则新旧会话会分成两处。服务停了，会话文件夹看起来就是空的。启动它，再打开看看：
 
 ```bash
 codexfold fs service start --apply
 ```
 
-- **macOS**：系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
-- **Linux**：日志在 `~/.codex/fold-store/service/logs/stderr.log`。
+还是空的话：
 
-别自己往 `~/.codex/fold-fs` 里放文件，也别把 `~/.codex/sessions` 换成新文件夹，否则新旧会话会分成两处。
+- **macOS**：系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
+- **Linux**：看日志 `~/.codex/fold-store/service/logs/stderr.log`。
 
 ## 一直没在折
 
@@ -54,7 +54,7 @@ Codex 还没完全退出。桌面 App、命令行和后台的 `codex` 都要关�
 codexfold fs doctor
 ```
 
-它会把每个折好的文件都还原比对一遍，只读不改。会话多的话要跑几分钟。
+它会把每个折好的文件都还原比对一遍，只读不改。几千段会话要跑十几分钟以上。
 
 ## 还是不行
 

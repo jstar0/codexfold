@@ -1,6 +1,6 @@
 # Platform status
 
-[简体中文](platform-status.zh-CN.md) · [All documents](README.md)
+[简体中文](platform-status.zh-CN.md) · [All documentation](README.md)
 
 Every platform is still a preview. This page says what has been tested on each system and what has not. Back up `~/.codex` before you start.
 
@@ -12,7 +12,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## Linux
 
-**Tested on every change**: on Ubuntu 22.04, 24.04 (arm64) and 26.04, the program that a release would ship is installed, folds, appends, overwrites and truncates, has its service killed, and is turned off again. Whole files are compared after every step. The real Codex CLI continues its session throughout, with a local program answering for the model.
+**Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
 **Tested once on December 25, 2026**: v0.6.0-beta.1 with generated files in an Ubuntu 24.04 (arm64) virtual machine.
 
@@ -30,7 +30,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## macOS
 
-**Tested**: the maintainer's Mac uses it every day and has 2,765 sessions in it now, with both the desktop app and the command line. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md).
+**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md).
 
 **Not tested**: a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 

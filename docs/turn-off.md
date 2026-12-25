@@ -1,24 +1,32 @@
 # Turn off and remove
 
-[简体中文](turn-off.zh-CN.md) · [All documents](README.md)
+[简体中文](turn-off.zh-CN.md) · [All documentation](README.md)
 
 Three commands write every file back in full. Your session folders become ordinary folders again, with every file in them. To only pause folding, see [Settings](settings.md#pause-folding).
 
 ## Turn it off
 
-Close Codex first, and make sure the disk has room for everything at its original size. The macOS App shows that size; on Linux, run `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`.
+Close Codex first. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` instead of `codexfold` in every command below.
+
+**First, write every file back.** You need as much free disk space as all your sessions take at their original size, because the folded copy stays until you remove it below. The macOS App shows that size; on Linux, run `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`. With many sessions this takes a while.
 
 ```bash
 codexfold fs restore-all --apply
+```
+
+Continue only when it says `failed=0` and `ready_to_deactivate=true`. If a file could not be written back, its content is still there: fix the cause and run the command again. If you change your mind at this point, `codexfold fs restore-all --cancel` resumes folding.
+
+**Then stop the service and bring back the ordinary folders.**
+
+```bash
 codexfold fs service stop --apply
+```
+
+```bash
 codexfold fs namespace deactivate --apply
 ```
 
-On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` first and write `./codexfold` instead of `codexfold`.
-
-The first command writes back every file, which takes a while with many sessions. If it reports files that were not written back, stop there: their content is still safe, and you can run it again once the cause is fixed. If you change your mind, `codexfold fs restore-all --cancel` resumes folding.
-
-When all three are done, you can open Codex.
+You can open Codex again now.
 
 ## Remove it
 

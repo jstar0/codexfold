@@ -1,8 +1,10 @@
 # Install and update
 
-[简体中文](install.zh-CN.md) · [All documents](README.md)
+[简体中文](install.zh-CN.md) · [All documentation](README.md)
 
-Once it is installed you can forget about it: sessions that have been idle for an hour are folded, and Codex works as usual. This is a preview, so back up `~/.codex` first.
+CodexFold runs a small filesystem on your computer that provides Codex's session folders. After the installation, `~/.codex/sessions` and `~/.codex/archived_sessions` are links to it. The paths stay the same, and Codex works as usual. Sessions that have been idle for an hour are folded automatically.
+
+This is a preview, so back up `~/.codex` first.
 
 ## Linux
 
@@ -53,11 +55,15 @@ It needs macOS 27, Xcode 27 and Go 1.26. Apple lets only paid developers sign a 
 
 The menu bar shows how much space you have saved and has the switch for automatic folding.
 
+For every `codexfold` command in these documents, first run `cd "$HOME/Library/Application Support/CodexFold"` on macOS and write `./codexfold`.
+
 ## Windows
 
-Codex cannot read folded sessions on Windows yet, so only the [command line](command-line.md) is available. If you mounted your session folders with v0.5.0-beta.1, first go back to ordinary folders with that version, as [its guide](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md) describes.
+Codex cannot read folded sessions on Windows yet, so only the [command line](command-line.md) is available. If you mounted your session folders with v0.5.0-beta.1 or earlier, first go back to ordinary folders with that version, as [its guide](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md) describes.
 
 ## Check that it works
+
+On Linux and macOS, run:
 
 ```bash
 codexfold fs service status
@@ -82,4 +88,4 @@ Quit Codex completely first, or the command refuses. Everything already folded s
 | Files not folded yet | `~/.codex/fold-native` | The same |
 | Mount point | `~/.codex/fold-fs` | The same |
 
-`~/.codex/sessions` and `~/.codex/archived_sessions` become links to the mount point, so their paths stay the same. CodexFold itself never needs administrator rights. The `sudo` above only installs system packages. To undo all of it, see [Turn off and remove](turn-off.md).
+CodexFold runs as you and needs no administrator rights. The `sudo` above only installs system packages or lets the service keep running after you log out. To undo all of it, see [Turn off and remove](turn-off.md).

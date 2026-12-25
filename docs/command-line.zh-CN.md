@@ -2,7 +2,11 @@
 
 [English](command-line.md) · [全部文档](README.zh-CN.md)
 
-这些命令直接处理普通文件，不需要安装文件系统服务，Linux、macOS 和 Windows 都能用。会改动文件的命令默认只预览，加上 `--apply` 才真的执行。
+这些命令分析、折叠和还原普通文件，不用安装文件系统服务，Linux、macOS 和 Windows 都能用。
+
+这样折叠默认保留原文件，所以不省空间；删掉原文件能省，但还原之前 Codex 打不开这段会话。想让折好的会话随时能用，请在 Linux 或 macOS 上[安装](install.zh-CN.md)。
+
+会改动文件的命令默认只预览，加上 `--apply` 才真的执行。
 
 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载，或者用 Go 安装：
 

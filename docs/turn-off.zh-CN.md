@@ -6,19 +6,27 @@
 
 ## 停用
 
-先关掉 Codex，并确认磁盘放得下还原后的全部内容。要多大，macOS 的 App 里写着原本占多少；Linux 上运行 `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`。
+先关掉 Codex。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把下面每条开头的 `codexfold` 换成 `./codexfold`。
+
+**第一步，写回所有文件。** 可用空间要不少于所有会话原来的大小，因为折好的那一份要到后面“删除”那一步才删。原来多大，macOS 的 App 里有；Linux 上运行 `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`。会话多的话要等一会儿。
 
 ```bash
 codexfold fs restore-all --apply
+```
+
+看到 `failed=0` 和 `ready_to_deactivate=true` 再继续。如果有文件没写回，它们的内容还在，解决以后再运行一次。这时想反悔，运行 `codexfold fs restore-all --cancel` 就会恢复折叠。
+
+**第二步，停止服务，换回普通文件夹。**
+
+```bash
 codexfold fs service stop --apply
+```
+
+```bash
 codexfold fs namespace deactivate --apply
 ```
 
-macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把每条开头的 `codexfold` 换成 `./codexfold`。
-
-第一条要把所有文件写回，会话多的话要等一会儿。如果它报告有文件没写回，先别往下走：原来的内容都还在，处理完再运行一次。中途改主意，用 `codexfold fs restore-all --cancel` 恢复折叠。
-
-做完就可以打开 Codex 了。
+现在可以打开 Codex 了。
 
 ## 删除
 

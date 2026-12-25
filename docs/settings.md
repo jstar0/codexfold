@@ -1,6 +1,6 @@
 # Settings
 
-[简体中文](settings.zh-CN.md) · [All documents](README.md)
+[简体中文](settings.zh-CN.md) · [All documentation](README.md)
 
 By default CodexFold looks every 5 minutes and folds sessions that have been idle for an hour, archived or not. Most people never change this.
 
@@ -27,11 +27,11 @@ On macOS, change them in the App's window. Linux has no interface yet: edit `~/.
 | `archived_only` | `true` folds only archived sessions |
 | `batch_size` | The most sessions folded in one round; `0` is automatic |
 
-Keep all six. If the file cannot be understood, folding stops instead of guessing.
+Include all six. If the file cannot be understood, folding stops instead of guessing.
 
 ## Pause folding
 
-Turn off automatic folding, or set `enabled` to `false`. The session being folded stops at a safe point, folded sessions stay readable and writable, and Codex can stay open.
+Turn off automatic folding, or set `enabled` to `false`. CodexFold finishes the current step and stops. Folded sessions stay readable and writable, and Codex can stay open.
 
 To turn folded sessions back into ordinary files as well, see [Turn off and remove](turn-off.md).
 

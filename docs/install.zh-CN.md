@@ -2,7 +2,9 @@
 
 [English](install.md) · [全部文档](README.zh-CN.md)
 
-装好以后不用管它：闲置满一小时的会话会自动折起来，Codex 照常用。现在是预览版，先备份 `~/.codex`。
+CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由它提供。装好以后，`~/.codex/sessions` 和 `~/.codex/archived_sessions` 会变成指向它的链接，路径不变，Codex 照常用。闲置满一小时的会话会自动折起来。
+
+现在是预览版，先备份 `~/.codex`。
 
 ## Linux
 
@@ -53,11 +55,15 @@ CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/code
 
 菜单栏里能看到省了多少，也能随时关掉自动折叠。
 
+这些文档里的 `codexfold` 命令，在 macOS 上先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再写成 `./codexfold`。
+
 ## Windows
 
-Codex 还不能直接读折好的会话，现在只有[命令行](command-line.zh-CN.md)可用。用过 v0.5.0-beta.1 挂载会话目录的话，先按[旧版说明](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)用旧版变回普通文件夹，再装新版。
+Codex 还不能直接读折好的会话，现在只有[命令行](command-line.zh-CN.md)可用。用 v0.5.0-beta.1 或更早的版本挂载过会话文件夹的话，先按[旧版说明](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)用旧版变回普通文件夹，再装新版。
 
 ## 看看装好没有
+
+Linux 和 macOS 上运行：
 
 ```bash
 codexfold fs service status
@@ -82,4 +88,4 @@ codexfold fs service status
 | 还没折的文件 | `~/.codex/fold-native` | 同左 |
 | 挂载点 | `~/.codex/fold-fs` | 同左 |
 
-`~/.codex/sessions` 和 `~/.codex/archived_sessions` 会变成指向挂载点的链接，路径不变。CodexFold 自己不需要管理员权限，上面的 `sudo` 只用来装系统软件包。想撤掉这一切，看[停用和删除](turn-off.zh-CN.md)。
+CodexFold 以你自己的身份运行，不需要管理员权限。上面的 `sudo` 只用来装系统软件包，或者让服务在你退出登录后继续运行。想撤掉这一切，看[停用和删除](turn-off.zh-CN.md)。

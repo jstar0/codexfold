@@ -1,8 +1,12 @@
 # Command line
 
-[简体中文](command-line.zh-CN.md) · [All documents](README.md)
+[简体中文](command-line.zh-CN.md) · [All documentation](README.md)
 
-These commands work on ordinary files without the filesystem service, on Linux, macOS and Windows. A command that changes files only shows what it would do until you add `--apply`.
+These commands analyze, fold and restore ordinary files on Linux, macOS and Windows, without the filesystem service.
+
+Folding this way keeps the original, so it saves no space by itself. Removing the original does, but then Codex cannot open the session until you restore it. To keep folded sessions usable in Codex, [install the service](install.md) on Linux or macOS.
+
+A command that changes files only shows what it would do until you add `--apply`.
 
 Download it from [Releases](https://github.com/jstar0/codexfold/releases), or install it with Go:
 

@@ -31,7 +31,7 @@ macOS 在 App 的窗口里改。Linux 还没有界面，改 `~/.codex/fold-store
 
 ## 暂停折叠
 
-关掉自动折叠，或者把 `enabled` 改成 `false`。正在折的这一段会停在安全的地方，已经折好的照常读写，不用退出 Codex。
+关掉自动折叠，或者把 `enabled` 改成 `false`。做完当前这一步就停，已经折好的照常读写，不用退出 Codex。
 
 想把折好的也变回普通文件，看[停用和删除](turn-off.zh-CN.md)。
 
