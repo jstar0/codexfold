@@ -63,3 +63,79 @@ func TestDirectoryHasActiveLeaseCleansUnlockedStaleFiles(t *testing.T) {
 		t.Fatalf("stale lease remains: %v", err)
 	}
 }
+
+func TestReadersShareALeaseThatStays(t *testing.T) {
+	generation := t.TempDir()
+	directory := filepath.Join(generation, "leases")
+	active := func(want bool) {
+		t.Helper()
+		if got, err := DirectoryHasActiveLease(directory, false); err != nil || got != want {
+			t.Fatalf("active %v %v, want %v", got, err, want)
+		}
+	}
+	first, err := AcquireReadLease(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := AcquireReadLease(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	active(true)
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	active(false)
+	// Nothing new can be created from here on, as on a full disk.
+	if err := os.Chmod(directory, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(directory, 0o700)
+	third, err := AcquireReadLease(directory)
+	if err != nil {
+		t.Fatalf("reading needs room on the disk: %v", err)
+	}
+	active(true)
+	if err := third.Close(); err != nil {
+		t.Fatal(err)
+	}
+	active(false)
+}
+
+func TestReadLeaseWaitsForACheckAndMissesNoRemoval(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "leases")
+	done := make(chan error, 1)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			if active, err := DirectoryHasActiveLease(directory, false); err != nil {
+				done <- err
+				return
+			} else if !active {
+				_ = os.Remove(filepath.Join(directory, readLeaseName))
+			}
+		}
+	}()
+	for range 300 {
+		lease, err := AcquireReadLease(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

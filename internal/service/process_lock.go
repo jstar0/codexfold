@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 type ProcessLock struct {
@@ -39,17 +40,11 @@ func AcquireProcessLock(path string) (*ProcessLock, error) {
 		_ = file.Close()
 		return nil, errors.New("filesystem service process lock is already held")
 	}
-	if err := file.Truncate(0); err != nil {
-		_ = unlockProcessFile(file)
-		_ = file.Close()
-		return nil, err
-	}
-	if _, err := fmt.Fprintf(file, "%d\n", os.Getpid()); err != nil {
-		_ = unlockProcessFile(file)
-		_ = file.Close()
-		return nil, err
-	}
-	if err := file.Sync(); err != nil {
+	truncateErr := file.Truncate(0)
+	_, writeErr := fmt.Fprintf(file, "%d\n", os.Getpid())
+	// The lock counts, not the number. A full disk may have no room for that,
+	// and the service has to start all the same.
+	if err := errors.Join(truncateErr, writeErr, file.Sync()); err != nil && !errors.Is(err, syscall.ENOSPC) {
 		_ = unlockProcessFile(file)
 		_ = file.Close()
 		return nil, err

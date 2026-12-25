@@ -1215,6 +1215,9 @@ func newFSServeCommand() *cobra.Command {
 				missingRoutes := make([]string, 0)
 				var retirementSyncTime, upsertTime time.Duration
 				var upsertProfile managedUpsertProfile
+				// One file that cannot be loaded, or written down as loaded, must
+				// not keep the others from being served.
+				var notLoaded []error
 				for index, state := range states {
 					if canonicalNamespace {
 						stateOpen := openState
@@ -1229,8 +1232,8 @@ func newFSServeCommand() *cobra.Command {
 							// native file. The state itself is kept untouched.
 							if _, mounted := known[state.SessionID]; mounted {
 								if err := filesystem.RemoveSession(state.SessionID); err != nil && !errors.Is(err, os.ErrNotExist) {
-									observation.Fatal = err
-									return observation
+									notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+									continue
 								}
 								delete(known, state.SessionID)
 								delete(knownRoutes, state.SessionID)
@@ -1242,21 +1245,22 @@ func newFSServeCommand() *cobra.Command {
 						if exists && route == "" {
 							continue
 						}
-						// A request that cannot be read stops this round: the
-						// retirement step reads it again, and an answer that
-						// changed in between must not let the session be
-						// published over a native file without the check below.
+						// A request that cannot be read leaves this session out
+						// of this round: the retirement step reads it again, and
+						// an answer that changed in between must not let the
+						// session be published over a native file without the
+						// check below.
 						_, pendingRetirement, requestErr := readRetirementRequest(store, state.SessionID)
 						if requestErr != nil {
-							observation.Fatal = requestErr
-							return observation
+							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, requestErr))
+							continue
 						}
 						if _, mounted := known[state.SessionID]; exists && !mounted && !pendingRetirement {
 							// First mount of this entry: never shadow a native file
 							// that appeared after its route was published.
 							if demoted, err := filesystem.DemoteIfShadowing(state.SessionID); err != nil {
-								observation.Fatal = err
-								return observation
+								notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+								continue
 							} else if demoted {
 								continue
 							}
@@ -1268,8 +1272,8 @@ func newFSServeCommand() *cobra.Command {
 						handled, err := syncCanonicalRetirement(ctx, store, home, nativeRoot, filesystem, state, route, exists, known, knownRoutes, knownPacks, currentPack, stateOpen)
 						retirementSyncTime += time.Since(stepStarted)
 						if err != nil {
-							observation.Fatal = err
-							return observation
+							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+							continue
 						}
 						if handled {
 							observation.Pending = true
@@ -1287,20 +1291,20 @@ func newFSServeCommand() *cobra.Command {
 								continue
 							}
 							if err := filesystem.MoveSessionAt(state.SessionID, route); err != nil {
-								observation.Fatal = err
-								return observation
+								notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+								continue
 							}
 							if err := writeMountAcknowledgement(store, state.SessionID, state.Generation, route); err != nil {
-								observation.Fatal = err
-								return observation
+								notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+								continue
 							}
 							knownRoutes[state.SessionID] = route
 							continue
 						}
 						stepStarted = time.Now()
 						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, stateOpen, &upsertProfile); err != nil {
-							observation.Fatal = err
-							return observation
+							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+							continue
 						}
 						upsertTime += time.Since(stepStarted)
 						delete(pendingRecovery, state.SessionID)
@@ -1311,16 +1315,20 @@ func newFSServeCommand() *cobra.Command {
 					}
 					managed, resolver, err := openState(state)
 					if err != nil {
-						observation.Fatal = err
-						return observation
+						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+						continue
 					}
 					if err := filesystem.UpsertSessionOwned(state.SessionID, managed, resolver); err != nil {
-						observation.Fatal = err
-						return observation
+						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+						continue
 					}
 					known[state.SessionID] = managed.State().Generation
 					knownPacks[state.SessionID] = resolver.Generation()
 					delete(pendingRecovery, state.SessionID)
+				}
+				if len(notLoaded) != 0 {
+					observation.Fatal = errors.Join(notLoaded...)
+					return observation
 				}
 				if profileStartup {
 					_, _ = fmt.Fprintf(command.ErrOrStderr(), "startup-profile loop retirement_sync=%s upsert=%s open=%s attach=%s ack=%s states=%d\n", retirementSyncTime, upsertTime, upsertProfile.Open, upsertProfile.Attach, upsertProfile.Ack, len(states))
@@ -3326,6 +3334,11 @@ func upsertCanonicalManagedState(
 	if recovered.SessionID != state.SessionID || recovered.Generation == 0 {
 		return errors.New("opened managed session returned an invalid recovered state")
 	}
+	// The file is served from here on. Without the acknowledgement its route is
+	// not known yet, so the next round writes only that.
+	known[state.SessionID] = recovered.Generation
+	knownPacks[state.SessionID] = resolver.Generation()
+	delete(knownRoutes, state.SessionID)
 	started = time.Now()
 	if err := writeMountAcknowledgement(store, state.SessionID, recovered.Generation, route); err != nil {
 		return err
@@ -3333,9 +3346,7 @@ func upsertCanonicalManagedState(
 	if profile != nil {
 		profile.Ack += time.Since(started)
 	}
-	known[state.SessionID] = recovered.Generation
 	knownRoutes[state.SessionID] = route
-	knownPacks[state.SessionID] = resolver.Generation()
 	return nil
 }
 
