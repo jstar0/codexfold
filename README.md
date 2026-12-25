@@ -1,124 +1,102 @@
-# CodexFold
+<h1 align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/mark-dark.svg"><img src="docs/images/mark-light.svg" height="28" align="absmiddle" alt=""></picture>
+CodexFold
+</h1>
 
-[![CI](https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg)](https://github.com/jstar0/codexfold/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases)](https://github.com/jstar0/codexfold/releases)
-[![License](https://img.shields.io/github/license/jstar0/codexfold)](LICENSE)
+<p align="center"><b>3,111 Codex sessions. 71% less disk space.<br>Open any of them and pick up where you left off.</b></p>
 
-English · [简体中文](README.zh-CN.md)
+<p align="center">
+<a href="https://github.com/jstar0/codexfold/actions/workflows/ci.yml"><img src="https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+<a href="https://github.com/jstar0/codexfold/releases"><img src="https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases" alt="Release"></a>
+<a href="docs/platform-status.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2027-59636e" alt="Platform: Linux and macOS 27"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/jstar0/codexfold" alt="License: Apache-2.0"></a>
+</p>
 
-Codex keeps every session as a log, and the same instructions, files and tool output end up in log after log. CodexFold stores each repeated piece once and gives Codex every file back, byte for byte, at the path it already uses.
+<p align="center">
+<a href="https://codexfold.jstar0.com">Homepage</a> &nbsp;·&nbsp;
+<a href="#install">Install</a> &nbsp;·&nbsp;
+<a href="docs/README.md">Docs</a> &nbsp;·&nbsp;
+<a href="docs/platform-status.md">Platform status</a> &nbsp;·&nbsp;
+<a href="README.zh-CN.md">简体中文</a>
+</p>
 
-> CodexFold is an independent community project and is not affiliated with or endorsed by OpenAI.
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/saved-dark.svg">
+<img src="docs/images/saved-light.svg" width="100%" alt="53.5 GB before, 15.3 GB now, 71% less">
+</picture>
 
-## What it saves
+<p align="center"><sub>Measured on one Mac: 53.5 GB before, 15.3 GB folded.</sub></p>
 
-On the maintainer's Mac, CodexFold stores the 3,111 sessions it has folded in 15.3 GB instead of 53.5 GB, 71% less. Everything in Codex's session folders, including files and copies that are not folded, comes to 76.4 GB and takes 30.1 GB of disk. Each session is counted once, even where Codex keeps a compressed or archived copy as well (December 23, 2026).
+## Keep working without unpacking
 
-Codex already compresses sessions that have been idle for a week. CodexFold goes further because it also finds what different sessions have in common. For the same 3,280 idle sessions (November 2, 2026):
+Codex compresses a session into an archive after a week without use. To continue it, Codex has to decompress the entire file first. A session folded by CodexFold stays readable and writable: only the part being read is unpacked, new messages go behind it, and the space stays saved.
 
-| | Size |
-|---|---|
-| Original logs | 52.1 GB |
-| Compressed by Codex | 18.2 GB |
-| Stored by CodexFold | 12.5 GB |
+<table>
+<tr><th></th><th align="left">Codex’s own compression</th><th align="left">CodexFold</th></tr>
+<tr>
+<td>Left alone</td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/idle-codex-dark.svg"><img src="docs/images/idle-codex-light.svg" width="312" alt=""></picture><br>18.2 GB</td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/idle-codexfold-dark.svg"><img src="docs/images/idle-codexfold-light.svg" width="312" alt=""></picture><br><b>12.5 GB</b></td>
+</tr>
+<tr>
+<td>Continued</td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/continued-codex-dark.svg"><img src="docs/images/continued-codex-light.svg" width="312" alt=""></picture><br>Unpacked in full, back to its original size</td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/continued-codexfold-dark.svg"><img src="docs/images/continued-codexfold-light.svg" width="312" alt=""></picture><br><b>Stays folded, new messages go behind it</b></td>
+</tr>
+<tr><td>Starts saving after</td><td>A week idle</td><td><b>An hour idle</b></td></tr>
+<tr><td>What sessions have in common</td><td>Stored in every one</td><td><b>Stored once</b></td></tr>
+</table>
 
-How much you save depends on how much your sessions repeat. Forks and subagents repeat the most.
+<sub>The same 3,280 idle sessions, 52.1 GB in all, stored both ways on November 2, 2026. The more your sessions have in common, the more you save, and forks and subagents share the most. You can <a href="docs/command-line.md#see-how-much-repeats">scan your own sessions</a> first, which changes nothing.</sub>
+
+## Speed and overhead
+
+<table>
+<tr><th></th><th align="left">Ordinary file</th><th align="left">Folded session</th></tr>
+<tr><td>Open the session file</td><td nowrap>0.1 ms</td><td nowrap>0.8 ms</td></tr>
+<tr><td>Read all 100 MB for the first time</td><td nowrap>0.02 s</td><td nowrap>0.1–0.2 s</td></tr>
+<tr><td>Read it again</td><td nowrap>0.007 s</td><td nowrap>0.007 s</td></tr>
+</table>
+
+The background service uses about 420 MB of memory, or about 530 MB on macOS with the app and its extension. When nothing is being folded, it takes 5% of one CPU core. Folding touches only idle sessions, runs at low priority on two cores at most, and stops before the disk fills up.
+
+<sub>Measured on an M4 Pro with 2,765 sessions. <a href="docs/performance.md">How it was measured, and how fast writing is</a></sub>
 
 ## How it works
 
-CodexFold runs a small filesystem on your machine and puts Codex's session folders on it. Codex reads and writes the same paths as before. In the background, files that have been left alone for an hour are split up, checked, and stored without the repeats.
+<div align="center"><video src="https://github.com/user-attachments/assets/18782205-98ed-4d57-8e33-1bd1a686f0ac" controls></video></div>
 
-- **A file is only bytes.** CodexFold never decides anything from a file's name, format or contents, or from Codex's database. A format it has never seen folds like any other, so a Codex update does not need a CodexFold update.
-- **Every fold is proven before anything is removed.** The old copy goes only after the stored one has rebuilt the whole file with the same length and SHA-256.
-- **Writes land exactly where Codex put them.** New turns are added next to the folded part, so opening an old session does not unfold it.
-- **Everything stays on your machine.** No network calls, telemetry, uploads or model requests.
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/how-dark.svg">
+<img src="docs/images/how-light.svg" width="100%" alt="Three sessions share the same pieces, each piece is stored once, and a continued session gets its new messages at the end">
+</picture>
 
-Opening a folded session takes about 2 ms, and its first 64 KiB about 1 ms more (sessions of 20–200 MB, measured on an M4 Pro Mac).
+1. The same instructions, code and tool output are stored again in session after session.
+2. After an idle hour, each piece is kept once. The old copy goes only after the whole file has been rebuilt byte for byte.
+3. Opening a session unpacks only the part being read. New messages are added behind it as they are, and what is folded stays folded.
+
+CodexFold runs a small filesystem on your computer that provides Codex’s session folders. The paths stay the same, and Codex needs no new settings. It does not depend on Codex’s log format and makes no network calls. [How it works](docs/how-it-works.md) · [How your data stays safe](docs/data-safety.md)
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/app-en-dark.webp">
+<img src="docs/images/app-en-light.webp" width="680" alt="The CodexFold window on macOS: 46.26 GB saved, and the switch for automatic folding">
+</picture>
+<br><sub>The App counts the whole session folders, including files that are not folded yet.</sub>
+</p>
 
 ## Install
 
-CodexFold is a preview. Keep a backup of `~/.codex` when you try it for the first time.
+<table>
+<tr><td nowrap><b>Linux</b></td><td>Download and install, tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
+<tr><td nowrap><b>macOS 27</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
+<tr><td nowrap><b>Windows</b></td><td>Fold and restore files on the command line. Codex cannot read folded sessions there yet</td><td nowrap><a href="docs/command-line.md">Command line</a></td></tr>
+</table>
 
-### Linux
+This is a preview, so back up `~/.codex` first. To stop using it, three commands write every file back in full and leave ordinary folders: [Turn off CodexFold](docs/turn-off.md)
 
-Needs a systemd user session and FUSE3 (`sudo apt install fuse3`). Tested on Ubuntu 22.04, 24.04 and 26.04.
+## More
 
-Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` in a folder where it can stay and that is on your `PATH`, such as `~/.local/bin`.
+[All documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-Or build it with Go:
-
-```bash
-sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
-```
-
-Close Codex, then:
-
-```bash
-codexfold fs service install --apply --canonical-namespace
-codexfold fs namespace activate --apply
-```
-
-### macOS
-
-Needs macOS 27, Xcode 27 and Go 1.26. Apple only lets members of the paid Apple Developer Program sign a filesystem extension, so building it yourself needs a paid account that Xcode is signed in to.
-
-```bash
-git clone https://github.com/jstar0/codexfold && cd codexfold
-./scripts/build-macos.sh
-```
-
-The script prints the install command. Run it. If macOS asks, turn on CodexFold in **System Settings > General > Login Items & Extensions**. Then close Codex and run:
-
-```bash
-"$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
-```
-
-The menu bar shows the space saved, a switch for automatic folding, and anything that needs your attention. The main window has the folding settings, the history and the state of the service.
-
-### Windows
-
-Windows has no mount for now. The commands below work on it.
-
-The first Windows preview ended with v0.5.0-beta.1. If you use it, go back to ordinary folders with that version, as [its guide](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md) describes, before you install a newer one.
-
-### Without the mount
-
-The analysis, fold and restore commands work on ordinary files on every platform. The latest prerelease has archives, or install it with Go:
-
-```bash
-go install github.com/jstar0/codexfold/cmd/codexfold@main
-```
-
-See [using CodexFold without the mount](docs/command-line.md).
-
-## Turn it off
-
-Close Codex first. The first command writes every folded file back in full, so the disk needs room for the original size. On macOS, go to the installed program first with `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` in place of `codexfold`.
-
-```bash
-codexfold fs restore-all --apply
-codexfold fs service stop --apply
-codexfold fs namespace deactivate --apply
-```
-
-Your session folders are ordinary folders again. Paths Codex saved while CodexFold was on keep working.
-
-## Fold other folders
-
-CodexFold folds `sessions` and `archived_sessions`. If Codex starts using other folders in its home, list all of them in `~/.codex/.codexfold-roots.json`:
-
-```json
-{"roots": [{"name": "sessions"}, {"name": "archived_sessions", "archived": true}]}
-```
-
-## Known limits
-
-- It is a preview on every platform. [Platform status](docs/platform-status.md) lists what has and has not been tested.
-- There is no notarized macOS download yet.
-- Windows has the commands only, no mount.
-- The Codex app's storage page skips linked folders, so it does not count sessions while CodexFold is on.
-
-## Documentation
-
-[Changelog](CHANGELOG.md) · [Architecture](docs/design.md) · [Pack format](docs/pack-v3.md) · [Fold format](docs/fold-v1.md) · [Command line](docs/command-line.md) · [Platform status](docs/platform-status.md) · [Maintainer guide](docs/maintainer-guide.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+<sub>CodexFold is an independent community project, not affiliated with or endorsed by OpenAI. Apache-2.0.</sub>
