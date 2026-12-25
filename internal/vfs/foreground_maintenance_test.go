@@ -3,6 +3,7 @@ package vfs
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -47,5 +48,24 @@ func TestForegroundWriterPreemptsInFlightCompaction(t *testing.T) {
 	}
 	if session.State().Generation != 1 {
 		t.Fatal("cancelled compaction published a partial generation")
+	}
+}
+
+func TestForegroundWriterWaitsOutACheck(t *testing.T) {
+	root := t.TempDir()
+	manifest, reader, _ := sessionFixture(t, root)
+	session := openFixtureSession(t, root, manifest, reader, nil)
+	check, acquired, err := TryAcquireWriterLeaseGuardAtPath(filepath.Join(session.directory, "writer.lease"))
+	if err != nil || !acquired {
+		t.Fatalf("take the lease: %t %v", acquired, err)
+	}
+	time.AfterFunc(20*time.Millisecond, func() { _ = check.Close() })
+	writer, err := session.OpenForegroundWriter()
+	if err != nil {
+		t.Fatalf("a check that took 20 ms kept a writer out: %v", err)
+	}
+	defer writer.Close()
+	if _, err := session.OpenForegroundWriter(); !errors.Is(err, ErrWriterBusy) {
+		t.Fatalf("two writers: %v", err)
 	}
 }

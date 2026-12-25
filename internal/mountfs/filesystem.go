@@ -132,6 +132,11 @@ type fileHandle struct {
 	write      *vfs.WriteHandle
 	// folded serves a Codex .zst whose data blocks were released.
 	folded *nativezst.Reader
+	// sessionID is the folded file this handle was opened for. When that turns
+	// back into an ordinary file, unfolded is the latter, and the next use of
+	// the handle goes on there.
+	sessionID string
+	unfolded  atomic.Pointer[os.File]
 	// unsynced is set by every change made through this handle and cleared
 	// when this handle is synced, so a volume sync skips handles that wrote
 	// nothing since: Go's Sync is F_FULLFSYNC on macOS, which flushes the
@@ -781,6 +786,7 @@ func (f *Filesystem) RemoveSessionAtWithCommit(sessionID string, expectedRoute s
 			delete(f.paths, route)
 			delete(f.pendingManagedUnlinks, route)
 			f.bumpDirectoryGenerationLocked(path.Dir(route), time.Now())
+			f.handOverReadersLocked(sessionID, route)
 		}
 	}
 	for retained, currentID := range f.retained {
@@ -1226,92 +1232,104 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 	defer f.renameMu.RUnlock()
 	endIO := f.beginIO()
 	defer endIO()
-	session, owner, errno := f.acquireSessionForPath(name)
-	if errno != 0 {
-		if !f.canonical {
-			return 0, errno
+	cleaned := cleanPath(name)
+	for range 4 {
+		session, owner, errno := f.acquireSessionForPath(name)
+		if errno != 0 {
+			return f.openNative(name, flags, errno)
 		}
-		nativePath, ok := f.nativePath(cleanPath(name))
-		if !ok {
-			return 0, errno
-		}
-		if reader, foldedErrno, folded := f.openFoldedNative(nativePath, flags); folded {
-			if foldedErrno != 0 {
-				return 0, foldedErrno
-			}
-			f.mu.Lock()
-			handleID := f.next
-			f.next++
-			f.handles[handleID] = &fileHandle{id: handleID, path: cleanPath(name), nativePath: nativePath, folded: reader}
+		handle := &fileHandle{path: cleaned, session: session, sessionID: session.State().SessionID, owner: owner}
+		errno = handle.openSession(flags)
+		f.mu.Lock()
+		if f.canonical && f.paths[cleaned] != handle.sessionID {
+			// It has just become an ordinary file.
 			f.mu.Unlock()
-			return handleID, 0
+			_ = handle.close()
+			continue
 		}
-		if _, err := os.Lstat(nativePath); errors.Is(err, os.ErrNotExist) && f.notLoaded(cleanPath(name)) {
-			return 0, syscall.EIO
+		if errno != 0 {
+			f.mu.Unlock()
+			_ = handle.close()
+			return 0, errno
 		}
-		// Every write arrives with its offset, so the descriptor must honour
-		// it: O_APPEND would send a resent page to the end of the file.
-		native, err := os.OpenFile(nativePath, flags&^os.O_APPEND, 0o600)
+		handleID := f.next
+		f.next++
+		handle.id = handleID
+		f.handles[handleID] = handle
+		f.mu.Unlock()
+		if handle.unsynced {
+			handle.mu.Lock()
+			handle.unsynced = false
+			f.markUnsyncedLocked(handle)
+			handle.mu.Unlock()
+		}
+		return handleID, 0
+	}
+	return 0, syscall.EAGAIN
+}
+
+// openSession opens a folded file. The handle belongs to nobody else yet.
+func (h *fileHandle) openSession(flags int) syscall.Errno {
+	access := flags & (os.O_WRONLY | os.O_RDWR)
+	if access != os.O_WRONLY {
+		reader, err := h.session.OpenReader()
 		if err != nil {
-			return 0, errnoFor(err)
+			return errnoFor(err)
+		}
+		h.read = reader
+	}
+	if access == os.O_WRONLY || access == os.O_RDWR {
+		writer, err := h.session.OpenForegroundWriter()
+		if err != nil {
+			return errnoFor(err)
+		}
+		h.write = writer
+		if flags&os.O_TRUNC != 0 {
+			h.unsynced = true
+			if err := writer.Truncate(context.Background(), 0); err != nil {
+				return errnoFor(err)
+			}
+		}
+	}
+	return 0
+}
+
+// openNative opens an ordinary file, or says notFolded when there is none.
+func (f *Filesystem) openNative(name string, flags int, notFolded syscall.Errno) (uint64, syscall.Errno) {
+	if !f.canonical {
+		return 0, notFolded
+	}
+	nativePath, ok := f.nativePath(cleanPath(name))
+	if !ok {
+		return 0, notFolded
+	}
+	if reader, foldedErrno, folded := f.openFoldedNative(nativePath, flags); folded {
+		if foldedErrno != 0 {
+			return 0, foldedErrno
 		}
 		f.mu.Lock()
 		handleID := f.next
 		f.next++
-		f.handles[handleID] = &fileHandle{
-			id: handleID, path: cleanPath(name), native: native, nativePath: nativePath,
-		}
+		f.handles[handleID] = &fileHandle{id: handleID, path: cleanPath(name), nativePath: nativePath, folded: reader}
 		f.mu.Unlock()
 		return handleID, 0
 	}
-	releaseOwner := true
-	defer func() {
-		if releaseOwner {
-			_ = owner.release()
-		}
-	}()
-	handle := &fileHandle{path: cleanPath(name), session: session, owner: owner}
-	access := flags & (os.O_WRONLY | os.O_RDWR)
-	if access != os.O_WRONLY {
-		reader, err := session.OpenReader()
-		if err != nil {
-			return 0, errnoFor(err)
-		}
-		handle.read = reader
+	if _, err := os.Lstat(nativePath); errors.Is(err, os.ErrNotExist) && f.notLoaded(cleanPath(name)) {
+		return 0, syscall.EIO
 	}
-	if access == os.O_WRONLY || access == os.O_RDWR {
-		writer, err := session.OpenForegroundWriter()
-		if err != nil {
-			if handle.read != nil {
-				_ = handle.read.Close()
-			}
-			return 0, errnoFor(err)
-		}
-		handle.write = writer
-		if flags&os.O_TRUNC != 0 {
-			handle.unsynced = true
-			if err := writer.Truncate(context.Background(), 0); err != nil {
-				_ = writer.Close()
-				if handle.read != nil {
-					_ = handle.read.Close()
-				}
-				return 0, errnoFor(err)
-			}
-		}
+	// Every write arrives with its offset, so the descriptor must honour
+	// it: O_APPEND would send a resent page to the end of the file.
+	native, err := os.OpenFile(nativePath, flags&^os.O_APPEND, 0o600)
+	if err != nil {
+		return 0, errnoFor(err)
 	}
 	f.mu.Lock()
 	handleID := f.next
 	f.next++
-	handle.id = handleID
-	f.handles[handleID] = handle
-	f.mu.Unlock()
-	if handle.unsynced {
-		handle.mu.Lock()
-		handle.unsynced = false
-		f.markUnsyncedLocked(handle)
-		handle.mu.Unlock()
+	f.handles[handleID] = &fileHandle{
+		id: handleID, path: cleanPath(name), native: native, nativePath: nativePath,
 	}
-	releaseOwner = false
+	f.mu.Unlock()
 	return handleID, 0
 }
 
@@ -1343,11 +1361,10 @@ func (f *Filesystem) markSyncedLocked(handle *fileHandle) {
 func (f *Filesystem) Read(handleID uint64, destination []byte, offset int64) (int, syscall.Errno) {
 	endIO := f.beginIO()
 	defer endIO()
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return 0, syscall.EBADF
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	if handle.folded != nil {
 		n, err := handle.folded.ReadAt(destination, offset)
@@ -1453,11 +1470,10 @@ func (f *Filesystem) StreamNativeRead(handleID uint64, offset int64, length int,
 	if offset < 0 || length < 0 || stream == nil {
 		return true, 0, errors.New("invalid native stream read")
 	}
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return true, 0, errno
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	if handle.native == nil {
 		return false, 0, nil
@@ -1488,11 +1504,10 @@ func (f *Filesystem) StreamBufferedRead(handleID uint64, offset int64, length in
 	}
 	endIO := f.beginIO()
 	defer endIO()
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return 0, errno
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 
 	var size int64
@@ -1560,11 +1575,10 @@ func (f *Filesystem) WithNativeReadFD(handleID uint64, send func(*os.File) error
 	if send == nil {
 		return true, errors.New("native descriptor callback is required")
 	}
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return true, errno
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	if handle.native == nil {
 		return false, nil
@@ -1584,11 +1598,10 @@ func (f *Filesystem) WithNativeReadFD(handleID uint64, send func(*os.File) error
 func (f *Filesystem) Write(handleID uint64, data []byte, offset int64) (int, syscall.Errno) {
 	endIO := f.beginIO()
 	defer endIO()
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return 0, syscall.EBADF
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	f.markUnsyncedLocked(handle)
 	if handle.native != nil {
@@ -1604,11 +1617,10 @@ func (f *Filesystem) Write(handleID uint64, data []byte, offset int64) (int, sys
 }
 
 func (f *Filesystem) Truncate(handleID uint64, size int64) syscall.Errno {
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return syscall.EBADF
 	}
-	handle.mu.Lock()
 	defer handle.mu.Unlock()
 	f.markUnsyncedLocked(handle)
 	if handle.native != nil {
@@ -1674,19 +1686,19 @@ func (f *Filesystem) Fsync(handleID uint64) syscall.Errno {
 // fsync syncs one handle. onlyWritten skips a handle that changed nothing
 // since it was last synced; an explicit fsync of a handle always syncs.
 func (f *Filesystem) fsync(handleID uint64, onlyWritten bool) syscall.Errno {
-	handle, errno := f.handle(handleID)
+	handle, errno := f.lockHandle(handleID)
 	if errno != 0 {
 		return errno
 	}
-	if handle.session != nil && handle.write == nil {
+	if handle.read != nil && handle.write == nil {
 		// Opened for reading. A sync is about the file, so it covers what
 		// another handle wrote into it.
-		if handle = f.lockActiveWriter(handle.session); handle == nil {
+		session := handle.session
+		handle.mu.Unlock()
+		if handle = f.lockActiveWriter(session); handle == nil {
 			return 0
 		}
 		onlyWritten = true
-	} else {
-		handle.mu.Lock()
 	}
 	defer handle.mu.Unlock()
 	if onlyWritten && !handle.unsynced {
@@ -1720,30 +1732,61 @@ func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	if !ok {
 		return syscall.EBADF
 	}
-	handle.mu.Lock()
+	handle.lock()
 	defer handle.mu.Unlock()
 	// Release commits and closes what the handle wrote; a volume sync has
 	// nothing left to do for it.
 	f.markSyncedLocked(handle)
-	if handle.folded != nil {
-		return errnoFor(handle.folded.Close())
+	return errnoFor(handle.close())
+}
+
+func (h *fileHandle) close() error {
+	if h.folded != nil {
+		return h.folded.Close()
 	}
-	if handle.native != nil {
-		return errnoFor(handle.native.Close())
+	if h.native != nil {
+		return h.native.Close()
 	}
 	var result error
-	if handle.read != nil {
-		if err := handle.read.Close(); err != nil {
-			result = errors.Join(result, err)
-		}
+	if h.read != nil {
+		result = errors.Join(result, h.read.Close())
 	}
-	if handle.write != nil {
-		if err := handle.write.Close(); err != nil {
-			result = errors.Join(result, err)
-		}
+	if h.write != nil {
+		result = errors.Join(result, h.write.Close())
 	}
-	result = errors.Join(result, handle.owner.release())
-	return errnoFor(result)
+	return errors.Join(result, h.owner.release())
+}
+
+// lock also moves the handle to the ordinary file that took the place of the
+// folded one, if that has happened.
+func (h *fileHandle) lock() {
+	h.mu.Lock()
+	if native := h.unfolded.Swap(nil); native != nil {
+		_ = h.close()
+		h.read, h.owner, h.native = nil, nil, native
+	}
+}
+
+// handOverReadersLocked gives everyone who has the folded file open for reading
+// the ordinary file that is taking its place. They would otherwise never see
+// what is written later, and the kernel takes the end that a reader reports for
+// the end of the file and puts the next append there.
+func (f *Filesystem) handOverReadersLocked(sessionID, name string) {
+	if f.nativeRoot == "" {
+		return
+	}
+	nativePath := nativePathFromRoot(f.nativeRoot, name)
+	for _, handle := range f.handles {
+		if handle.sessionID != sessionID || handle.nativePath != "" || handle.write != nil {
+			continue
+		}
+		native, err := os.Open(nativePath)
+		if err != nil {
+			continue // there is none; what was folded stays readable
+		}
+		handle.path, handle.nativePath = name, nativePath
+		handle.unfolded.Store(native)
+	}
 }
 
 // followReader lets a handle that stays open see what was written after it was
@@ -2368,6 +2411,14 @@ func (f *Filesystem) handle(handleID uint64) (*fileHandle, syscall.Errno) {
 		return nil, syscall.EBADF
 	}
 	return handle, 0
+}
+
+func (f *Filesystem) lockHandle(handleID uint64) (*fileHandle, syscall.Errno) {
+	handle, errno := f.handle(handleID)
+	if errno == 0 {
+		handle.lock()
+	}
+	return handle, errno
 }
 
 func (f *Filesystem) HandlePath(handleID uint64) (string, syscall.Errno) {

@@ -362,22 +362,23 @@ func (s *Session) OpenWriter() (*WriteHandle, error) {
 	return &WriteHandle{session: s, leasePath: leasePath, lease: lease}, nil
 }
 
-// OpenForegroundWriter lets a user's open preempt background reclamation.
-// Real foreground writer exclusion remains unchanged; only a live maintenance
-// registration authorizes the bounded, internal retry.
+// OpenForegroundWriter lets a user's open preempt background reclamation and
+// wait out a check that holds the lease for a moment. Another program that
+// writes still keeps it out.
 func (s *Session) OpenForegroundWriter() (*WriteHandle, error) {
 	writer, err := s.OpenWriter()
 	if !errors.Is(err, ErrWriterBusy) {
 		return writer, err
 	}
 	store := filepath.Dir(filepath.Dir(filepath.Dir(s.directory)))
-	requested, requestErr := storage.RequestForegroundAccess(store)
-	if requestErr != nil || !requested {
-		return nil, err
+	// A check whether someone is writing also takes the lease, for a moment.
+	patience := 250 * time.Millisecond
+	if requested, err := storage.RequestForegroundAccess(store); err == nil && requested {
+		patience = 2 * time.Second // until the maintenance in progress gives way
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(patience)
 	for time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 		writer, err = s.OpenWriter()
 		if !errors.Is(err, ErrWriterBusy) {
 			return writer, err

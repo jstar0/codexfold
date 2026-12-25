@@ -55,6 +55,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Deleting a file no longer reports an error on a full disk after the file is
   gone.
 - `codexfold fs restore-all` no longer waits up to ten seconds for each file.
+- Opening a folded file for writing no longer fails because the service happens
+  to be checking it at that moment.
+- A program that has a folded file open for reading while it becomes an ordinary
+  file again sees what is written later. It kept seeing the old end of the file,
+  and on Linux the next append could then overwrite the one before.
 
 ## [0.6.0-beta.1] - 2026-12-25
 
