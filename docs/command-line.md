@@ -1,104 +1,51 @@
-# Using CodexFold Without the Mount
+# Command line
 
-Every command below works on ordinary files, on any platform, without the
-filesystem service.
+[简体中文](command-line.zh-CN.md) · [All documents](README.md)
 
-## Analyze
+These commands work on ordinary files without the filesystem service, on Linux, macOS and Windows. A command that changes files only shows what it would do until you add `--apply`.
 
-Scan selected sessions or the complete Codex home:
-
-```bash
-codexfold scan <session-id> --layers field,record,cdc
-codexfold scan --all --layers field
-```
-
-Keep a persistent index and only process unchanged or append-only rollouts:
+Download it from [Releases](https://github.com/jstar0/codexfold/releases), or install it with Go:
 
 ```bash
-codexfold scan --all \
-  --layers field,record,cdc \
-  --index ~/.codex/codexfold-scan.sqlite \
-  --incremental
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
-Unchanged files are skipped. Field and record observations continue from the previous complete JSONL boundary. CDC observations are rebuilt for an appended file so the result stays identical to a full scan. Truncation, rewrite, partial-record continuation, and scan-setting changes require `--overwrite-index`.
-
-## Fold And Restore
-
-Preview a fold without writing anything:
+## See how much repeats
 
 ```bash
-codexfold fold <session-id>
+codexfold scan --all
+codexfold scan --all --limit 20      # only the 20 largest
 ```
 
-Create objects and a manifest, then verify all stored objects:
+This changes nothing and takes several minutes with many sessions. With `--index ~/codexfold-scan.sqlite --incremental`, the next run only looks at files that have changed.
+
+## Fold and restore one session
 
 ```bash
-codexfold fold <session-id> --apply
-codexfold doctor
+codexfold fold <session-id>             # show what it would save
+codexfold fold <session-id> --apply     # store it in ~/.codex/fold-store
+codexfold unfold <session-id> --to restored.jsonl
 ```
 
-Restore to another path or materialize at the original rollout path:
+Folding leaves the original alone. To delete the original as well, add `--remove-source`, and `--allow-active` for a session that is not archived. The whole file is rebuilt and compared before anything is deleted. Codex cannot read the session after that; `codexfold materialize <session-id>` puts it back.
+
+## Compare and archive
 
 ```bash
-codexfold unfold <session-id> --to /path/to/restored.jsonl
-codexfold materialize <session-id>
+codexfold contains <a> <b>                # is all of A inside B?
+codexfold fork-family show <session-id>   # which sessions were forked from it?
+codexfold fork-family compare <a> <b>     # how much do two sessions share?
+codexfold archive <session-id> --apply    # archive a session
+codexfold remove-contained <a> <b> --apply # delete archived A when all of it is inside B
 ```
 
-Source removal is never implicit. It requires `--apply --remove-source`; removing a non-archived rollout additionally requires `--allow-active`. CodexFold verifies current source bytes, stored reconstruction, byte count, and SHA-256 before removal.
+`remove-contained` needs A to be archived and folded after that, with `fold <a> --apply --overwrite`. It keeps the folded copy, so A can still be restored. If `archive` or `remove-contained` is interrupted, its `recover` subcommand completes or undoes it.
 
-## Exact Containment
-
-Check whether one session's raw JSONL record sequence occurs contiguously inside another:
+## Check and clean up
 
 ```bash
-codexfold contains <contained-session-id> <container-session-id>
+codexfold doctor          # rebuild and compare every folded file
+codexfold gc --apply      # delete content that no file uses any more
 ```
 
-The first `session_meta` record is ignored by default because fork metadata differs. A candidate hash match is verified again with a direct byte-range comparison. This command reports evidence only; it does not delete either session. Fork ancestry alone is not containment evidence.
-
-Remove an archived session only after containment and recovery proofs pass:
-
-```bash
-codexfold remove-contained <contained-session-id> <container-session-id>
-codexfold remove-contained <contained-session-id> <container-session-id> --apply
-codexfold remove-contained recover <contained-session-id> --apply
-```
-
-The first command is proof-only. `--apply` additionally requires an existing verified fold, a current source SHA-256 match, a successful temporary unfold, and repeated native-writer checks. It hashes the source again immediately before isolating it, records each durable removal phase, removes the archived thread and associated local state in one SQLite transaction, cleans exact thread-ID references from the latest Codex global state, revalidates the isolated bytes again, and only then deletes that exact file. A tombstone and fold manifest remain for byte-level recovery. If the process stops at any point, `recover --apply` uses the retained database, tombstone, fold, original path, and pending path state to finish or roll back without guessing. Changed or ambiguous files are preserved.
-
-## Fork Families And Archival
-
-Inspect the explicit Codex spawn graph and compare two selected rollouts without mutation:
-
-```bash
-codexfold fork-family show <session-id>
-codexfold fork-family compare <left-session-id> <right-session-id>
-```
-
-The report keeps graph ancestry separate from exact content evidence. It can identify identical applicable records, complete containment, shared prefixes with independent tails, other exact shared records, or an unknown relationship. It never labels a branch useless from ancestry, age, title, or size.
-
-Preview and explicitly archive one active session:
-
-```bash
-codexfold archive <session-id>
-codexfold archive <session-id> --apply
-codexfold archive recover <session-id> --apply
-```
-
-Archive is dry-run-first and preserves the rollout bytes. Apply requires the native writer probe, revalidates the selected SQLite route and complete source SHA-256, moves the rollout to Codex's flat `archived_sessions` path, and updates the official archive fields in one guarded transaction. A durable journal supports deterministic recovery if file and database commit acknowledgement are interrupted. Archive never deletes a session; exact-contained deletion remains the separate archived-only `remove-contained` operation.
-
-## Maintenance
-
-Verify every manifest and referenced object:
-
-```bash
-codexfold doctor
-```
-
-Preview and remove unreferenced objects:
-
-```bash
-codexfold gc
-codexfold gc --apply
-```
+`codexfold <command> --help` lists every option.

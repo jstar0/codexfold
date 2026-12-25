@@ -1,0 +1,61 @@
+# Troubleshooting
+
+[简体中文](troubleshooting.zh-CN.md) · [All documents](README.md)
+
+First check whether the service is running:
+
+```bash
+codexfold fs service status
+```
+
+It is fine when the line starts with `daemon=true` and has `mount=true`. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` first and use `./codexfold`.
+
+## A session does not open, or the session folder is empty
+
+The service is probably not running. All your files are still there, and starting the service brings them back:
+
+```bash
+codexfold fs service start --apply
+```
+
+- **macOS**: a system update can turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
+- **Linux**: the log is `~/.codex/fold-store/service/logs/stderr.log`.
+
+Do not put files into `~/.codex/fold-fs` yourself or replace `~/.codex/sessions` with a new folder. That would split your sessions between two places.
+
+## Nothing gets folded
+
+Check in this order:
+
+1. Is automatic folding off? The App has the switch; on Linux, see [Settings](settings.md).
+2. Has the session been idle for an hour? One that is still open in Codex has to stop being written first.
+3. Are 5 GB of disk free? Below that folding does not start. It continues by itself once there is room.
+4. On Linux, is `lsof` installed? Without it nothing is ever folded, and the log says `native writer probe requires lsof`. Run `sudo apt install lsof`; the service does not need a restart.
+
+To see what it is doing on Linux, look at `phase` in `~/.codex/fold-store/enrollment/status.json`: `idle` means it is waiting for the next check, `disabled` means it is off.
+
+## It folded, but the disk is not much emptier
+
+- Old copies go only after the check, and files in use are left alone. Look again later, or after closing Codex.
+- Time Machine keeps local snapshots on macOS, so the space can take up to 24 hours to become free.
+- What you save depends on how much your sessions repeat. A handful of sessions does not save much.
+
+## Codex's storage page no longer shows my sessions
+
+That page does not count linked folders, so your sessions disappear from it while CodexFold is on. None are missing. The CodexFold App shows how much space they take.
+
+## The update command refuses
+
+Codex is not completely closed. Quit the desktop app, the command line and any `codex` in the background.
+
+## Check that everything is intact
+
+```bash
+codexfold fs doctor
+```
+
+It rebuilds and compares every folded file without changing anything. With many sessions it takes several minutes.
+
+## Still stuck
+
+Open an [issue](https://github.com/jstar0/codexfold/issues) with your system version, `codexfold --version` and the output of `fs service status`. On macOS the App can export diagnostics, which contain no conversations. Please do not attach session files.
