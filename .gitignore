@@ -2,6 +2,7 @@
 /codexfold.exe
 /.cfbin
 /dist/
+/THIRD_PARTY_LICENSES.txt
 /*.sqlite
 /*.sqlite-shm
 /*.sqlite-wal
