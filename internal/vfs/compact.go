@@ -135,6 +135,9 @@ func (s *Session) Compact(ctx context.Context, options CompactOptions) (result C
 	if err := delta.Close(); err != nil {
 		return CompactResult{}, err
 	}
+	if err := s.copySessionAttributes(newDelta); err != nil {
+		return CompactResult{}, err
+	}
 	next := state
 	next.Generation++
 	next.ManifestPath = prepared.ManifestPath

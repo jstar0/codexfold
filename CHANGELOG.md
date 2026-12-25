@@ -34,6 +34,12 @@ pre-1.0, so a minor version may contain compatibility changes.
   in containers, or hiding their open files.
 - `cp -a` from a session folder on Linux no longer reports "No such file or
   directory" for permissions after copying the right content.
+- Folding a file keeps its modification time and its permissions, and so do
+  rewriting its middle, compacting it and unfolding it. Before, a folded file
+  looked as if it had been changed at the moment it was folded.
+- A file can be created again under the name of a folded session that was
+  deleted. It said "No such file or directory" before. Deleting two folded
+  sessions of the same name no longer keeps the service from starting.
 
 ## [0.6.0-beta.1] - 2026-12-25
 

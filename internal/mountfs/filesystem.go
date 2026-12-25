@@ -857,12 +857,10 @@ func (f *Filesystem) HideDeletedSessionAt(sessionID string, name string) error {
 	}
 	f.mu.Lock()
 	f.deletedManagedSessions[sessionID] = struct{}{}
-	if current, exists := f.retained[cleaned]; exists {
+	// The same name may have been deleted, used again and deleted again.
+	if _, exists := f.retained[cleaned]; exists {
 		f.mu.Unlock()
-		if current == sessionID {
-			return nil
-		}
-		return errors.New("deleted session path is already retained by another session")
+		return nil
 	}
 	f.retained[cleaned] = sessionID
 	f.bumpDirectoryGenerationLocked(path.Dir(cleaned), time.Now())
@@ -1148,6 +1146,11 @@ func attrFromFileInfo(info os.FileInfo, size int64) Attr {
 }
 
 func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
+	if cleaned := cleanPath(name); flags&os.O_CREATE != 0 && f.nameDeleted(cleaned) {
+		if errno := f.reuseDeletedName(cleaned); errno != 0 {
+			return 0, errno
+		}
+	}
 	// Serialize namespace cutover against native descriptor creation, while
 	// allowing unrelated foreground opens to proceed in parallel.
 	f.renameMu.RLock()
@@ -1748,7 +1751,7 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 	f.mu.Lock()
 	sessionID, exists := f.paths[oldPath]
 	if !exists {
-		if _, hidden := f.retained[oldPath]; hidden {
+		if _, hidden := f.retained[oldPath]; hidden && !f.managedNamespace.Native[oldPath] {
 			f.mu.Unlock()
 			return syscall.ENOENT
 		}
@@ -1756,7 +1759,8 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		oldNative := nativePathFromRoot(root, oldPath)
 		newNative := nativePathFromRoot(root, newPath)
 		_, managedTarget := f.paths[newPath]
-		importTarget := managedTarget || f.namespaceReplacementTargetLocked(newPath) || f.managedNamespace.Native[oldPath]
+		_, deletedTarget := f.retained[newPath]
+		importTarget := managedTarget || deletedTarget || f.namespaceReplacementTargetLocked(newPath) || f.managedNamespace.Native[oldPath]
 		f.mu.Unlock()
 		if root == "" {
 			return syscall.ENOENT

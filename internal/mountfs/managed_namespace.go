@@ -760,7 +760,7 @@ func (f *Filesystem) renameManagedLocked(id, oldPath, newPath string) syscall.Er
 			origin = entry.Origin
 		}
 		n.Names[id] = managedName{Path: newPath, Origin: origin}
-		delete(n.Native, newPath)
+		f.foldedNameLocked(&n, id, newPath)
 		if cleanup != nil {
 			n.Cleanup[newPath] = *cleanup
 		}
@@ -917,6 +917,43 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	return 0
 }
 
+// reuseDeletedName gives the name of a deleted folded session back to ordinary
+// files. The store remembers the deletion for good, so this has to be written
+// down before a file of that name can be created.
+func (f *Filesystem) reuseDeletedName(name string) syscall.Errno {
+	f.renameMu.Lock()
+	defer f.renameMu.Unlock()
+	if !f.nameDeleted(name) {
+		return 0
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := os.Lstat(nativePathFromRoot(f.nativeRoot, name)); !errors.Is(err, os.ErrNotExist) {
+		return syscall.EBUSY // what was deleted is still being removed
+	}
+	n := f.cloneManagedNamespaceLocked()
+	n.Native[name] = true
+	return errnoFor(f.publishManagedNamespaceLocked(n))
+}
+
+// foldedNameLocked notes that name is a folded session now. A name that was
+// deleted before stays marked as native, or that deletion would hide the file
+// again as soon as the session is unfolded.
+func (f *Filesystem) foldedNameLocked(n *managedNamespace, id, name string) {
+	if owner, deleted := f.retained[name]; deleted && owner != id {
+		n.Native[name] = true
+		return
+	}
+	delete(n.Native, name)
+}
+
+func (f *Filesystem) nameDeleted(name string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	_, deleted := f.retained[name]
+	return deleted && f.namespaceStore != "" && f.nativeRoot != "" && f.paths[name] == "" && !f.managedNamespace.Native[name]
+}
+
 func applyNativeRename(n *managedNamespace) {
 	m := n.Move
 	if m.Displaced != "" {
@@ -956,9 +993,15 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 
 func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(context.Context, string, string) (*vfs.Session, io.Closer, error)) error {
 	f.mu.RLock()
+	folded := make(map[string]bool)
+	for _, entry := range f.managedNamespace.Names {
+		folded[entry.Path] = true
+	}
 	var names []string
 	for name := range f.managedNamespace.Native {
-		names = append(names, name)
+		if !folded[name] {
+			names = append(names, name)
+		}
 	}
 	root := f.nativeRoot
 	f.mu.RUnlock()
@@ -1038,6 +1081,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			continue
 		}
 		cleanup, cleanupErr := newNativeCleanup(source, after, session.State().BaseSHA256)
+		if cleanupErr == nil {
+			cleanupErr = session.KeepAttributes(after)
+		}
 		if cleanupErr != nil || (f.foldPaused != nil && f.foldPaused()) {
 			// Leave the replacement native and give up what was prepared.
 			releaseErr := f.releasePreparedLocked(id, name, owner)
@@ -1054,7 +1100,7 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			}
 		}
 		n.Names[id] = managedName{Origin: name, Path: name}
-		delete(n.Native, name)
+		f.foldedNameLocked(&n, id, name)
 		delete(f.failedReplacements, name)
 		n.Cleanup[name] = cleanup
 		durable := true

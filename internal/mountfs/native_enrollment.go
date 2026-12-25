@@ -153,6 +153,9 @@ func (f *Filesystem) EnrollNativeFile(ctx context.Context, id, route string, obs
 	if err != nil {
 		return abort(err)
 	}
+	if err := session.KeepAttributes(after); err != nil {
+		return abort(err)
+	}
 	n = f.cloneManagedNamespaceLocked()
 	n.Names[id] = managedName{Origin: route, Path: route}
 	n.Cleanup[route] = cleanup
