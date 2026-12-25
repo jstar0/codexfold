@@ -6,6 +6,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Added
+
+- Every release archive carries `THIRD_PARTY_LICENSES.txt`, the licenses of the
+  libraries inside the programs.
+
 ## [0.6.0-beta.1] - 2026-12-25
 
 ### Removed

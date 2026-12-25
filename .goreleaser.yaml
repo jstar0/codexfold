@@ -2,6 +2,10 @@ version: 2
 
 project_name: codexfold
 
+before:
+  hooks:
+    - go run scripts/third-party-licenses.go THIRD_PARTY_LICENSES.txt
+
 builds:
   # The mount on macOS is the signed App, which scripts/build-macos.sh builds.
   # Windows has no mount.
@@ -44,6 +48,7 @@ archives:
     files:
       - LICENSE
       - NOTICE
+      - THIRD_PARTY_LICENSES.txt
       - README.md
       - CHANGELOG.md
 
