@@ -103,6 +103,16 @@ jobs:
               *) tar -tzf "$archive" ;;
             esac
           done
+      - name: Check that every archive carries the licenses of its libraries
+        run: |
+          for archive in dist/*.tar.gz dist/*.zip; do
+            into=$(mktemp -d)
+            case "$archive" in
+              *.zip) unzip -q "$archive" -d "$into" ;;
+              *) tar -xzf "$archive" -C "$into" ;;
+            esac
+            go run scripts/third-party-licenses.go -check "$into/THIRD_PARTY_LICENSES.txt" "$into"/codexfold*
+          done
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: linux-archives
