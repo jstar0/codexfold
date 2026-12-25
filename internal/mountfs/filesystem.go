@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -876,6 +877,25 @@ func (f *Filesystem) HideDeletedSessionAt(sessionID string, name string) error {
 }
 
 func (f *Filesystem) ReadDir(name string) ([]string, syscall.Errno) {
+	entries, errno := f.ReadDirEntries(name)
+	if errno != 0 {
+		return nil, errno
+	}
+	names := make([]string, len(entries))
+	for index, entry := range entries {
+		names[index] = entry.Name
+	}
+	return names, 0
+}
+
+// DirectoryEntry is one name in a folder. Mode holds only the type bits.
+type DirectoryEntry struct {
+	Name string
+	Mode uint32
+}
+
+// ReadDirEntries lists a folder in the order of the names.
+func (f *Filesystem) ReadDirEntries(name string) ([]DirectoryEntry, syscall.Errno) {
 	version := f.namespaceVersion.Load()
 	entries, errno := f.readDir(name)
 	if !f.changedSince(version) {
@@ -886,7 +906,7 @@ func (f *Filesystem) ReadDir(name string) ([]string, syscall.Errno) {
 	return f.readDir(name)
 }
 
-func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
+func (f *Filesystem) readDir(name string) ([]DirectoryEntry, syscall.Errno) {
 	cleaned := cleanPath(name)
 	if !f.canonical && cleaned != "/" {
 		return nil, syscall.ENOTDIR
@@ -910,7 +930,7 @@ func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
 				return nil, syscall.ENOTDIR
 			}
 		}
-		entrySet := make(map[string]struct{})
+		types := make(map[string]uint32)
 		hiddenEntries := make(map[string]struct{})
 		for retained := range f.retained {
 			if path.Dir(retained) == cleaned {
@@ -926,17 +946,17 @@ func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
 		}
 		for directory := range f.directories {
 			if directory != cleaned && path.Dir(directory) == cleaned {
-				entrySet[path.Base(directory)] = struct{}{}
+				types[path.Base(directory)] = syscall.S_IFDIR
 			}
 		}
 		for route := range f.paths {
 			if path.Dir(route) == cleaned {
-				entrySet[path.Base(route)] = struct{}{}
+				types[path.Base(route)] = syscall.S_IFREG
 			}
 		}
 		for route := range f.notLoadedLocked() {
 			if path.Dir(route) == cleaned {
-				entrySet[path.Base(route)] = struct{}{}
+				types[path.Base(route)] = syscall.S_IFREG
 			}
 		}
 		f.mu.RUnlock()
@@ -946,26 +966,42 @@ func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
 					if _, hidden := hiddenEntries[entry.Name()]; hidden {
 						continue
 					}
-					entrySet[entry.Name()] = struct{}{}
+					if _, known := types[entry.Name()]; !known {
+						types[entry.Name()] = typeBits(entry.Type())
+					}
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, errnoFor(err)
 			}
 		}
-		entries := make([]string, 0, len(entrySet))
-		for entry := range entrySet {
-			entries = append(entries, entry)
-		}
-		sort.Strings(entries)
-		return entries, 0
+		return directoryEntries(types), 0
 	}
-	entries := make([]string, 0, len(f.sessions))
+	types := make(map[string]uint32, len(f.sessions))
 	for sessionID := range f.sessions {
-		entries = append(entries, sessionID+".jsonl")
+		types[sessionID+".jsonl"] = syscall.S_IFREG
 	}
 	f.mu.RUnlock()
-	sort.Strings(entries)
-	return entries, 0
+	return directoryEntries(types), 0
+}
+
+func directoryEntries(types map[string]uint32) []DirectoryEntry {
+	entries := make([]DirectoryEntry, 0, len(types))
+	for name, mode := range types {
+		entries = append(entries, DirectoryEntry{Name: name, Mode: mode})
+	}
+	slices.SortFunc(entries, func(a, b DirectoryEntry) int { return strings.Compare(a.Name, b.Name) })
+	return entries
+}
+
+func typeBits(mode os.FileMode) uint32 {
+	switch {
+	case mode&os.ModeSymlink != 0:
+		return syscall.S_IFLNK
+	case mode.IsDir():
+		return syscall.S_IFDIR
+	default:
+		return syscall.S_IFREG
+	}
 }
 
 // A lookup asks the store first and the native folder second. When a file is
@@ -1057,6 +1093,30 @@ func (f *Filesystem) getattr(name string) (Attr, syscall.Errno) {
 		return Attr{}, errno
 	}
 	return sessionAttr(session, "")
+}
+
+// HandleAttr answers for a file by its open handle. It is the only way to ask
+// about one that was deleted or replaced while it stayed open.
+func (f *Filesystem) HandleAttr(handleID uint64) (Attr, syscall.Errno) {
+	handle, errno := f.lockHandle(handleID)
+	if errno != 0 {
+		return Attr{}, errno
+	}
+	defer handle.mu.Unlock()
+	switch {
+	case handle.native != nil:
+		info, err := handle.native.Stat()
+		if err != nil {
+			return Attr{}, errnoFor(err)
+		}
+		return attrFromFileInfo(info, info.Size()), 0
+	case handle.folded != nil:
+		attribute := syntheticAttr(syscall.S_IFREG | 0o600)
+		attribute.Size = handle.folded.Size()
+		return attribute, 0
+	default:
+		return sessionAttr(handle.session, "")
+	}
 }
 
 func sessionAttr(session *vfs.Session, objectID string) (Attr, syscall.Errno) {
@@ -1200,15 +1260,7 @@ func syntheticAttr(mode uint32) Attr {
 }
 
 func attrFromFileInfo(info os.FileInfo, size int64) Attr {
-	mode := uint32(info.Mode().Perm())
-	switch {
-	case info.Mode()&os.ModeSymlink != 0:
-		mode |= syscall.S_IFLNK
-	case info.IsDir():
-		mode |= syscall.S_IFDIR
-	default:
-		mode |= syscall.S_IFREG
-	}
+	mode := uint32(info.Mode().Perm()) | typeBits(info.Mode())
 	if size == 0 && !info.IsDir() {
 		size = info.Size()
 	}
@@ -1896,6 +1948,7 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 			return errnoFor(err)
 		}
 		f.mu.Lock()
+		f.detachHandlesLocked(newPath)
 		for _, handle := range f.handles {
 			if handle.path == oldPath {
 				handle.path = newPath
@@ -1996,7 +2049,7 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 	cleaned := cleanPath(name)
 	f.mu.Lock()
 	sessionID, managed := f.paths[cleaned]
-	busy := f.nativePathBusyLocked(cleaned)
+	busy := f.nameInUseLocked(cleaned)
 	if managed {
 		owner := f.owners[sessionID]
 		if pendingSessionID, pending := f.pendingManagedUnlinks[cleaned]; pending {
@@ -2067,6 +2120,7 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 	err := os.Remove(nativePath)
 	if err == nil {
 		f.mu.Lock()
+		f.detachHandlesLocked(cleaned)
 		if f.managedNamespace.Native[cleaned] {
 			n := f.cloneManagedNamespaceLocked()
 			delete(n.Native, cleaned)
@@ -2136,6 +2190,55 @@ func (f *Filesystem) SyncAll() syscall.Errno {
 		}
 	}
 	return 0
+}
+
+// openFilesOutliveNames is true where a program keeps reading and writing a
+// file it has open after the name was deleted or given to another file. The
+// other systems hide the name first and delete it when the file is closed.
+const openFilesOutliveNames = runtime.GOOS == "linux"
+
+func (f *Filesystem) nameInUseLocked(name string) bool {
+	return !openFilesOutliveNames && f.nativePathBusyLocked(name)
+}
+
+// detachHandlesLocked takes the name from the open handles of an ordinary file
+// that has just lost it, so that nothing done to the next file of that name
+// reaches them.
+func (f *Filesystem) detachHandlesLocked(name string) {
+	if !openFilesOutliveNames {
+		return
+	}
+	for _, handle := range f.handles {
+		if handle.path == name && handle.nativePath != "" {
+			handle.path, handle.nativePath = "", ""
+		}
+	}
+}
+
+// Readlink answers for a symbolic link among the ordinary files.
+func (f *Filesystem) Readlink(name string) (string, syscall.Errno) {
+	nativePath, ok := f.nativePath(cleanPath(name))
+	if !ok {
+		return "", syscall.EINVAL
+	}
+	target, err := os.Readlink(nativePath)
+	return target, errnoFor(err)
+}
+
+// SyncDirectory makes the names in a folder survive a power cut.
+func (f *Filesystem) SyncDirectory(name string) syscall.Errno {
+	nativePath, ok := f.nativeMetadataPath(cleanPath(name))
+	if !ok {
+		return 0
+	}
+	directory, err := os.Open(nativePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0 // it holds folded files only, whose names are kept in the store
+	}
+	if err != nil {
+		return errnoFor(err)
+	}
+	return errnoFor(errors.Join(directory.Sync(), directory.Close()))
 }
 
 func (f *Filesystem) nativePathBusyLocked(name string) bool {

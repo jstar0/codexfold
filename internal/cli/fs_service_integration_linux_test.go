@@ -1,5 +1,3 @@
-//go:build linux && fuse && fuse3 && cgo
-
 package cli
 
 import (

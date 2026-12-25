@@ -14,21 +14,22 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
-**Tested once on December 25, 2026**: v0.6.0-beta.1 with generated files in an Ubuntu 24.04 (arm64) virtual machine.
+**Tested by hand on December 26, 2026**: the version after v0.6.0-beta.1, which mounts the folder in a new way, with generated files in an Ubuntu 26.04 (arm64) virtual machine. The rows about disk space were done on ext4, Btrfs and XFS.
 
 | | Result |
 |---|---|
-| Updating from v0.5.0-beta.1 | Works, files unchanged |
-| Power cut while writing | Everything already on the disk is there, and no line is broken |
-| Restarting the system | The service comes back by itself, files unchanged |
+| Updating from the version before, with folded files | Works, files unchanged |
+| Killing the service five times while a program writes | Files can be used again after about 2 seconds. Every write that was confirmed is there |
+| Power cut while writing | Every write that was confirmed is there, and no line is broken. The service comes back by itself |
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
-| Writing to a full disk | The write fails, and what was there is unchanged |
+| A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged |
+| Killing the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet reports an error until there is room, then it is complete |
 | Stopping the service, copying `~/.codex` and putting it back | Files unchanged |
 | Turning off and removing | Every file is an ordinary file again, unchanged |
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
-**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, distributions other than Ubuntu and Debian, Btrfs and XFS.
+**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
 
 ## macOS
 

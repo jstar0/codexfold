@@ -19,7 +19,7 @@ The first Windows version, with a WinFsp mount, a service, a tray and an install
 
 ## 1. Mount
 
-Implement `Available` and `mountHost` in `internal/mountfs`. Pass every file operation to `HostOptions.Filesystem` and return its answer unchanged. [`host_cgofuse.go`](../internal/mountfs/host_cgofuse.go) is the finished example.
+Implement `Available` and `mountHost` in `internal/mountfs`. Pass every file operation to `HostOptions.Filesystem` and return its answer unchanged. [`host_linux.go`](../internal/mountfs/host_linux.go) and [`node_linux.go`](../internal/mountfs/node_linux.go) are the finished example, and [`TestMountActsLikeAnOrdinaryFolder`](../internal/mountfs/node_linux_test.go) shows how to prove one: it does the same random things in the mount and in an ordinary folder and compares every answer.
 
 Then make `ProbeMount` tell a CodexFold mount that answers from an ordinary folder.
 
@@ -66,6 +66,6 @@ Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app)
 The maintainer looks after Linux. Help is welcome, and each of these can be taken on its own:
 
 - The tray icon and window on KDE and other desktops. So far only GNOME on Ubuntu is tested.
-- A power cut and long everyday use on a physical machine. A restart, a full disk and an update have been tested in a virtual machine.
-- Fedora, Arch and others, and Btrfs and XFS. So far only Ubuntu and Debian on ext4 are tested.
+- A power cut and long everyday use on a physical machine. Crashes, a power cut, a full disk and an update have been tested in a virtual machine, on ext4, Btrfs and XFS.
+- Fedora, Arch and others. So far only Ubuntu and Debian are tested.
 - The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.

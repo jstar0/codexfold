@@ -41,8 +41,8 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 也可以自己编译：
 
 ```bash
-sudo apt install fuse3 libfuse3-dev gcc    # Fedora：fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
+sudo apt install fuse3 gcc    # Fedora 的包名一样
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 ```
 

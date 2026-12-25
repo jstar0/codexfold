@@ -41,8 +41,8 @@ You can open Codex again now. The service starts when you log in. On a machine y
 Or build it yourself:
 
 ```bash
-sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
+sudo apt install fuse3 gcc    # Fedora: the same names
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 ```
 

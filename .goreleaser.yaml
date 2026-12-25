@@ -21,8 +21,7 @@ builds:
     ldflags: &ldflags
       - -s -w -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
 
-  # libfuse3 is loaded when a mount starts, so everything else keeps working
-  # on a machine without it.
+  # Only the bundled zstd needs a C compiler. The mount is written in Go.
   - id: linux
     main: ./cmd/codexfold
     binary: codexfold
@@ -31,7 +30,6 @@ builds:
       - CC={{ if eq .Arch "arm64" }}aarch64-linux-gnu-gcc{{ else }}x86_64-linux-gnu-gcc{{ end }}
     goos: [linux]
     goarch: [amd64, arm64]
-    tags: [fuse, fuse3]
     flags: *flags
     ldflags: *ldflags
 

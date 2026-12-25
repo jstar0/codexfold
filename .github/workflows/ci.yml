@@ -84,10 +84,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Install the mount headers and the arm64 compiler
+      - name: Install the arm64 compiler
         run: |
           sudo apt-get update
-          sudo apt-get install -y libfuse3-dev gcc-aarch64-linux-gnu
+          sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build the release archives
         uses: goreleaser/goreleaser-action@v7.2.3
         with:
@@ -120,7 +120,7 @@ jobs:
           retention-days: 3
 
   # Follows docs/install.md with that archive and the real Codex: the oldest Ubuntu,
-  # the newest one with its different libfuse, and arm64.
+  # the newest one, and arm64.
   linux-mount:
     name: linux-mount (${{ matrix.os }})
     needs: linux-archive
@@ -145,9 +145,9 @@ jobs:
       - name: Install FUSE3
         run: |
           sudo apt-get update
-          sudo apt-get install -y fuse3 libfuse3-dev
-          # docs/install.md does not ask for it, so nothing may need it.
-          sudo apt-get remove -y lsof
+          sudo apt-get install -y fuse3
+          # docs/install.md does not ask for these, so nothing may need them.
+          sudo apt-get remove -y lsof libfuse3-dev
       - name: Start a systemd user session
         run: |
           sudo loginctl enable-linger "$USER"
@@ -161,12 +161,12 @@ jobs:
           ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold" codex
       - name: Test the FUSE3 mount and the systemd service
         env:
-          CGO_ENABLED: "1"
           CODEXFOLD_RUN_FUSE3_TEST: "1"
           CODEXFOLD_RUN_SYSTEMD_USER_TEST: "1"
         run: |
-          go test -tags "fuse fuse3" ./internal/mountfs ./internal/service -count=1 -timeout 10m
-          go test -tags "fuse fuse3" ./internal/cli -run 'TestRealLinux' -count=1 -timeout 5m
+          go test ./internal/mountfs ./internal/service -count=1 -timeout 10m
+          go test ./internal/cli -run 'TestRealLinux' -count=1 -timeout 5m
+          go test -race ./internal/mountfs -run 'TestMount' -count=1 -timeout 5m
 
   windows-compile:
     # A required check, so it keeps the name it had when it only compiled.

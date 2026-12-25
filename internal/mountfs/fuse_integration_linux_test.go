@@ -1,5 +1,3 @@
-//go:build linux && fuse && fuse3 && cgo
-
 package mountfs
 
 import (
@@ -410,7 +408,7 @@ func waitForRealFuse3Unmount(t *testing.T, mountPoint string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if !linuxFuseMountVisible(mountPoint) {
+		if !isMounted(mountPoint) {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -476,4 +474,9 @@ func waitForRealFuse3ProcessMount(t *testing.T, mountPoint string, done <-chan e
 		}
 	}
 	t.Fatalf("FUSE3 helper did not become healthy: %v output=%s", lastProbeErr, output.String())
+}
+
+func isMounted(mountPoint string) bool {
+	_, _, mounted := findMount(mountPoint)
+	return mounted
 }
