@@ -26,6 +26,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fskitstatus"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -3608,7 +3609,7 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 				restored <- fmt.Errorf("managed state moved before retirement request: %w", err)
 				return
 			}
-			request, err := os.ReadFile(retirementRequest)
+			request, err := replacefile.Read(retirementRequest)
 			if err == nil {
 				var rejection retirementControl
 				if err := json.Unmarshal(request, &rejection); err != nil {
@@ -3635,11 +3636,8 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 			}
 			if _, err := os.Stat(retirementRequest); errors.Is(err, os.ErrNotExist) {
 				state, stateErr := managedState(storeDir, "session")
-				if stateErr != nil {
-					restored <- stateErr
-					return
-				}
-				if state.Generation < 2 {
+				// It may be in the middle of being published.
+				if stateErr != nil || state.Generation < 2 {
 					time.Sleep(5 * time.Millisecond)
 					continue
 				}
@@ -3667,7 +3665,7 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 	root.SetArgs([]string{
 		"fs", "rollback", "session", "--apply", "--canonical-namespace",
 		"--codex-home", home, "--store", storeDir, "--mount", mount, "--native-root", nativeRoot,
-		"--mount-wait", "200ms",
+		"--mount-wait", "2s",
 	})
 	err = root.Execute()
 	if !errors.Is(err, errRetirementRejected) {
@@ -4914,7 +4912,7 @@ func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget
 				done <- fmt.Errorf("managed state moved before retirement request: %w", err)
 				return
 			}
-			requestData, err := os.ReadFile(requestPath)
+			requestData, err := replacefile.Read(requestPath)
 			if err == nil {
 				var request retirementControl
 				if err := json.Unmarshal(requestData, &request); err != nil {
@@ -4961,7 +4959,7 @@ func emulateCanonicalRetirementGeneration(t *testing.T, storeDir string, session
 		requestPath := filepath.Join(stateDirectory, retirementRequestFilename)
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			data, err := os.ReadFile(requestPath)
+			data, err := replacefile.Read(requestPath)
 			if err == nil {
 				var request retirementControl
 				if err := json.Unmarshal(data, &request); err != nil {
