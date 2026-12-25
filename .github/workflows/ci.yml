@@ -119,7 +119,7 @@ jobs:
           path: dist/codexfold_*_linux_*.tar.gz
           retention-days: 3
 
-  # Follows the README with that archive and the real Codex: the oldest Ubuntu,
+  # Follows docs/install.md with that archive and the real Codex: the oldest Ubuntu,
   # the newest one with its different libfuse, and arm64.
   linux-mount:
     name: linux-mount (${{ matrix.os }})

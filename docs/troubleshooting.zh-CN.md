@@ -1,0 +1,61 @@
+# 遇到问题
+
+[English](troubleshooting.md) · [全部文档](README.zh-CN.md)
+
+先看服务在不在运行。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把 `codexfold` 写成 `./codexfold`。
+
+```bash
+codexfold fs service status
+```
+
+开头是 `daemon=true`，后面有 `mount=true`，就是正常的。
+
+## 会话打不开，或者会话文件夹是空的
+
+先别新建会话文件夹，也别往 `~/.codex/fold-fs` 里放文件，否则新旧会话会分成两处。服务停了，会话文件夹看起来就是空的。启动它，再打开看看：
+
+```bash
+codexfold fs service start --apply
+```
+
+还是空的话：
+
+- **macOS**：系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
+- **Linux**：看日志 `~/.codex/fold-store/service/logs/stderr.log`。
+
+## 一直没在折
+
+按顺序看：
+
+1. 自动折叠是不是关着。App 里有开关，Linux 看[设置](settings.zh-CN.md)。
+2. 会话有没有闲置满一小时。Codex 里还开着的会话，要等它不再写入。
+3. 磁盘空余有没有 5 GB。不够就不会开始折，有空间后自己继续。
+4. Linux 有没有装 `lsof`。没装就一直不折，日志里会写 `native writer probe requires lsof`。运行 `sudo apt install lsof` 就好，不用重启服务。
+
+Linux 上想看它在做什么，看 `~/.codex/fold-store/enrollment/status.json` 里的 `phase`：`idle` 是在等下一次检查，`disabled` 是关着。
+
+## 折了，磁盘空间却没多出多少
+
+- 旧副本要等验证完才删，而且正在用的文件不会动。过一会儿，或者关掉 Codex 再看。
+- macOS 的时间机器会在本机留快照，删掉的内容最多 24 小时后才真正腾出来。
+- 能省多少，看会话里有多少重复。只有几段会话的话，省不了太多。
+
+## Codex 的存储页面里看不到会话了
+
+Codex 的这个页面不统计链接的文件夹，所以 CodexFold 运行时，会话会从那里消失。会话本身没有少，要看占了多少，以 CodexFold 的 App 为准。
+
+## 更新时命令拒绝执行
+
+Codex 还没完全退出。桌面 App、命令行和后台的 `codex` 都要关掉。
+
+## 检查所有内容是否完好
+
+```bash
+codexfold fs doctor
+```
+
+它会把每个折好的文件都还原比对一遍，只读不改。几千段会话要跑十几分钟以上。
+
+## 还是不行
+
+到 [Issues](https://github.com/jstar0/codexfold/issues) 说一声，写上系统版本、`codexfold --version` 和 `fs service status` 的输出。macOS 可以在 App 里导出诊断，里面没有聊天内容。别把会话文件贴上来。

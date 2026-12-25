@@ -63,6 +63,7 @@ The archive carries the program with the mount, so nobody has to build it. The L
 Linux works from the command line and CI tests it with the real Codex, but nobody looks after it full time. Each of these can be taken on its own:
 
 - An interface. The service already writes everything in the table above.
-- A machine restart, a full disk and an update from an older version, tested on a real machine.
+- A power cut and long everyday use on a physical machine. A restart, a full disk and an update have been tested in a virtual machine.
+- Saying so when `lsof` is missing. Without it nothing is ever folded, and only the log mentions it.
 - Fedora, Arch and others, and Btrfs and XFS. So far only Ubuntu and Debian on ext4 are tested.
 - The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.
