@@ -43,6 +43,14 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A file can be created again under the name of a folded session that was
   deleted. It said "No such file or directory" before. Deleting two folded
   sessions of the same name no longer keeps the service from starting.
+- Folded files still open when the disk is completely full. Opening one needed
+  room for a small new file, so at the worst moment every session failed to open.
+  The service also starts again on a full disk now.
+- A folded file that cannot be loaded, for example after a crash on a full disk,
+  reports an error and stays in its folder until it can. Before, it looked
+  deleted, so a program could write a new file in its place, and one such file
+  kept others from being loaded.
+- `codexfold fs restore-all` no longer waits up to ten seconds for each file.
 
 ## [0.6.0-beta.1] - 2026-12-25
 
