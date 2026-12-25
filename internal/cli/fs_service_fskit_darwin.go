@@ -13,12 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/service"
 	"golang.org/x/sys/unix"
 )
 
@@ -57,6 +58,7 @@ var (
 const (
 	codexFoldFSKitHostProcessName   = "CodexFoldFSKit"
 	codexFoldFSKitModuleProcessName = "CodexFoldFSKitModule"
+	codexFoldMonitorProcessName     = "CodexFoldIncidentMonitor"
 	fsKitRegistrationWait           = 15 * time.Second
 	fsKitModuleShutdownWait         = 10 * time.Second
 	fsKitMenuBarLaunchWait          = 5 * time.Second
@@ -686,6 +688,9 @@ func ensureFSKitMenuBarResidency(ctx context.Context, appPath string) FSKitResid
 	if err := stopStaleFSKitMenuBarProcesses(ctx, launcher); err != nil {
 		return FSKitResidencyServiceOutcome{State: "unavailable", Detail: err.Error()}
 	}
+	if err := stopStaleFSKitIncidentMonitors(ctx); err != nil {
+		return FSKitResidencyServiceOutcome{State: "unavailable", Detail: err.Error()}
+	}
 	running, err := inspectFSKitMenuBarProcess(ctx, launcher)
 	if err != nil {
 		return FSKitResidencyServiceOutcome{State: "unavailable", Detail: err.Error()}
@@ -806,6 +811,29 @@ func staleFSKitMenuBarProcessIDs(ctx context.Context, launcher string) ([]int, e
 		}
 	}
 	return stale, nil
+}
+
+// stopStaleFSKitIncidentMonitors ends monitors that still run from a replaced
+// App. launchd keeps the monitor alive and starts it again from the new one.
+func stopStaleFSKitIncidentMonitors(ctx context.Context) error {
+	pids, err := listFSKitUserProcessIDs(ctx, codexFoldMonitorProcessName)
+	if err != nil {
+		return fmt.Errorf("inspect CodexFold incident monitor processes: %w", err)
+	}
+	for _, pid := range pids {
+		executable, err := inspectFSKitProcessExecutable(ctx, pid)
+		if err != nil {
+			return fmt.Errorf("inspect CodexFold incident monitor process %d: %w", pid, err)
+		}
+		if filepath.Base(executable) != codexFoldMonitorProcessName ||
+			!isStagedFSKitHostLauncher(filepath.Join(filepath.Dir(executable), codexFoldFSKitHostProcessName)) {
+			continue
+		}
+		if err := signalFSKitProcess(pid, unix.SIGTERM); err != nil && !errors.Is(err, unix.ESRCH) {
+			return fmt.Errorf("stop leftover CodexFold incident monitor process %d: %w", pid, err)
+		}
+	}
+	return nil
 }
 
 func isStagedFSKitHostLauncher(launcher string) bool {
@@ -1149,7 +1177,39 @@ func fsKitProcessExecutablePath(ctx context.Context, pid int) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	return filepath.Clean(path), nil
+	path = filepath.Clean(path)
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	// launchd starts the resident agents with a bare name, and ps shows only
+	// that name. The mapped executable still carries the path.
+	output, err = exec.CommandContext(
+		ctx,
+		"/usr/sbin/lsof",
+		"-nP",
+		"-p", strconv.Itoa(pid),
+		"-a",
+		"-d", "txt",
+		"-Fn",
+	).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return path, nil
+		}
+		return "", err
+	}
+	return mappedExecutablePath(string(output), path), nil
+}
+
+func mappedExecutablePath(lsofNames, name string) string {
+	for _, line := range strings.Split(lsofNames, "\n") {
+		mapped, ok := strings.CutPrefix(strings.TrimSpace(line), "n")
+		if ok && filepath.IsAbs(mapped) && filepath.Base(mapped) == name {
+			return filepath.Clean(mapped)
+		}
+	}
+	return name
 }
 
 func fsKitProcessCommandLine(ctx context.Context, pid int) (string, error) {
@@ -1225,7 +1285,14 @@ func stopCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string) erro
 	return nil
 }
 
-func reapIdleCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string) error {
+// reapIdleCodexFoldFSKitModuleProcesses ends idle module processes that were
+// running before the service started. fskitd serves a mount with two processes
+// of the current module, and one of them has no socket: ending that one makes
+// fskitd force the mount off.
+func reapIdleCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string, previous []int) error {
+	if len(previous) == 0 {
+		return nil
+	}
 	pids, err := fsKitModuleProcessIDs(ctx, appPath)
 	if err != nil {
 		return err
@@ -1244,7 +1311,9 @@ func reapIdleCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string) 
 			live++
 			continue
 		}
-		idle = append(idle, pid)
+		if slices.Contains(previous, pid) {
+			idle = append(idle, pid)
+		}
 	}
 	if live == 0 || len(idle) == 0 {
 		return nil

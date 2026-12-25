@@ -8,9 +8,9 @@ Codex 会把每段会话完整记成日志。同样的指令、同样的文件�
 
 ## 能省多少
 
-在维护者的 Mac 上，115.0 GB 的会话内容只占 32.6 GB 磁盘，少了 72%（2026 年 12 月 22 日）。
+在维护者的 Mac 上，已折叠的 3,111 段会话原本有 53.5 GB，存下来只要 15.3 GB，少了 71%。Codex 会话目录里的全部内容，连同还没折叠的文件和副本，一共 76.4 GB，实际占用 30.1 GB 磁盘。同一段会话即使还有一份压缩或归档的副本，也只算一次（2026 年 12 月 23 日）。
 
-Codex 自己会压缩闲置一周的会话。CodexFold 还能找出不同会话之间相同的内容，所以省得更多。同样 3,280 段闲置会话：
+Codex 自己会压缩闲置一周的会话。CodexFold 还能找出不同会话之间相同的内容，所以省得更多。同样 3,280 段闲置会话（2026 年 11 月 2 日测量）：
 
 | | 大小 |
 |---|---|
@@ -37,11 +37,15 @@ CodexFold 还是预览版。第一次使用前，请先备份 `~/.codex`。
 
 ### Linux
 
-需要 Go、FUSE3 和 systemd 用户会话。已在 Ubuntu 22.04 和 Debian 12 上测试。
+需要 systemd 用户会话和 FUSE3（`sudo apt install fuse3`）。已在 Ubuntu 22.04、24.04 和 26.04 上测试。
+
+从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 压缩包，把里面的 `codexfold` 放到一个固定的、在 `PATH` 里的文件夹，比如 `~/.local/bin`。
+
+也可以用 Go 自己编译：
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora：fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/samekind/codexfold/cmd/codexfold@main
+CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 关闭 Codex，然后运行：
@@ -56,7 +60,7 @@ codexfold fs namespace activate --apply
 需要 macOS 27 和 Xcode 27。苹果只允许付费的 Apple Developer Program 成员签名文件系统扩展，所以自己编译需要一个付费账号，并且已在 Xcode 里登录。
 
 ```bash
-git clone https://github.com/samekind/codexfold && cd codexfold
+git clone https://github.com/jstar0/codexfold && cd codexfold
 ./scripts/build-macos.sh
 ```
 
@@ -66,18 +70,20 @@ git clone https://github.com/samekind/codexfold && cd codexfold
 "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
 ```
 
-菜单栏里可以看到运行状态、已节省的空间和折叠设置。
+菜单栏里可以看到省下的空间和自动折叠的开关，有事要处理时也会在这里提醒。折叠设置、历史记录和运行状态在主窗口里。
 
 ### Windows
 
-需要 [WinFsp](https://winfsp.dev)、WebView2 运行时和 NTFS 磁盘。请按 [Windows 指南](docs/windows-preview.md)操作，里面也写了怎么恢复成普通文件夹。
+Windows 暂时没有挂载，可以用下面的命令行。
+
+第一个 Windows 预览版到 v0.5.0-beta.1 为止。如果你正在用它，请先用这个版本按[它的指南](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)恢复成普通文件夹，再安装更新的版本。
 
 ### 不挂载，只用命令行
 
 分析、折叠和还原命令在各个平台上都能直接处理普通文件。最新预览版提供了压缩包，也可以用 Go 安装：
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.3
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 用法见[命令行说明](docs/command-line.md)。
@@ -106,7 +112,7 @@ CodexFold 默认折叠 `sessions` 和 `archived_sessions`。如果 Codex 以后�
 
 - 各个平台都还是预览版。[平台状态](docs/platform-status.md)列出了哪些测过、哪些没测过。
 - macOS 还没有经过公证、可以直接下载的 App。
-- Windows 上完整的桌面流程、重启和断电还没有测试；Codex 已经压缩过的会话也不会折叠。
+- Windows 上只有命令行，没有挂载。
 - Codex App 的存储页面会跳过链接目录，所以启用期间它不统计会话占用的空间。
 
 ## 文档

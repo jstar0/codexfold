@@ -9,14 +9,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
 // The client owns its files: whatever it renames them to or writes in them,
 // they fold, read back and take later writes like any other. These cases stand
 // for format changes nobody has announced, so none of them may need code.
 func TestAnyFileFoldsWhateverItsNameOrContent(t *testing.T) {
+	needsMount(t)
 	random := rand.New(rand.NewPCG(1, 2))
 	binary := make([]byte, 300<<10)
 	for index := range binary {

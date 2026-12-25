@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/cdc"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/cdc"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type duplicateRecordFixture map[[sha256.Size]byte]struct{}
@@ -193,8 +193,8 @@ func TestFoldRejectsSourceMutationBeforeManifestCommit(t *testing.T) {
 	if gcErr != nil {
 		t.Fatalf("GC dry-run returned error: %v", gcErr)
 	}
-	if gc.OrphanCount == 0 {
-		t.Fatalf("expected pre-commit objects to be reported as orphans: %#v", gc)
+	if gc.OrphanCount != 0 {
+		t.Fatalf("a fold that stopped before its manifest left objects behind: %#v", gc)
 	}
 }
 

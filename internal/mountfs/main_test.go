@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // See internal/fold/main_test.go: fixtures here write a few hundred bytes, so

@@ -6,19 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/codexzstd"
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/nativezst"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -289,11 +292,16 @@ func (z *nativeZstFolder) pass(ctx context.Context) error {
 	// The largest files free the most space per pass.
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Info.Size() > candidates[j].Info.Size() })
 	deadline := time.Now().Add(nativeZstPassBudget)
+	var worked time.Time
 	var passErr error
 	for _, file := range candidates {
+		if !worked.IsZero() {
+			restAfterWork(work, time.Since(worked))
+		}
 		if time.Now().After(deadline) || restoreAllInProgress(z.store) {
 			break
 		}
+		worked = time.Now()
 		prepared, err := nativezst.Prepare(work, z.source, file.Path)
 		if err != nil {
 			if work.Err() != nil {
@@ -360,8 +368,18 @@ func (z *nativeZstFolder) pass(ctx context.Context) error {
 	return passErr
 }
 
+// restAfterWork keeps folding inside the service to about a third of one core.
+// It shares the process with file reads, so its priority cannot be lowered.
+func restAfterWork(ctx context.Context, worked time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(min(2*worked, 10*time.Second)):
+	}
+}
+
 // withNativeFootprint adds the native session tree to the storage figures, so
 // the saved percentage compares all session content with everything on disk.
+// A session in both places counts once; both copies count as disk space.
 func withNativeFootprint(nativeRoot string, scan func(context.Context, storage.Options) (storage.Inventory, error)) func(context.Context, storage.Options) (storage.Inventory, error) {
 	return func(ctx context.Context, options storage.Options) (storage.Inventory, error) {
 		inventory, err := scan(ctx, options)
@@ -372,10 +390,85 @@ func withNativeFootprint(nativeRoot string, scan func(context.Context, storage.O
 		if nativeErr != nil {
 			return inventory, nil
 		}
-		inventory.LogicalSessionBytes += native.Footprint.LogicalBytes
+		routes, routesErr := mountfs.ManagedNamespaceRoutes(options.StoreDir)
+		if routesErr != nil {
+			return inventory, nil
+		}
+		stored := make(map[string]int64, len(inventory.Sessions))
+		var unnamed int64
+		for _, session := range inventory.Sessions {
+			route, named := routes[session.ID]
+			if !named {
+				route = routeFromRolloutPath(session.SourcePath)
+			}
+			if route == "" {
+				unnamed += session.Bytes
+				continue
+			}
+			route = strings.TrimPrefix(route, "/")
+			stored[route] = max(stored[route], session.Bytes)
+		}
+		inventory.LogicalSessionBytes = unnamed + distinctSessionBytes(stored, native.Contents)
 		inventory.TotalPhysicalBytes += native.Footprint.PhysicalBytes
 		return inventory, nil
 	}
+}
+
+// distinctSessionBytes adds up the sessions in the store and in the native
+// tree, both by path, and counts a session with several copies once. There are
+// two ways a client leaves a copy behind:
+//   - It compresses a session and keeps the original, folded or not. The
+//     compressed file is named after the original plus an extension.
+//   - It moves a session to another served folder, as archiving does, and a
+//     copy stays. The same file name is then once in each folder. A name that
+//     one folder holds twice says nothing, so those files all count.
+//
+// The longest copy counts, since a session written to after it was copied
+// holds the older content as well. Names only pair up a statistic here; if a
+// pair is really two files, the report claims less than was saved, never more.
+func distinctSessionBytes(stored map[string]int64, native map[string]nativezst.Content) int64 {
+	longest := make(map[string]int64, len(stored)+len(native))
+	maps.Copy(longest, stored)
+	// The name each file has, or had before it was compressed.
+	fileNames := make(map[string]string, len(longest))
+	for name := range stored {
+		fileNames[name] = path.Base(name)
+	}
+	for name, content := range native {
+		fileName := path.Base(name)
+		if content.Compressed {
+			original := strings.TrimSuffix(name, path.Ext(name))
+			fileName = path.Base(original)
+			_, folded := stored[original]
+			beside, exists := native[original]
+			if folded || exists && !beside.Compressed {
+				name = original
+			}
+		}
+		longest[name] = max(longest[name], content.Bytes)
+		fileNames[name] = fileName
+	}
+	copies := make(map[string][]string, len(longest))
+	for name, fileName := range fileNames {
+		copies[fileName] = append(copies[fileName], name)
+	}
+	var total int64
+	for _, names := range copies {
+		folders := make(map[string]struct{}, len(names))
+		var sum, largest int64
+		for _, name := range names {
+			folder, _, _ := strings.Cut(name, "/")
+			folders[folder] = struct{}{}
+			sum += longest[name]
+			largest = max(largest, longest[name])
+		}
+		if len(folders) == len(names) {
+			total += largest
+		} else {
+			total += sum
+		}
+	}
+	return total
 }
 
 type FSNativeZstStatus struct {

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/buildid"
 )
 
 const (

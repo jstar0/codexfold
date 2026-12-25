@@ -1,17 +1,14 @@
 package sessionns
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/nsroots"
 
 	_ "modernc.org/sqlite"
 )
@@ -26,9 +23,6 @@ const retiredMountFile = ".codexfold-retired-mount"
 // linkRetiredMount leaves <mount>/<root> pointing at <home>/<root>, and a note
 // that it did. The mount must be gone.
 func linkRetiredMount(options Options) error {
-	if driveRoot(options.Mount) {
-		return rewriteDrivePaths(options)
-	}
 	info, err := os.Lstat(options.Mount)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(options.Mount, 0o700); err != nil {
@@ -51,7 +45,7 @@ func linkRetiredMount(options Options) error {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := createNamespaceLink(filepath.Join(options.Home, name), link); err != nil {
+		if err := os.Symlink(filepath.Join(options.Home, name), link); err != nil {
 			return fmt.Errorf("keep mount path %s usable: %w", link, err)
 		}
 	}
@@ -87,7 +81,7 @@ func UnlinkRetiredMount(home string) error {
 		if err != nil {
 			return err
 		}
-		if !isNamespaceLink(info) {
+		if info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 		if target, err := os.Readlink(link); err != nil || filepath.Clean(target) != filepath.Join(filepath.Clean(home), name) {
@@ -98,11 +92,6 @@ func UnlinkRetiredMount(home string) error {
 		}
 	}
 	return os.Remove(note)
-}
-
-func driveRoot(mount string) bool {
-	mount = filepath.Clean(mount)
-	return runtime.GOOS == "windows" && len(mount) == 3 && filepath.Dir(mount) == mount
 }
 
 const legacyTriggerPrefix = "codexfold_normalize_rollout_path_"
@@ -158,37 +147,4 @@ func openCodexDatabase(home string) (*sql.DB, error) {
 		return nil, errors.Join(err, database.Close())
 	}
 	return database, nil
-}
-
-// rewriteDrivePaths is linkRetiredMount for a Windows drive, which leaves
-// nothing behind that could hold a link. It runs once, when the user turns
-// CodexFold off, and does nothing if the table is not the one it knows.
-func rewriteDrivePaths(options Options) error {
-	database, err := openCodexDatabase(options.Home)
-	if database == nil || err != nil {
-		return err
-	}
-	defer database.Close()
-	var known int
-	if err := database.QueryRow(`select count(*) from pragma_table_info('threads') where name = 'rollout_path'`).Scan(&known); err != nil || known == 0 {
-		return err
-	}
-	mount := filepath.Clean(options.Mount)
-	unc := mountfs.WindowsUNCPath(options.Home, options.Mount)
-	transaction, err := database.BeginTx(context.Background(), nil)
-	if err != nil {
-		return err
-	}
-	defer transaction.Rollback()
-	for _, prefix := range []string{mount, `\\?\` + mount, unc, `\\?\UNC\` + strings.TrimPrefix(unc, `\\`)} {
-		for _, name := range nsroots.Names() {
-			from := filepath.Join(prefix, name) + string(filepath.Separator)
-			to := filepath.Join(options.Home, name) + string(filepath.Separator)
-			if _, err := transaction.Exec(`update threads set rollout_path = ? || substr(rollout_path, length(?) + 1)
-				where lower(substr(rollout_path, 1, length(?))) = lower(?)`, to, from, from, from); err != nil {
-				return fmt.Errorf("point Codex at its plain directories: %w", err)
-			}
-		}
-	}
-	return transaction.Commit()
 }

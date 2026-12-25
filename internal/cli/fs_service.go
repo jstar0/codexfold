@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samekind/codexfold/internal/buildid"
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/nsroots"
-	"github.com/samekind/codexfold/internal/service"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
 )
 
@@ -119,7 +119,6 @@ func newFSServiceCommand() *cobra.Command {
 	command.AddCommand(newFSServiceUpdateBinaryCommand())
 	addLiveDaemonUpdateCommand(command)
 	command.AddCommand(newFSServiceUpdatePreflightCommand())
-	addPlatformServiceCommands(command)
 	return command
 }
 
@@ -209,29 +208,15 @@ func newFSServiceUpdateBinaryCommand() *cobra.Command {
 					}
 					return errors.Join(fmt.Errorf("promote filesystem service binary: %w", err), rollbackErr, cleanupErr, restartErr)
 				}
-				restoreEngineBinding := func() error { return nil }
-				if platform == service.PlatformWindows {
-					restoreEngineBinding, err = service.PrepareWindowsCoreOfflineUpdate(target)
-					if err != nil {
-						rollbackErr := update.Rollback()
-						var restartErr error
-						if rollbackErr == nil {
-							restartErr = startPlatformService(command.Context(), platform, definition, mount)
-							_ = update.Commit()
-						}
-						return errors.Join(err, rollbackErr, restartErr)
-					}
-				}
 				if err := startPlatformService(command.Context(), platform, definition, mount); err != nil {
 					_ = stopPlatformService(command.Context(), platform, definition)
-					bindingErr := restoreEngineBinding()
 					rollbackErr := update.Rollback()
 					var restartErr error
-					if rollbackErr == nil && bindingErr == nil {
+					if rollbackErr == nil {
 						restartErr = startPlatformService(command.Context(), platform, definition, mount)
 						_ = update.Commit()
 					}
-					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), bindingErr, rollbackErr, restartErr)
+					return errors.Join(fmt.Errorf("start verified filesystem service binary: %w", err), rollbackErr, restartErr)
 				}
 				if err := update.Commit(); err != nil {
 					return fmt.Errorf("remove filesystem binary rollback artifact: %w", err)
@@ -515,9 +500,15 @@ func newFSServiceInstallCommand() *cobra.Command {
 					}
 				}
 			}
+			var previousModules []int
+			if apply && frontend == "native-fskit" {
+				if previousModules, err = fsKitModuleProcessIDs(command.Context(), fskitAppPath); err != nil {
+					return err
+				}
+			}
 			if apply {
 				restartPreviousService = restartPreviousService || hadExistingDefinition
-				if err := installPlatformService(command.Context(), platform, plist, binary, mount); err != nil {
+				if err := startPlatformService(command.Context(), platform, plist, mount); err != nil {
 					return err
 				}
 			}
@@ -537,7 +528,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 				return cleanupErr
 			}
 			if apply && frontend == "native-fskit" {
-				if err := reapIdleCodexFoldFSKitModuleProcesses(command.Context(), fskitAppPath); err != nil {
+				if err := reapIdleCodexFoldFSKitModuleProcesses(command.Context(), fskitAppPath, previousModules); err != nil {
 					return err
 				}
 			}
@@ -855,219 +846,43 @@ func newFSServiceStatusCommand() *cobra.Command {
 	return command
 }
 
-func installPlatformService(ctx context.Context, platform service.Platform, definitionPath string, binaryPath string, mountPoint string) error {
-	label, err := service.DefinitionLabel(platform, definitionPath)
-	if err != nil {
-		return err
+func serviceAdapter(platform service.Platform) (service.Adapter, error) {
+	switch platform {
+	case service.PlatformLaunchd:
+		return launchdAdapter{}, nil
+	case service.PlatformSystemd:
+		return service.SystemdAdapter{}, nil
+	case service.PlatformWindows:
+		return service.WindowsAdapter{}, nil
+	default:
+		return nil, errors.New("unknown service platform")
 	}
-	if platform == service.PlatformWindows {
-		manager := service.WindowsManager{}
-		_ = manager.Stop(ctx, label)
-		if err := manager.Install(ctx, label, binaryPath, definitionPath); err != nil {
-			return err
-		}
-	}
-	return startPlatformService(ctx, platform, definitionPath, mountPoint)
 }
 
 func startPlatformService(ctx context.Context, platform service.Platform, definitionPath string, mountPoint string) error {
-	frontend, err := service.DefinitionFrontend(platform, definitionPath)
+	adapter, err := serviceAdapter(platform)
 	if err != nil {
 		return err
 	}
-	label, err := service.DefinitionLabel(platform, definitionPath)
-	if err != nil {
-		return err
-	}
-	switch platform {
-	case service.PlatformLaunchd:
-		manager := service.Manager{}
-		if frontend == "native-fskit" {
-			supervisorLabel := nativeFSKitSupervisorLabel(label)
-			supervisorDefinition := nativeFSKitSupervisorDefinitionPath(definitionPath)
-			_ = manager.Bootout(ctx, supervisorDefinition)
-			_ = manager.Bootout(ctx, definitionPath)
-			if err := manager.Enable(ctx, label); err != nil {
-				return err
-			}
-			if err := manager.Enable(ctx, supervisorLabel); err != nil {
-				return err
-			}
-			if err := manager.Bootstrap(ctx, definitionPath); err != nil {
-				return err
-			}
-			if err := manager.Kickstart(ctx, label); err != nil {
-				_ = manager.Bootout(ctx, definitionPath)
-				return err
-			}
-			if err := manager.Bootstrap(ctx, supervisorDefinition); err != nil {
-				_ = manager.Bootout(ctx, definitionPath)
-				return err
-			}
-			if err := manager.Kickstart(ctx, supervisorLabel); err != nil {
-				_ = manager.Bootout(ctx, supervisorDefinition)
-				_ = manager.Bootout(ctx, definitionPath)
-				return err
-			}
-			// By now the supervisor has mounted. Stopping the jobs alone leaves
-			// that mount behind with no backend, and every read in it fails;
-			// a failed start reclaims it exactly as an explicit stop does.
-			if err := waitLaunchdNativeFSKitHealthy(ctx, manager, label, definitionPath, mountPoint, nativeFSKitStartupTimeout); err != nil {
-				return errors.Join(err, stopPlatformService(ctx, service.PlatformLaunchd, definitionPath))
-			}
-			if err := verifyServiceBuild(service.PlatformLaunchd, definitionPath, mountPoint); err != nil {
-				return errors.Join(err, stopPlatformService(ctx, service.PlatformLaunchd, definitionPath))
-			}
-			return nil
-		}
-		_ = manager.Bootout(ctx, definitionPath)
-		if err := manager.Enable(ctx, label); err != nil {
-			return err
-		}
-		if err := manager.Bootstrap(ctx, definitionPath); err != nil {
-			return err
-		}
-		if err := manager.Kickstart(ctx, label); err != nil {
-			_ = manager.Bootout(ctx, definitionPath)
-			return err
-		}
-		if _, err := manager.WaitHealthy(ctx, label, mountPoint, 15*time.Second); err != nil {
-			_ = manager.Bootout(ctx, definitionPath)
-			return err
-		}
-		if err := verifyServiceBuild(service.PlatformLaunchd, definitionPath, mountPoint); err != nil {
-			_ = manager.Bootout(ctx, definitionPath)
-			return err
-		}
-		return nil
-	case service.PlatformSystemd:
-		unit, err := systemdServiceUnit(definitionPath, label)
-		if err != nil {
-			return err
-		}
-		manager := service.SystemdManager{}
-		_ = manager.Stop(ctx, unit)
-		if err := manager.Start(ctx, unit); err != nil {
-			return err
-		}
-		if _, err := manager.WaitHealthy(ctx, unit, mountPoint, 15*time.Second); err != nil {
-			_ = manager.Stop(ctx, unit)
-			return err
-		}
-		if err := verifyServiceBuild(service.PlatformSystemd, definitionPath, mountPoint); err != nil {
-			_ = manager.Stop(ctx, unit)
-			return err
-		}
-		return nil
-	case service.PlatformWindows:
-		manager := service.WindowsManager{}
-		_ = manager.Stop(ctx, label)
-		if err := manager.Start(ctx, label); err != nil {
-			return err
-		}
-		// Canonical startup validates the retained native history before
-		// publishing the mount. A complete multi-gigabyte home can exceed
-		// the short timeout used for the original engine-only preview.
-		if _, err := manager.WaitHealthy(ctx, label, mountPoint, 5*time.Minute); err != nil {
-			_ = manager.Stop(ctx, label)
-			return err
-		}
-		if err := verifyServiceBuild(service.PlatformWindows, definitionPath, mountPoint); err != nil {
-			_ = manager.Stop(ctx, label)
-			return err
-		}
-		return nil
-	default:
-		return errors.New("unknown service platform")
-	}
+	return adapter.Start(ctx, definitionPath, mountPoint)
 }
 
 func stopPlatformService(ctx context.Context, platform service.Platform, definitionPath string) error {
-	frontend, err := service.DefinitionFrontend(platform, definitionPath)
+	adapter, err := serviceAdapter(platform)
 	if err != nil {
 		return err
 	}
-	label, err := service.DefinitionLabel(platform, definitionPath)
-	if err != nil {
-		return err
-	}
-	switch platform {
-	case service.PlatformLaunchd:
-		if frontend == "native-fskit" {
-			manager := service.Manager{}
-			supervisorErr := manager.Bootout(ctx, nativeFSKitSupervisorDefinitionPath(definitionPath))
-			daemonErr := manager.Bootout(ctx, definitionPath)
-			// The supervisor preserves the owned mount on shutdown so a restart
-			// keeps the session path present. An explicit stop reclaims that
-			// mount here, otherwise the path would stay occupied by a dead
-			// backend. Only unmount when CodexFold still owns it.
-			var reclaimErr error
-			if mountPoint, mountErr := service.DefinitionMountPoint(platform, definitionPath); mountErr == nil && mountPoint != "" {
-				reclaimErr = reclaimNativeFSKitMount(ctx, definitionPath, mountPoint)
-			}
-			return errors.Join(supervisorErr, daemonErr, reclaimErr)
-		}
-		return (service.Manager{}).Bootout(ctx, definitionPath)
-	case service.PlatformSystemd:
-		unit, err := systemdServiceUnit(definitionPath, label)
-		if err != nil {
-			return err
-		}
-		return (service.SystemdManager{}).Stop(ctx, unit)
-	case service.PlatformWindows:
-		return (service.WindowsManager{}).Stop(ctx, label)
-	default:
-		return errors.New("unknown service platform")
-	}
-}
-
-func verifyServiceBuild(platform service.Platform, definitionPath string, mountPoint string) error {
-	status := service.InspectBuild(platform, definitionPath, mountPoint)
-	if !status.Healthy {
-		return fmt.Errorf("filesystem service build verification failed: %s", status.Error)
-	}
-	return nil
+	return adapter.Stop(ctx, definitionPath)
 }
 
 func platformServiceStatus(ctx context.Context, platform service.Platform, mountPoint string, definitionPath string) (service.Status, error) {
-	frontend, err := service.DefinitionFrontend(platform, definitionPath)
+	adapter, err := serviceAdapter(platform)
 	if err != nil {
 		return service.Status{}, err
 	}
-	label, err := service.DefinitionLabel(platform, definitionPath)
+	status, err := adapter.Status(ctx, definitionPath, mountPoint)
 	if err != nil {
 		return service.Status{}, err
-	}
-	var status service.Status
-	switch platform {
-	case service.PlatformLaunchd:
-		manager := service.Manager{}
-		status = manager.Status(ctx, label, mountPoint)
-		if frontend == "native-fskit" {
-			lockPaths, err := nativeFSKitLaunchdLockPaths(definitionPath)
-			if err != nil {
-				return service.Status{}, err
-			}
-			status = validateLaunchdChildProcess(status, lockPaths.daemon, "daemon")
-			supervisor := validateLaunchdChildProcess(
-				manager.Status(ctx, nativeFSKitSupervisorLabel(label), mountPoint),
-				lockPaths.supervisor,
-				"supervisor",
-			)
-			status.SupervisorRunning = supervisor.DaemonRunning
-			status.SupervisorPID = supervisor.DaemonPID
-			status.SupervisorError = supervisor.DaemonError
-		}
-	case service.PlatformSystemd:
-		unit, err := service.SystemdUnitName(label)
-		if err != nil {
-			return service.Status{}, err
-		}
-		status = (service.SystemdManager{}).Status(ctx, unit, mountPoint)
-	case service.PlatformWindows:
-		status = (service.WindowsManager{}).Status(ctx, label, mountPoint)
-	default:
-		return service.Status{}, errors.New("unknown service platform")
 	}
 	status.Build = service.InspectBuild(platform, definitionPath, mountPoint)
 	return status, nil
@@ -1173,17 +988,6 @@ func errorText(err error) string {
 		return ""
 	}
 	return err.Error()
-}
-
-func systemdServiceUnit(definitionPath string, label string) (string, error) {
-	unit, err := service.SystemdUnitName(label)
-	if err != nil {
-		return "", err
-	}
-	if filepath.Base(definitionPath) != unit {
-		return "", fmt.Errorf("systemd definition filename must be %s", unit)
-	}
-	return unit, nil
 }
 
 func newFSServiceUpdatePreflightCommand() *cobra.Command {
@@ -1927,17 +1731,6 @@ func resolveServicePaths(codexHome, storeDir, mountPoint, binaryPath, plistPath,
 	return home, store, mount, binary, plist, logs, nil
 }
 
-func resolvePlistPath(explicit string) (string, error) {
-	if explicit != "" {
-		return filepath.Abs(explicit)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, "Library", "LaunchAgents", serviceLabel+".plist"), nil
-}
-
 func nativeFSKitSupervisorDefinitionPath(definitionPath string) string {
 	definitionPath = filepath.Clean(definitionPath)
 	extension := filepath.Ext(definitionPath)
@@ -1960,32 +1753,11 @@ func resolveServiceDefinitionPath(explicit string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switch platform {
-	case service.PlatformLaunchd:
-		return resolvePlistPath("")
-	case service.PlatformSystemd:
-		configHome := os.Getenv("XDG_CONFIG_HOME")
-		if !filepath.IsAbs(configHome) {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return "", err
-			}
-			configHome = filepath.Join(home, ".config")
-		}
-		unit, err := service.SystemdUnitName(serviceLabel)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(configHome, "systemd", "user", unit), nil
-	case service.PlatformWindows:
-		programData := os.Getenv("ProgramData")
-		if programData == "" {
-			return "", errors.New("ProgramData is not set")
-		}
-		return filepath.Join(programData, "CodexFold", "service.json"), nil
-	default:
-		return "", errors.New("unknown service platform")
+	adapter, err := serviceAdapter(platform)
+	if err != nil {
+		return "", err
 	}
+	return adapter.DefinitionPath(serviceLabel)
 }
 
 func resolveServiceDefinitionPathForLabel(explicit, label string) (string, error) {
@@ -2006,9 +1778,5 @@ func resolveServiceDefinitionPathForLabel(explicit, label string) (string, error
 	if strings.HasSuffix(label, ".") {
 		return "", errors.New("custom service label is not safe for a LaunchAgent path")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), nil
+	return launchdAdapter{}.DefinitionPath(label)
 }

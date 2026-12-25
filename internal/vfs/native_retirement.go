@@ -12,9 +12,10 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/dirsync"
 )
 
 const (
@@ -78,7 +79,9 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 	if filepath.Clean(snapshot.Path) != filepath.Clean(expectedSnapshot) {
 		return NativeRetirementProof{}, errors.New("only the managed canonical snapshot can be retired")
 	}
-	if visible.Path == "" || visible.Bytes < s.state.BaseBytes || len(visible.SHA256) != 64 {
+	// Only the folded part and what was appended to it cannot be shorter than
+	// the folded part. A complete copy can, once the file has been truncated.
+	if visible.Path == "" || (s.state.BackingPath == "" && visible.Bytes < s.state.BaseBytes) || len(visible.SHA256) != 64 {
 		return NativeRetirementProof{}, errors.New("verified current materialization is required")
 	}
 	if s.state.Generation == ^uint64(0) {
@@ -111,6 +114,54 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 		return proof, err
 	}
 	return proof, nil
+}
+
+// RemoveStaleNativeRetirementFiles removes the working files that a retirement
+// left in directory when it was cut off. The caller holds the session's writer
+// lease, as every retirement does, so none of them is still in use.
+func RemoveStaleNativeRetirementFiles(directory string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	removed := false
+	for _, entry := range entries {
+		if !nativeRetirementWorkingFile(entry.Name()) {
+			continue
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("native retirement working file has an unsafe type: %s", entry.Name())
+		}
+		if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
+			return err
+		}
+		removed = true
+	}
+	if !removed {
+		return nil
+	}
+	return syncStateDirectory(directory)
+}
+
+// NativeRetirementProofPath is where a retirement writes the complete file to
+// prove that it can be rebuilt.
+func NativeRetirementProofPath(directory string) string {
+	return filepath.Join(directory, fmt.Sprintf(".native-retirement-proof-%d.jsonl", time.Now().UnixNano()))
+}
+
+func nativeRetirementWorkingFile(name string) bool {
+	for _, form := range [][2]string{
+		{".native-retirement-proof-", ".jsonl"}, {".native-retirement-", ".tmp"}, {".materialize-", ".tmp"},
+	} {
+		number, ok := strings.CutPrefix(name, form[0])
+		if !ok {
+			continue
+		}
+		if number, ok = strings.CutSuffix(number, form[1]); ok && number != "" && strings.Trim(number, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // refreshNativeRetirementLocked absorbs the one external state transition that

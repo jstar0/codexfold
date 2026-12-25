@@ -1,4 +1,4 @@
-//go:build !darwin && !linux && !windows
+//go:build !darwin && !linux
 
 package cli
 
@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/samekind/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codex"
 )
 
 func detectEnrollmentWriters(context.Context, []codex.Session) (map[string]bool, error) {

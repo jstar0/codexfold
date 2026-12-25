@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func addLiveDaemonUpdateCommand(parent *cobra.Command) { addWindowsLiveDaemonUpdateCommand(parent) }
+func addLiveDaemonUpdateCommand(*cobra.Command) {}
 
 func prepareFSKitAppPlatform(context.Context, string, string, bool) (fsKitAppTransaction, error) {
 	return nil, errors.New("native FSKit app installation is available only on macOS")
@@ -23,7 +23,11 @@ func reclaimNativeFSKitMount(context.Context, string, string) error {
 	return nil
 }
 
-func reapIdleCodexFoldFSKitModuleProcesses(context.Context, string) error {
+func fsKitModuleProcessIDs(context.Context, string) ([]int, error) {
+	return nil, nil
+}
+
+func reapIdleCodexFoldFSKitModuleProcesses(context.Context, string, []int) error {
 	return nil
 }
 

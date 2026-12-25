@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 	"golang.org/x/sys/unix"
 )
 
@@ -180,6 +180,12 @@ func (*nativeFSKitOperations) Unmount(ctx context.Context, mountPoint string, fo
 	}
 	output, err := exec.CommandContext(ctx, "/sbin/umount", arguments...).CombinedOutput()
 	if err != nil {
+		// macOS detaches the volume itself once its extension exits, and a
+		// graceful umount can finish just as its deadline expires. The mount
+		// table decides whether the mount is gone, not the command's result.
+		if state, stateErr := lookupNativeFSKitMountState(mountPoint); stateErr == nil && !state.Mounted {
+			return nil
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}

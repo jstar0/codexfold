@@ -1,8 +1,8 @@
 # CodexFold
 
-[![CI](https://github.com/samekind/codexfold/actions/workflows/ci.yml/badge.svg)](https://github.com/samekind/codexfold/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/samekind/codexfold?include_prereleases)](https://github.com/samekind/codexfold/releases)
-[![License](https://img.shields.io/github/license/samekind/codexfold)](LICENSE)
+[![CI](https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg)](https://github.com/jstar0/codexfold/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases)](https://github.com/jstar0/codexfold/releases)
+[![License](https://img.shields.io/github/license/jstar0/codexfold)](LICENSE)
 
 English · [简体中文](README.zh-CN.md)
 
@@ -12,9 +12,9 @@ Codex keeps every session as a log, and the same instructions, files and tool ou
 
 ## What it saves
 
-On the maintainer's Mac, 115.0 GB of session content takes 32.6 GB of disk, 72% less (December 22, 2026).
+On the maintainer's Mac, CodexFold stores the 3,111 sessions it has folded in 15.3 GB instead of 53.5 GB, 71% less. Everything in Codex's session folders, including files and copies that are not folded, comes to 76.4 GB and takes 30.1 GB of disk. Each session is counted once, even where Codex keeps a compressed or archived copy as well (December 23, 2026).
 
-Codex already compresses sessions that have been idle for a week. CodexFold goes further because it also finds what different sessions have in common. For the same 3,280 idle sessions:
+Codex already compresses sessions that have been idle for a week. CodexFold goes further because it also finds what different sessions have in common. For the same 3,280 idle sessions (November 2, 2026):
 
 | | Size |
 |---|---|
@@ -41,11 +41,15 @@ CodexFold is a preview. Keep a backup of `~/.codex` when you try it for the firs
 
 ### Linux
 
-Needs Go, FUSE3 and a systemd user session. Tested on Ubuntu 22.04 and Debian 12.
+Needs a systemd user session and FUSE3 (`sudo apt install fuse3`). Tested on Ubuntu 22.04, 24.04 and 26.04.
+
+Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` in a folder where it can stay and that is on your `PATH`, such as `~/.local/bin`.
+
+Or build it with Go:
 
 ```bash
 sudo apt install fuse3 libfuse3-dev gcc    # Fedora: fuse3 fuse3-devel gcc
-CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/samekind/codexfold/cmd/codexfold@main
+CGO_ENABLED=1 go install -tags "fuse fuse3" github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 Close Codex, then:
@@ -60,7 +64,7 @@ codexfold fs namespace activate --apply
 Needs macOS 27 and Xcode 27. Apple only lets members of the paid Apple Developer Program sign a filesystem extension, so building it yourself needs a paid account that Xcode is signed in to.
 
 ```bash
-git clone https://github.com/samekind/codexfold && cd codexfold
+git clone https://github.com/jstar0/codexfold && cd codexfold
 ./scripts/build-macos.sh
 ```
 
@@ -70,18 +74,20 @@ The script prints the install command. Run it. If macOS asks, turn on CodexFold 
 "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
 ```
 
-The menu bar shows the state of the service, the space saved, and the folding settings.
+The menu bar shows the space saved, a switch for automatic folding, and anything that needs your attention. The main window has the folding settings, the history and the state of the service.
 
 ### Windows
 
-Needs [WinFsp](https://winfsp.dev), the WebView2 runtime and an NTFS drive. Follow the [Windows guide](docs/windows-preview.md); it also covers going back to ordinary folders.
+Windows has no mount for now. The commands below work on it.
+
+The first Windows preview ended with v0.5.0-beta.1. If you use it, go back to ordinary folders with that version, as [its guide](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md) describes, before you install a newer one.
 
 ### Without the mount
 
 The analysis, fold and restore commands work on ordinary files on every platform. The latest prerelease has archives, or install it with Go:
 
 ```bash
-go install github.com/samekind/codexfold/cmd/codexfold@v0.4.0-beta.3
+go install github.com/jstar0/codexfold/cmd/codexfold@main
 ```
 
 See [using CodexFold without the mount](docs/command-line.md).
@@ -110,7 +116,7 @@ CodexFold folds `sessions` and `archived_sessions`. If Codex starts using other 
 
 - It is a preview on every platform. [Platform status](docs/platform-status.md) lists what has and has not been tested.
 - There is no notarized macOS download yet.
-- On Windows, the full desktop flow, reboots and power loss are untested, and sessions Codex has already compressed are not folded.
+- Windows has the commands only, no mount.
 - The Codex app's storage page skips linked folders, so it does not count sessions while CodexFold is on.
 
 ## Documentation

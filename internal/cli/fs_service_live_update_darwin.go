@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/buildid"
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/mountid"
-	"github.com/samekind/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/service"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/unix"
 )

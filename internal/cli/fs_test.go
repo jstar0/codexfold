@@ -18,16 +18,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/compat"
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/fsctl"
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/compat"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fsctl"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 type cliRejectingChecker struct {
@@ -305,6 +305,7 @@ func TestFSNamespaceDeactivateRejectsManagedSessions(t *testing.T) {
 }
 
 func TestCanonicalMountRouteMirrorsCodexSessionNamespace(t *testing.T) {
+	needsMount(t)
 	home := filepath.Join(string(filepath.Separator), "tmp", "codex-home")
 	mount := filepath.Join(string(filepath.Separator), "tmp", "codex-fold")
 	route := filepath.Join(home, "archived_sessions", "rollout-session.jsonl")
@@ -432,6 +433,7 @@ func TestManagedReloadDelayStaysFastUntilRecoveryDeadline(t *testing.T) {
 }
 
 func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *testing.T) {
+	needsMount(t)
 	_, store, nativePath := fsFixture(t, true)
 	manifest, err := fold.LoadManifestPath(fold.ManifestPath(store, "session"))
 	if err != nil {
@@ -606,6 +608,7 @@ func TestCanonicalFSServeRequiresAbsoluteNativeRoot(t *testing.T) {
 }
 
 func TestFSServiceInstallIsDryRunByDefaultAndApplyRequiresFuseBuild(t *testing.T) {
+	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	plistPath := filepath.Join(home, "LaunchAgents", "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -802,6 +805,7 @@ func TestFSServiceInstallCustomLabelUsesCustomDefinitionPath(t *testing.T) {
 }
 
 func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
+	needsMount(t)
 	home := t.TempDir()
 	definition := filepath.Join(home, "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -822,6 +826,7 @@ func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingManagedRoute(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -1122,6 +1127,14 @@ func TestFSEnrollmentApplyBatchesDaemonFoldsBeforeOnePackBuild(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
+	oldHealthProbe := enrollmentStorageHealthProbe
+	enrollmentStorageHealthProbe = func(context.Context, string) error {
+		if len(events) != 0 {
+			events = append(events, "health probe")
+		}
+		return nil
+	}
+	t.Cleanup(func() { enrollmentStorageHealthProbe = oldHealthProbe })
 	oldGC := runEnrollmentStorageGC
 	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
 		return storage.StorageGCResult{}, nil
@@ -1137,7 +1150,7 @@ func TestFSEnrollmentApplyBatchesDaemonFoldsBeforeOnePackBuild(t *testing.T) {
 	}
 	if len(events) < 5 || events[0] != "enroll" || events[1] != "enroll" ||
 		!strings.HasPrefix(events[2], "pack build") || !strings.HasPrefix(events[3], "pack doctor") ||
-		!strings.HasPrefix(events[4], "doctor") {
+		events[4] != "health probe" {
 		t.Fatalf("batch enrollment order = %#v", events)
 	}
 	packBuilds := 0
@@ -2085,6 +2098,7 @@ func TestCompatibilityCanaryRequiresIsolatedCanonicalHomeAndSkippedClients(t *te
 }
 
 func TestFSStatusDoesNotClaimTransparentReadiness(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
 	root := NewRootCommand()
 	var output bytes.Buffer
 	root.SetOut(&output)
@@ -2103,6 +2117,7 @@ func TestFSStatusDoesNotClaimTransparentReadiness(t *testing.T) {
 }
 
 func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
+	needsMount(t)
 	_, storeDir, _ := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
 	root := NewRootCommand()
@@ -2120,6 +2135,7 @@ func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
 }
 
 func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -2153,6 +2169,7 @@ func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing
 }
 
 func TestFSMigrateCanonicalKeepsCodexRouteAndHidesRetainedSnapshot(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2633,6 +2650,7 @@ func interruptedCanonicalMigrationFixture(t *testing.T) interruptedCanonicalFixt
 }
 
 func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2731,6 +2749,7 @@ func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
 }
 
 func TestFSRollbackUsesLatestVisibleBytesAfterVirtualAppend(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -3792,6 +3811,7 @@ func TestFSRollbackCanonicalRetiresHiddenSnapshot(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingNativeFallback(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -4360,6 +4380,7 @@ func TestFSBenchmarkUsesManagedVisibleBytesAfterAppendAndCompact(t *testing.T) {
 }
 
 func TestFSDoctorUsesExplicitServiceDefinition(t *testing.T) {
+	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	definition := filepath.Join(t.TempDir(), "isolated-service-definition")
 	root := NewRootCommand()
@@ -4563,11 +4584,15 @@ func TestStorageStatusReporterWaitsForStartupMaintenanceAndStopsWithService(t *t
 	startupDone := make(chan struct{})
 	refresh := make(chan struct{}, 1)
 	published := make(chan fskitstatus.Snapshot, 2)
+	statusPath := filepath.Join(t.TempDir(), "storage.json")
+	if err := os.WriteFile(statusPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := startStorageStatusReporter(
 		ctx,
 		io.Discard,
 		"store",
-		"/status/storage.json",
+		statusPath,
 		time.Hour,
 		startupDone,
 		refresh,
@@ -4606,6 +4631,28 @@ func TestStorageStatusReporterWaitsForStartupMaintenanceAndStopsWithService(t *t
 	case <-time.After(time.Second):
 		t.Fatal("storage status reporter did not stop with its service")
 	}
+}
+
+func TestStorageStatusReporterHasNumbersAtOnceOnANewInstallation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	published := make(chan fskitstatus.Snapshot, 1)
+	done := startStorageStatusReporter(
+		ctx, io.Discard, "store", filepath.Join(t.TempDir(), "storage.json"), time.Hour, make(chan struct{}), nil,
+		func(context.Context, storage.Options) (storage.Inventory, error) {
+			return storage.Inventory{LogicalSessionBytes: 100, TotalPhysicalBytes: 25}, nil
+		},
+		func(_ string, snapshot fskitstatus.Snapshot) error {
+			published <- snapshot
+			return nil
+		},
+	)
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("a new installation has no numbers to show")
+	}
+	cancel()
+	<-done
 }
 
 func TestStartStorageMaintenanceReportsCandidatesWithoutExactDeletionProof(t *testing.T) {

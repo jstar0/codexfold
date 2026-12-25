@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
-	"github.com/samekind/codexfold/internal/mountid"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 func TestNativeRequestHealthOnlyAlertsForUnfinishedAccess(t *testing.T) {

@@ -8,10 +8,9 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 type nativeRetirementBatchKey struct{}
@@ -121,16 +120,12 @@ func (b *nativeRetirementBatch) open(ctx context.Context, store string, state vf
 			b.initialError = err
 			return nil, nil, err
 		}
-		report, err := pack.Doctor(ctx, store)
+		report, err := pack.ProveCurrent(ctx, store)
 		if err == nil && (report.ManifestCount == 0 || report.IssueCount != 0 || report.VerifiedManifestCount != report.ManifestCount) {
 			err = errors.New("batch pack-only recovery proof is incomplete")
 		}
 		if err == nil {
-			folded, e := fold.DoctorWithOptions(ctx, store, fold.DoctorOptions{Reader: resolver})
-			err = e
-			if err == nil && (folded.IssueCount != 0 || folded.ManifestCount != report.ManifestCount || folded.VerifiedManifestCount != folded.ManifestCount) {
-				err = errors.New("batch fold pack-only proof is incomplete")
-			}
+			err = requireEnrollmentStorageHealth(ctx, store)
 		}
 		if err != nil {
 			resolver.Close()

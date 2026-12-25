@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
-	"github.com/samekind/codexfold/internal/nativezst"
-	"github.com/samekind/codexfold/internal/nsroots"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 var (
@@ -1176,7 +1176,7 @@ func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
 		}
 		// Every write arrives with its offset, so the descriptor must honour
 		// it: O_APPEND would send a resent page to the end of the file.
-		native, err := openNativeBacking(nativePath, flags&^os.O_APPEND, 0o600)
+		native, err := os.OpenFile(nativePath, flags&^os.O_APPEND, 0o600)
 		if err != nil {
 			return 0, errnoFor(err)
 		}

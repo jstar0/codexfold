@@ -19,24 +19,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/cdc"
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/codexzstd"
-	"github.com/samekind/codexfold/internal/compat"
-	"github.com/samekind/codexfold/internal/enroll"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/fsctl"
-	"github.com/samekind/codexfold/internal/fskitproto"
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/mountfs"
-	"github.com/samekind/codexfold/internal/nativezst"
-	"github.com/samekind/codexfold/internal/nsroots"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/scan"
-	"github.com/samekind/codexfold/internal/service"
-	"github.com/samekind/codexfold/internal/sessionns"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/cdc"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/compat"
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fsctl"
+	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/scan"
+	"github.com/jstar0/codexfold/internal/service"
+	"github.com/jstar0/codexfold/internal/sessionns"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
 )
 
@@ -251,7 +251,13 @@ func newFSRetireNativeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			materializedPath := filepath.Join(store, "fs", "sessions", state.SessionID, fmt.Sprintf(".native-retirement-proof-%d.jsonl", time.Now().UnixNano()))
+			sessionDirectory := filepath.Join(store, "fs", "sessions", state.SessionID)
+			if apply {
+				if err := vfs.RemoveStaleNativeRetirementFiles(sessionDirectory); err != nil {
+					return fmt.Errorf("remove what an interrupted retirement left: %w", err)
+				}
+			}
+			materializedPath := vfs.NativeRetirementProofPath(sessionDirectory)
 			visible, err := managed.MaterializeCurrent(command.Context(), materializedPath, false)
 			if err != nil {
 				return err
@@ -263,6 +269,11 @@ func newFSRetireNativeCommand() *cobra.Command {
 			}
 			if beforeVisible != afterVisible || managed.State().Generation != state.Generation || managed.State().NativeSnapshot != state.NativeSnapshot {
 				return errors.New("managed session changed during native retirement proof")
+			}
+			// Its size and hash are all the proof needs. Removing it before the
+			// retirement means a crash can only leave it where a retry cleans up.
+			if err := os.Remove(materializedPath); err != nil {
+				return err
 			}
 			result.VisibleBytes = visible.Bytes
 			result.VisibleSHA256 = visible.SHA256
@@ -608,11 +619,8 @@ func newFSServeCommand() *cobra.Command {
 				}
 				nativeRoot = filepath.Clean(nativeRoot)
 			}
-			if frontend != "fuse" && frontend != "native-fskit" && frontend != "windows-proxy" && frontend != "windows-engine" {
-				return errors.New("filesystem frontend must be fuse, native-fskit, windows-proxy or windows-engine")
-			}
-			if strings.HasPrefix(frontend, "windows-") && runtime.GOOS != "windows" {
-				return errors.New("Windows engine frontends are available only on Windows")
+			if frontend != "fuse" && frontend != "native-fskit" {
+				return errors.New("filesystem frontend must be fuse or native-fskit")
 			}
 			if frontend == "native-fskit" {
 				if runtime.GOOS != "darwin" {
@@ -652,16 +660,6 @@ func newFSServeCommand() *cobra.Command {
 						_, _ = fmt.Fprintf(command.ErrOrStderr(), "remove CodexFold's old triggers from Codex's database: %v\n", err)
 					}
 				}()
-			}
-			if frontend == "windows-proxy" && apply {
-				return serveWindowsResidentHost(command, home, store, mount, foreground)
-			}
-			if frontend == "windows-engine" && apply {
-				stopEngine, err := prepareWindowsStorageEngine(command)
-				if err != nil {
-					return err
-				}
-				defer stopEngine()
 			}
 			states, _, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
 			if err != nil && !(errors.Is(err, os.ErrNotExist) && !apply) {
@@ -853,12 +851,8 @@ func newFSServeCommand() *cobra.Command {
 				defer managedReportMu.Unlock()
 				reportManagedReload(command.ErrOrStderr(), err, &lastReloadError)
 			}
-			managedStatusPath := ""
-			if frontend == "native-fskit" {
-				managedStatusPath = service.FSKitStatusPath(nativeFSKitResource, "managed")
-			} else if runtime.GOOS == "windows" {
-				managedStatusPath = filepath.Join(store, "fs", "status", "managed.json")
-			}
+			// The status files are what an interface shows, on every platform.
+			managedStatusPath := service.FSKitStatusPath(nativeFSKitResource, "managed")
 			managedStatus := newManagedStatusReporterForStore(managedStatusPath, store, mount, nativeFSKitResource, func(err error) {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "write managed session status: %v\n", err)
 			})
@@ -1380,6 +1374,7 @@ func newFSServeCommand() *cobra.Command {
 			// changed; see managedReloadGate.
 			periodicLoad := func() error {
 				if fingerprint, err := managedReloadFingerprintOf(store, filesystem.NamespaceVersion()); err == nil && reloadGate.skip(fingerprint) {
+					managedStatus.Unchanged()
 					return nil
 				}
 				return load()
@@ -1404,36 +1399,31 @@ func newFSServeCommand() *cobra.Command {
 					return storage.StorageGCResult{}, false, ctx.Err()
 				case <-time.After(startupStorageMaintenanceDelay):
 				}
-				return startupStorageGC(ctx, store)
+				return serviceStartupStorageGC(ctx, store)
 			})
-			var storageStatusDone <-chan struct{}
 			var activityCounter *mountfs.IOActivityCounter
-			if frontend == "native-fskit" || runtime.GOOS == "windows" {
-				storageStatusPath := service.FSKitStatusPath(nativeFSKitResource, "storage")
-				if runtime.GOOS == "windows" {
-					storageStatusPath = filepath.Join(store, "fs", "status", "storage.json")
-				}
-				storageScan := storage.Scan
-				if canonicalNamespace {
-					storageScan = withNativeFootprint(nativeRoot, storage.Scan)
-				}
-				storageStatusDone = startStorageStatusReporter(
-					ctx,
-					command.ErrOrStderr(),
-					store,
-					storageStatusPath,
-					10*time.Minute,
-					storageMaintenanceDone,
-					storageStatusRefresh,
-					storageScan,
-					fskitstatus.Write,
-				)
+			storageScan := storage.Scan
+			if canonicalNamespace {
+				storageScan = withNativeFootprint(nativeRoot, storage.Scan)
+			}
+			storageStatusDone := startStorageStatusReporter(
+				ctx,
+				command.ErrOrStderr(),
+				store,
+				service.FSKitStatusPath(nativeFSKitResource, "storage"),
+				10*time.Minute,
+				storageMaintenanceDone,
+				storageStatusRefresh,
+				storageScan,
+				fskitstatus.Write,
+			)
+			if frontend == "native-fskit" {
 				activityCounter = &mountfs.IOActivityCounter{}
 			}
 			runtimeMemoryMaintenanceDone := startRuntimeMemoryMaintenance(ctx, filesystem)
 			startDiagnosticProfiles(ctx, filepath.Join(store, "service", "logs"), command.ErrOrStderr())
 			namespaceMaintenanceDone := startNamespaceRetirement(ctx, filesystem, store, func() bool {
-				return namespaceFoldingEnabled(flags, enrollmentInterval, runtime.GOOS == "windows")
+				return resolveEnrollmentControl(flags, enrollmentInterval).Enabled
 			}, command.ErrOrStderr())
 			var enrollmentRequestsDone <-chan struct{}
 			if canonicalNamespace {
@@ -1442,7 +1432,7 @@ func newFSServeCommand() *cobra.Command {
 			var nativeZstDone <-chan struct{}
 			if nativeZstSource != nil && codexzstd.Supported() {
 				nativeZstDone = startNativeZstFolding(ctx, filesystem, nativeZstSource, store, func() bool {
-					return namespaceFoldingEnabled(flags, enrollmentInterval, false)
+					return resolveEnrollmentControl(flags, enrollmentInterval).Enabled
 				}, func() {
 					select {
 					case storageStatusRefresh <- struct{}{}:
@@ -1458,9 +1448,7 @@ func newFSServeCommand() *cobra.Command {
 				})
 			}()
 			var mountErr error
-			if frontend == "windows-engine" {
-				mountErr = serveWindowsStorageEngine(ctx, command, filesystem, startEnrollment)
-			} else if frontend == "native-fskit" {
+			if frontend == "native-fskit" {
 				mountErr = mountfs.ServeNativeFSKit(ctx, filesystem, mountfs.NativeFSKitServerOptions{
 					SocketPath: nativeFSKitSocket, ResourcePath: nativeFSKitResource,
 					StatusPath: service.FSKitStatusPath(nativeFSKitResource, "daemon"), MountPoint: mount,
@@ -1470,18 +1458,14 @@ func newFSServeCommand() *cobra.Command {
 					OnReady:             startEnrollment,
 				})
 			} else {
-				stopStatus := startPlatformDaemonStatus(ctx, store, mount, activityCounter, command.ErrOrStderr())
 				startEnrollment()
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, NamespaceRoot: home, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: activityCounter})
-				stopStatus()
+				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder})
 			}
 			cancel()
 			<-managedHeartbeatDone
 			<-watcherDone
 			<-storageMaintenanceDone
-			if storageStatusDone != nil {
-				<-storageStatusDone
-			}
+			<-storageStatusDone
 			<-runtimeMemoryMaintenanceDone
 			<-namespaceMaintenanceDone
 			if enrollmentRequestsDone != nil {
@@ -1499,9 +1483,6 @@ func newFSServeCommand() *cobra.Command {
 				}
 			}
 			sessionCloseErr := filesystem.CloseSessions()
-			if frontend == "windows-engine" && errors.Is(mountErr, context.Canceled) {
-				mountErr = nil
-			}
 			return errors.Join(mountErr, nativeWatcherErr, sessionCloseErr)
 		},
 	}
@@ -1512,7 +1493,7 @@ func newFSServeCommand() *cobra.Command {
 	command.Flags().BoolVar(&foreground, "foreground", true, "Keep the FUSE host in the foreground")
 	command.Flags().BoolVar(&canonicalNamespace, "canonical-namespace", false, "Expose sessions and archived_sessions as a shared virtual namespace")
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Backing root for unmanaged canonical session files")
-	command.Flags().StringVar(&frontend, "frontend", "fuse", "Filesystem frontend: fuse, native-fskit, windows-proxy or windows-engine")
+	command.Flags().StringVar(&frontend, "frontend", "fuse", "Filesystem frontend: fuse or native-fskit")
 	command.Flags().StringVar(&nativeFSKitSocket, "fskit-socket", "", "Native FSKit daemon Unix socket; defaults to a short per-home path in /private/tmp")
 	command.Flags().StringVar(&nativeFSKitResource, "fskit-resource", "", "Native FSKit resource; defaults to the security-scoped <store>/fs/native-fskit directory")
 	command.Flags().StringVar(&operationTracePath, "operation-trace", "", "Absolute path for sanitized FUSE operation names")
@@ -3423,15 +3404,10 @@ func startupStorageGC(ctx context.Context, store string) (storage.StorageGCResul
 	if !hasPotentialStartupPackGCCandidate(store) {
 		return storage.StorageGCResult{}, false, nil
 	}
-	if err := requireStorageHealth(ctx, store); err != nil {
-		return storage.StorageGCResult{}, false, nil
+	if err := requireEnrollmentStorageHealth(ctx, store); err != nil {
+		return storage.StorageGCResult{}, false, ctx.Err()
 	}
-	result, err := storage.Collect(ctx, storage.GCOptions{
-		StoreDir: store, Apply: true, KeepPackGenerations: 1,
-		AuthorizePackGenerationRemoval: func(ctx context.Context, candidate storage.GCCandidate) (storage.PackGenerationRemovalGuard, error) {
-			return pack.AuthorizeGenerationRemoval(ctx, store, candidate)
-		},
-	})
+	result, err := collectOldGenerations(ctx, store)
 	return result, true, err
 }
 
@@ -3474,7 +3450,7 @@ func startStorageMaintenance(
 		defer close(done)
 		defer debug.FreeOSMemory()
 		result, ran, err := run(ctx, store)
-		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, storage.ErrManagedSessionBusy) {
+		if err != nil && !errors.Is(err, context.Canceled) && !isManagedSessionBusy(err) {
 			_, _ = fmt.Fprintf(diagnostics, "storage maintenance failed: %v\n", err)
 		} else if ran && result.RetainedUnprovedCount != 0 {
 			_, _ = fmt.Fprintf(diagnostics, "storage maintenance retained %d candidate(s) (%d apparent bytes) without exact durable deletion proof\n", result.RetainedUnprovedCount, result.RetainedUnprovedApparentBytes)
@@ -3522,13 +3498,6 @@ func startStorageStatusReporter(
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if after != nil {
-			select {
-			case <-ctx.Done():
-				return
-			case <-after:
-			}
-		}
 		if interval <= 0 {
 			interval = time.Minute
 		}
@@ -3542,6 +3511,17 @@ func startStorageStatusReporter(
 			}
 			if publishErr := publish(statusPath, storageStatusSnapshot(inventory, err, time.Now())); publishErr != nil {
 				_, _ = fmt.Fprintf(diagnostics, "write storage status: %v\n", publishErr)
+			}
+		}
+		// A new installation has no earlier numbers to show while it waits.
+		if _, err := os.Stat(statusPath); errors.Is(err, os.ErrNotExist) {
+			publishCurrent()
+		}
+		if after != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-after:
 			}
 		}
 		publishCurrent()

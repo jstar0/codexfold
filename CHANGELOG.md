@@ -6,6 +6,86 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.6.0-beta.1] - 2026-12-25
+
+### Removed
+
+- The first Windows preview: the WinFsp mount, its services, the tray and the
+  setup scripts. It had its own defaults, numbers and wording, and CI never
+  mounted it. Anyone using it should go back to ordinary folders with
+  `v0.5.0-beta.1` before installing a newer version. The commands that work
+  on ordinary files stay available on Windows.
+- `fs enroll run` and `fs enroll stop`, which only the Windows preview used.
+
+### Added
+
+- `AGENTS.md`, the rules for contributors and their agents: the result, the
+  limits and the proof every platform needs, and who decides what.
+- `DESIGN.md`, the rules for every interface: what it shows, its words and its
+  look.
+- `platform/README.md` and a head start for new platforms: one interface for the
+  filesystem service, empty Windows parts to fill in, and one install test for
+  every system.
+- The service writes its status files on Linux too, so an interface there can
+  show the same numbers as the macOS App.
+- A new installation has its sizes at once instead of after 15 minutes.
+- CI installs the Linux archive on Ubuntu 22.04, 24.04 (arm64) and 26.04 and
+  uses the real Codex CLI on the mount, before, during and after.
+
+### Fixed
+
+- The mount works on Ubuntu 26.04, Debian 13 and other systems that have
+  `libfuse3.so.4` instead of `libfuse3.so.3`.
+- Going back to ordinary folders no longer gets stuck after the service was
+  killed while it removed an original copy. Nothing was lost, but
+  `fs restore-all` failed every time.
+- The original copy of a file that was shortened after folding is removed like
+  any other. Until now it stayed on disk, and folding reported an error in
+  every round.
+- `fs repair-rollout` and `fs reconcile-rollout` work on Windows. They always
+  failed with "Access is denied", which CI missed because it ran only tests
+  picked by name there.
+
+## [0.5.0-beta.1] - 2026-12-25
+
+### Changed
+
+- The project moved back to `github.com/jstar0/codexfold`, and so did the Go
+  module. Versions 0.3.0-beta.1 to 0.4.0-beta.4 keep
+  `github.com/samekind/codexfold` as their module path.
+- The macOS menu bar panel and main window are redesigned. The space saved is
+  drawn to scale as a folded strip; pointing at it in the main window unfolds it
+  to the original size. The panel gives every state one line, with a button when
+  there is something to do. The main window has two pages, one for the settings
+  and one for the history.
+- CodexFold has one mark, the folded strip, in the macOS menu bar, on the App,
+  which had no icon, and in the Windows tray.
+
+### Fixed
+
+- The history charts draw at most 240 points. A month of history was over 40,000,
+  drawn again every second while the window was open.
+- Opening the macOS App while it runs shows its main window. It did nothing, so
+  there was no way in when a full menu bar hid the icon.
+- The number next to the macOS menu bar icon is readable on a light menu bar.
+  It was always white.
+- The App notices that its login item was allowed in System Settings without
+  being started again.
+- `fs service install` on macOS starts the new App. The previous one kept running
+  when macOS had started it at login.
+- `fs service install` on macOS no longer drops the mount for a few seconds right
+  after it reports success.
+- `scripts/build-macos.sh` leaves no second copy of the FSKit module registered.
+- `fs service stop` on macOS no longer fails with "not currently mounted" when
+  the system has already detached the mount by the time CodexFold asks for it.
+- The storage report counts each session once. A session with a second copy,
+  left by Codex when it compressed or archived it, was counted twice, so the
+  App's "Space saved" was too high: on one Mac 113.9 GB of session content
+  instead of 76.4 GB. If the copies differ in length, the longest one counts.
+  The disk space figure was right.
+
+## [0.4.0-beta.4] - 2026-12-22
+
 ### Added
 
 - The Linux archive can mount: it is built with FUSE3 support and loads
@@ -37,9 +117,35 @@ pre-1.0, so a minor version may contain compatibility changes.
   in one week came while files were being served normally. Running out of time
   now counts only after ten seconds in a row, time asleep does not count, and
   the supervisor runs at normal priority.
+- "Background session refresh is taking longer than usual" on an idle service. A
+  check that finds nothing to refresh now counts as a completed one.
+- Automatic folding can be stopped, and a full disk stops it. Turning it off
+  while a pack was being written killed the work and left the partial pack on
+  disk until the service restarted. Free space was only looked at before a step
+  began. Now a stop takes effect at once and removes what was half written. A
+  running fold or pack build checks the disk every second and gives its space
+  back when less than half the reserve (2.5 GiB by default) is left. Old
+  generations are still collected when there is no room for a new one.
+- A cleanup that was killed while it removed an old generation left it in a
+  hidden folder for good. The next start finishes the removal or undoes it.
+- On Linux with an older kernel, a folded Codex `.zst` kept its last block on
+  disk and counted as not fully released.
+- A manifest that vanished while the store was being listed ended the list as if
+  it were complete. That is now an error.
 
 ### Changed
 
+- A folding cycle takes about a minute instead of about 25. Every
+  step used to read the whole store again to check it, about 18 times per cycle.
+  Now a step reads back only what is new, a record next to the store says which
+  files were already checked, and older ones are reread a little per cycle so
+  that all of them are checked again about monthly. `pack doctor` and `doctor`
+  still read everything. Measured on a copy of a store with 13 GB of packs,
+  2 million objects and 5,500 files, a whole cycle took 38 s on an idle Mac
+  and 91 s on a busy one, with 20–29 s of CPU and 210 MB of memory. The first
+  check after this update reads the whole store once.
+- Automatic folding runs below everything else: low CPU and disk priority on
+  macOS and Linux, below-normal priority on Windows, and two threads.
 - CodexFold no longer keeps triggers in Codex's database. The service removes
   the two that earlier versions added. Paths Codex saved inside the mount keep
   working after deactivation, through links left in its place.
@@ -559,12 +665,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.3...HEAD
-[0.4.0-beta.3]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.2...v0.4.0-beta.3
-[0.4.0-beta.2]: https://github.com/samekind/codexfold/compare/v0.4.0-beta.1...v0.4.0-beta.2
-[0.4.0-beta.1]: https://github.com/samekind/codexfold/compare/v0.3.0-beta.2...v0.4.0-beta.1
-[0.3.0-beta.2]: https://github.com/samekind/codexfold/compare/v0.3.0-beta.1...v0.3.0-beta.2
-[0.3.0-beta.1]: https://github.com/samekind/codexfold/compare/v0.2.1...v0.3.0-beta.1
-[0.2.1]: https://github.com/samekind/codexfold/releases/tag/v0.2.1
-[0.2.0]: https://github.com/samekind/codexfold/releases/tag/v0.2.0
-[0.1.0]: https://github.com/samekind/codexfold/releases/tag/v0.1.0
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...HEAD
+[0.6.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.5.0-beta.1...v0.6.0-beta.1
+[0.5.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.4...v0.5.0-beta.1
+[0.4.0-beta.4]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.3...v0.4.0-beta.4
+[0.4.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.2...v0.4.0-beta.3
+[0.4.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.1...v0.4.0-beta.2
+[0.4.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.3.0-beta.2...v0.4.0-beta.1
+[0.3.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.3.0-beta.1...v0.3.0-beta.2
+[0.3.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.2.1...v0.3.0-beta.1
+[0.2.1]: https://github.com/jstar0/codexfold/releases/tag/v0.2.1
+[0.2.0]: https://github.com/jstar0/codexfold/releases/tag/v0.2.0
+[0.1.0]: https://github.com/jstar0/codexfold/releases/tag/v0.1.0

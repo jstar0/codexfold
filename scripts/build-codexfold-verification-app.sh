@@ -164,7 +164,7 @@ main() {
   [[ "$(uname -s)" == Darwin ]] || die "the verification App requires macOS"
   [[ -x "$PLIST_BUDDY" ]] || die "PlistBuddy is unavailable"
   [[ -n "$SIGNING_IDENTITY" ]] || die "set CODEXFOLD_SIGNING_IDENTITY to your Apple Development identity"
-  security find-identity -v -p codesigning | grep -Fq "\"$SIGNING_IDENTITY\"" || \
+  grep -Fq "\"$SIGNING_IDENTITY\"" <<<"$(security find-identity -v -p codesigning)" || \
     die "the signing identity is unavailable: $SIGNING_IDENTITY"
   local host_profile module_profile
   host_profile=$(provisioning_profile "$APP_BUNDLE_ID") || die "no local provisioning profile for $APP_BUNDLE_ID"
@@ -247,11 +247,17 @@ main() {
   ditto "$built_app" "$staged_app"
   mkdir -p "$VERIFICATION_ROOT" "$(dirname "$VERIFICATION_APP")"
   ensure_single_registration "$MODULE_BUNDLE_ID" "$VERIFICATION_APP/Contents/Extensions/CodexFoldFSKitModule.appex"
-  if [[ -d "$VERIFICATION_APP" ]]; then
-    "$lsreg" -u "$VERIFICATION_APP" >/dev/null 2>&1 || true
+  # macOS withdraws the operator's approval when the App is unregistered or
+  # removed, so a rebuild keeps the bundle and swaps only its Contents.
+  mkdir -p "$VERIFICATION_APP"
+  rm -rf "$VERIFICATION_APP/.Contents.new" "$VERIFICATION_APP/.Contents.old"
+  ditto "$staged_app/Contents" "$VERIFICATION_APP/.Contents.new"
+  if [[ -d "$VERIFICATION_APP/Contents" ]]; then
+    mv "$VERIFICATION_APP/Contents" "$VERIFICATION_APP/.Contents.old"
   fi
-  rm -rf "$VERIFICATION_APP"
-  mv "$staged_app" "$VERIFICATION_APP"
+  mv "$VERIFICATION_APP/.Contents.new" "$VERIFICATION_APP/Contents"
+  rm -rf "$VERIFICATION_APP/.Contents.old"
+  codesign --verify --deep --strict "$VERIFICATION_APP" || die "published verification App signature is invalid"
   # Recurse so LaunchServices records the embedded FSKit appex as well as the
   # host App.  The extension record is what System Settings and pluginkit use
   # for the user approval step.

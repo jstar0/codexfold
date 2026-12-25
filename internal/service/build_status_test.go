@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samekind/codexfold/internal/buildid"
-	"github.com/samekind/codexfold/internal/mountid"
+	"github.com/jstar0/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/mountid"
 )
 
 func TestInspectBuildMatchesRunningMountAndConfiguredBinary(t *testing.T) {
@@ -92,7 +92,7 @@ func TestDefinitionBinaryParsesEveryRenderedPlatform(t *testing.T) {
 		MountPoint: filepath.Join(root, "mount"), StdoutPath: filepath.Join(root, "stdout.log"),
 		StderrPath: filepath.Join(root, "stderr.log"),
 	}
-	for _, platform := range []Platform{PlatformLaunchd, PlatformSystemd, PlatformWindows} {
+	for _, platform := range []Platform{PlatformLaunchd, PlatformSystemd} {
 		definition, err := RenderDefinition(platform, options)
 		if err != nil {
 			t.Fatalf("render %s: %v", platform, err)

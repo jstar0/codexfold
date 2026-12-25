@@ -11,13 +11,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 func TestSessionAppendPersistsWithoutHydratingBase(t *testing.T) {
@@ -564,6 +565,78 @@ func TestSessionBudgetRejectsMaterializeBeforeCreatingTarget(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(target)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("materialize target directory exists after preflight rejection: %v", err)
+	}
+}
+
+func TestRetireNativeSnapshotAfterTheFileWasTruncated(t *testing.T) {
+	root := t.TempDir()
+	manifest, reader, source := sessionFixture(t, root)
+	snapshotPath := filepath.Join(root, "fs", "snapshots", "session", "native.jsonl")
+	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(manifest.Session.RolloutPath, snapshotPath); err != nil {
+		t.Fatal(err)
+	}
+	session, err := OpenSession(context.Background(), SessionOptions{
+		Root: root, ManifestPath: fold.ManifestPath(root, manifest.Session.ID), Manifest: manifest, Reader: reader,
+		NativeSnapshot: NativeFile{Path: snapshotPath, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := session.OpenWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	want := source[:len(source)/2]
+	if err := writer.Truncate(context.Background(), int64(len(want))); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := session.MaterializeCurrent(context.Background(), filepath.Join(root, "visible.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.RetireNativeSnapshot(session.State().NativeSnapshot, visible); err != nil {
+		t.Fatalf("retire the original copy of a truncated file: %v", err)
+	}
+	if _, err := os.Stat(snapshotPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("original copy still exists: %v", err)
+	}
+	handle, err := session.OpenReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	if got := readHandle(t, handle); !bytes.Equal(got, want) {
+		t.Fatalf("bytes after retirement = %q, want %q", got, want)
+	}
+}
+
+func TestRemoveStaleNativeRetirementFilesTouchesNothingElse(t *testing.T) {
+	directory := t.TempDir()
+	stale := []string{".native-retirement-proof-1798134226586774925.jsonl", ".native-retirement-12.tmp", ".materialize-34.tmp"}
+	kept := []string{"state.json", NativeRetirementFilename, "delta-1.jsonl", ".backing-12.tmp", ".native-retirement-proof-.jsonl", ".native-retirement-proof-1x.jsonl"}
+	for _, name := range append(append([]string{}, stale...), kept...) {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveStaleNativeRetirementFiles(directory); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	slices.Sort(kept)
+	if !slices.Equal(left, kept) {
+		t.Fatalf("left %v, want %v", left, kept)
 	}
 }
 

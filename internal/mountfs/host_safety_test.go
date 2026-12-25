@@ -23,7 +23,7 @@ func TestPrepareMountPointRejectsOrdinaryFiles(t *testing.T) {
 
 func TestPrepareMountPointCreatesAndSealsMissingBackingDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("WinFsp requires an absent mount point")
+		t.Skip("Windows does not keep Unix directory modes")
 	}
 	mountPoint := filepath.Join(t.TempDir(), "missing", "mount")
 	if err := prepareMountPoint(mountPoint); err != nil {
@@ -40,7 +40,7 @@ func TestPrepareMountPointCreatesAndSealsMissingBackingDirectory(t *testing.T) {
 
 func TestPrepareMountPointSealsEmptyBackingDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("WinFsp requires an absent mount point")
+		t.Skip("Windows does not keep Unix directory modes")
 	}
 	mountPoint := filepath.Join(t.TempDir(), "mount")
 	if err := os.MkdirAll(mountPoint, 0o700); err != nil {

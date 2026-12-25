@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samekind/codexfold/internal/nsroots"
-	"github.com/samekind/codexfold/internal/sessionns"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/sessionns"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 type canonicalNamespaceReadiness struct {

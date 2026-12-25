@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 )
 
 type nativeFSKitPendingRequest struct {

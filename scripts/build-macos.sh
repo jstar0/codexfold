@@ -91,7 +91,19 @@ fi
 mkdir -p "$output"
 output=$(cd "$output" && pwd -P)
 build=$(mktemp -d "${TMPDIR:-/tmp}/codexfold-macos.XXXXXX")
-trap 'rm -rf "$build"' EXIT
+
+# Xcode registers the App it archives with LaunchServices, and macOS may pick
+# that copy of the module over the installed one.
+cleanup() {
+  local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  "$lsregister" -dump 2>/dev/null |
+    sed -n "s/^path: *\(.*\/$(basename "$build")\/.*\) (0x[0-9a-f]*)\$/\1/p" | sort -u |
+    while IFS= read -r copy; do
+      "$lsregister" -u "$copy" >/dev/null 2>&1 || true
+    done
+  rm -rf "$build"
+}
+trap cleanup EXIT
 
 mkdir "$build/fskit"
 (cd "$source_fskit" && tar -cf - --exclude ./build .) | tar -xf - -C "$build/fskit"
@@ -106,17 +118,15 @@ version=$(tr -d '[:space:]' < "$root/VERSION")
 if commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null); then
   version="$version+$commit"
 fi
-identity_package='github.com/samekind/codexfold/internal/service'
+identity_package='github.com/jstar0/codexfold/internal/service'
 echo "Building $version for team $team"
 (cd "$root" && CGO_ENABLED=1 go build -trimpath -o "$build/codexfold" -ldflags "-s -w \
-  -X github.com/samekind/codexfold/internal/cli.Version=$version \
+  -X github.com/jstar0/codexfold/internal/cli.Version=$version \
   -X $identity_package.FSKitHostBundleIdentifier=$app_id \
   -X $identity_package.FSKitModuleIdentifier=$app_id.module \
   -X $identity_package.FSKitAppGroupIdentifier=$group_id" ./cmd/codexfold) &
 helper_build=$!
 
-# An archive build never registers its output with LaunchServices, so a
-# half-built module can not shadow an installed one.
 provisioning=()
 [[ $register == 0 ]] || provisioning=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration)
 if ! xcodebuild archive \

@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 )
 
 // Keep one bounded, local stack snapshot when a real file operation stalls.

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 )
 
 // A read that delivers correct bytes must always be accounted. The menu-bar app

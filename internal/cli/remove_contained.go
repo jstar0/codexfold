@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/prune"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/prune"
 	"github.com/spf13/cobra"
 )
 

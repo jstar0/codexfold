@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codexzstd"
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/fold"
 )
 
 // Pack is one opened, published pack generation. Opening it must hold the

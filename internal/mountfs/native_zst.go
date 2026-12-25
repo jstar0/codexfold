@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
 // ErrNativeZstBusy means a handle is open on the file; it is retried later.
@@ -84,7 +84,7 @@ func (f *Filesystem) restoreFoldedNative(nativePath string) error {
 	for _, handle := range readers {
 		handle.mu.Lock()
 		if folded := handle.folded; folded != nil {
-			native, err := openNativeBacking(nativePath, os.O_RDONLY, 0)
+			native, err := os.OpenFile(nativePath, os.O_RDONLY, 0)
 			if err != nil {
 				handle.mu.Unlock()
 				return err

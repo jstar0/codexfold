@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/pack"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 type retirementRecoveryFixture struct {
@@ -994,6 +994,21 @@ func TestCanonicalNativeFileFenceRejectsMetadataPreservingRewrite(t *testing.T) 
 	if canonicalNativeFileStillMatches(nativeRoot, path, expected) {
 		t.Fatal("exact cutover fence accepted rewritten bytes with preserved metadata")
 	}
+}
+
+func TestCanonicalRetirementRecoveryCleansUpAnInterruptedNativeRetirement(t *testing.T) {
+	fixture := newRetirementRecoveryFixture(t)
+	directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
+	for _, name := range []string{".native-retirement-proof-1798134226586774925.jsonl", ".materialize-7.tmp"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("left by a killed service"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := recoverCanonicalRetirements(context.Background(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+	if err != nil || result.Completed != 1 {
+		t.Fatalf("recovery result=%#v err=%v", result, err)
+	}
+	assertRetirementCompleted(t, fixture)
 }
 
 func TestCanonicalRetirementRecoveryRollsBackDataSyncedCopyOnWrite(t *testing.T) {

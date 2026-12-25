@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fsctl"
+	"github.com/jstar0/codexfold/internal/fsctl"
 )
 
 func TestRenderLaunchdUsesAbsoluteArgumentsAndContainsNoSessionContent(t *testing.T) {
@@ -157,33 +157,6 @@ func TestRenderSystemdUsesTheSameServeArgumentsAndRestartPolicy(t *testing.T) {
 	}
 }
 
-func TestRenderWindowsConfigUsesTheSameServeArguments(t *testing.T) {
-	root := t.TempDir()
-	definition, err := RenderWindowsConfig(Options{
-		Label: "com.codexfold.fs", BinaryPath: filepath.Join(root, "codexfold.exe"),
-		CodexHome: filepath.Join(root, "codex"), StoreDir: filepath.Join(root, "store"),
-		MountPoint: filepath.Join(root, "mount"), StdoutPath: filepath.Join(root, "logs", "stdout.log"),
-		StderrPath: filepath.Join(root, "logs", "stderr.log"), CanonicalNamespace: true,
-		NativeRoot: filepath.Join(root, "native"),
-	})
-	if err != nil {
-		t.Fatalf("RenderWindowsConfig: %v", err)
-	}
-	config, err := ParseWindowsConfig(definition)
-	if err != nil {
-		t.Fatalf("ParseWindowsConfig: %v", err)
-	}
-	if config.Version != 1 || config.ServiceName != "com.codexfold.fs" {
-		t.Fatalf("unexpected Windows config: %#v", config)
-	}
-	joined := strings.Join(config.Arguments, " ")
-	for _, required := range []string{"fs serve --apply --foreground=true", "--canonical-namespace", "--native-root"} {
-		if !strings.Contains(joined, required) {
-			t.Fatalf("Windows config missing %q: %s", required, joined)
-		}
-	}
-}
-
 func TestManagerUsesOnlyPerUserLaunchctlAndSeparatesDaemonFromMount(t *testing.T) {
 	root := t.TempDir()
 	runner := &recordingRunner{outputs: map[string][]byte{"launchctl print gui/501/com.codexfold.fs": []byte("state = running\npid = 123\n")}}
@@ -272,45 +245,6 @@ func TestSystemdManagerUsesOnlyTheUserManagerAndSeparatesMountHealth(t *testing.
 	}
 	if strings.Contains(joined, "sudo") || strings.Contains(joined, "systemctl enable") {
 		t.Fatalf("system service command leaked into user manager:\n%s", joined)
-	}
-}
-
-func TestWindowsManagerInstallsStartsStopsAndReportsSCMState(t *testing.T) {
-	installRunner := &recordingRunner{errors: map[string]error{
-		"sc.exe query com.codexfold.fs": errors.New("service does not exist"),
-	}}
-	manager := WindowsManager{Runner: installRunner}
-	binary := `C:\Program Files\CodexFold\codexfold.exe`
-	definition := `C:\ProgramData\CodexFold\service.json`
-	if err := manager.Install(context.Background(), "com.codexfold.fs", binary, definition); err != nil {
-		t.Fatalf("Install: %v", err)
-	}
-	joined := strings.Join(installRunner.calls, "\n")
-	for _, required := range []string{
-		"sc.exe create com.codexfold.fs",
-		`"C:\Program Files\CodexFold\codexfold.exe" fs service run --definition C:\ProgramData\CodexFold\service.json`,
-		"start= auto",
-		"sc.exe failure com.codexfold.fs",
-	} {
-		if !strings.Contains(joined, required) {
-			t.Fatalf("missing Windows service command %q:\n%s", required, joined)
-		}
-	}
-
-	statusRunner := &recordingRunner{outputs: map[string][]byte{
-		"sc.exe queryex com.codexfold.fs": []byte("STATE              : 4  RUNNING\n"),
-	}}
-	manager = WindowsManager{Runner: statusRunner, MountProbe: func(string) error { return nil }}
-	if err := manager.Start(context.Background(), "com.codexfold.fs"); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	status := manager.Status(context.Background(), "com.codexfold.fs", filepath.Join(t.TempDir(), "mount"))
-	if !status.DaemonRunning || !status.MountHealthy {
-		t.Fatalf("Windows service status = %#v", status)
-	}
-	statusRunner.outputs["sc.exe queryex com.codexfold.fs"] = []byte("STATE              : 1  STOPPED\n")
-	if err := manager.Stop(context.Background(), "com.codexfold.fs"); err != nil {
-		t.Fatalf("Stop: %v", err)
 	}
 }
 

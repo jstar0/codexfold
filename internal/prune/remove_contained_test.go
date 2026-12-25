@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codex"
-	"github.com/samekind/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fold"
 	_ "modernc.org/sqlite"
 )
 

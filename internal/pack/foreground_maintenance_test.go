@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fold"
-	"github.com/samekind/codexfold/internal/storage"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 func TestRetireLooseYieldsToForegroundAndCanResume(t *testing.T) {
@@ -182,6 +182,7 @@ func countSurvivalProofs(t *testing.T) *int {
 // which old generation goes, so one pass proves it once, not once or twice per
 // generation.
 func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
+	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 4)
 	runs := countSurvivalProofs(t)
@@ -201,6 +202,7 @@ func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
 }
 
 func TestPackGCProvesAgainWhenAManifestChangesMidPass(t *testing.T) {
+	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 3)
 	runs := countSurvivalProofs(t)

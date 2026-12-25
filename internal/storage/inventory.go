@@ -43,6 +43,17 @@ type Inventory struct {
 	TotalPhysicalBytes  int64     `json:"total_physical_bytes"`
 	IssueCount          int       `json:"issue_count"`
 	Issues              []string  `json:"issues,omitempty"`
+	// Sessions is the content LogicalSessionBytes adds up, for a caller that
+	// counts files outside the store too.
+	Sessions []SessionContent `json:"-"`
+}
+
+// SessionContent is one session the store holds. SourcePath is the path it was
+// folded from, which the client may have renamed since.
+type SessionContent struct {
+	ID         string
+	SourcePath string
+	Bytes      int64
 }
 
 type Options struct {
@@ -356,22 +367,30 @@ func (s *scanner) calculateLogicalBytes() error {
 				return fmt.Errorf("logical bytes overflow for managed session %s", sessionID)
 			}
 		}
-		var overflow bool
-		s.result.LogicalSessionBytes, overflow = addInt64(s.result.LogicalSessionBytes, bytes)
-		if overflow {
-			return errors.New("logical session byte total overflow")
+		if err := s.addSession(sessionID, bytes); err != nil {
+			return err
 		}
 	}
 	for sessionID, manifest := range s.primaryManifests {
 		if _, managed := s.managedStates[sessionID]; managed {
 			continue
 		}
-		var overflow bool
-		s.result.LogicalSessionBytes, overflow = addInt64(s.result.LogicalSessionBytes, manifest.Source.Bytes)
-		if overflow {
-			return errors.New("logical session byte total overflow")
+		if err := s.addSession(sessionID, manifest.Source.Bytes); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (s *scanner) addSession(sessionID string, bytes int64) error {
+	var overflow bool
+	s.result.LogicalSessionBytes, overflow = addInt64(s.result.LogicalSessionBytes, bytes)
+	if overflow {
+		return errors.New("logical session byte total overflow")
+	}
+	s.result.Sessions = append(s.result.Sessions, SessionContent{
+		ID: sessionID, SourcePath: s.primaryManifests[sessionID].Session.RolloutPath, Bytes: bytes,
+	})
 	return nil
 }
 

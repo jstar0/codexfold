@@ -13,7 +13,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/samekind/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type SourceSummary struct {
@@ -477,5 +478,5 @@ func syncDir(path string) error {
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	return dirsync.Sync(dir)
 }

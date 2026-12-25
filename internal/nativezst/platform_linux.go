@@ -12,8 +12,12 @@ import (
 
 var noAttribute = unix.ENODATA
 
+// releaseBlocks frees every data block while keeping the size. The hole ends
+// past the end of the file: when it ends exactly there, ext4 on older kernels
+// only zeroes the last, partly filled block and keeps it allocated.
 func releaseBlocks(file *os.File, size int64) error {
-	if err := unix.Fallocate(int(file.Fd()), unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE, 0, size); err != nil {
+	const beyond = 64 << 10 // the largest page size
+	if err := unix.Fallocate(int(file.Fd()), unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE, 0, (size/beyond+1)*beyond); err != nil {
 		return &os.PathError{Op: "fallocate punch hole", Path: file.Name(), Err: err}
 	}
 	return nil

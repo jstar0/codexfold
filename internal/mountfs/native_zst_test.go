@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samekind/codexfold/internal/codexzstd"
-	"github.com/samekind/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
 func foldedZstFixture(t *testing.T) (*Filesystem, *nativezst.Source, string, string, []byte) {

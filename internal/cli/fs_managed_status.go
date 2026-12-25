@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samekind/codexfold/internal/fskitstatus"
-	"github.com/samekind/codexfold/internal/vfs"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 const managedRecoveryDeadline = 10 * time.Second
@@ -257,6 +257,19 @@ func (r *managedStatusReporter) Observe(observation managedReloadObservation) {
 	snapshot.ResourcePath = r.resourcePath
 	if r.publish != nil {
 		r.publish(snapshot)
+	}
+}
+
+// Unchanged records that a periodic check found nothing to refresh, so the last
+// observation still holds. Without it an idle service looks stalled.
+func (r *managedStatusReporter) Unchanged() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hasObserved {
+		r.lastObservedAt = r.now()
 	}
 }
 
