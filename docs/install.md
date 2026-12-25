@@ -8,13 +8,15 @@ This is a preview, so back up `~/.codex` first.
 
 ## Linux
 
-Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session, FUSE3 and `lsof`.
+Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUSE3.
 
-1. Install the two packages. Without `lsof` CodexFold cannot tell which files are being written, and folds nothing.
+1. Install FUSE3.
 
    ```bash
-   sudo apt install fuse3 lsof
+   sudo apt install fuse3
    ```
+
+   v0.6.0-beta.1 and older also need `lsof` and fold nothing without it: `sudo apt install lsof`.
 
 2. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` in a folder where it can stay and that is on your `PATH`, such as `~/.local/bin`.
 

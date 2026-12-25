@@ -146,6 +146,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fuse3 libfuse3-dev
+          # docs/install.md does not ask for it, so nothing may need it.
+          sudo apt-get remove -y lsof
       - name: Start a systemd user session
         run: |
           sudo loginctl enable-linger "$USER"

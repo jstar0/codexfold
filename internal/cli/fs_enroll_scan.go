@@ -27,7 +27,7 @@ type enrollmentCandidate struct {
 // forks and subagent rollouts alike. A candidate's key combines its route and
 // file object, so a replaced file starts its stability observation afresh.
 // The returned sessions are what the planner consumes: RolloutPath is the
-// Codex-visible path, so writer probes see Codex's handles through the mount.
+// Codex-visible path.
 func scanEnrollmentCandidates(home, nativeRoot, store string) ([]codex.Session, map[string]enrollmentCandidate, error) {
 	if restoreAllInProgress(store) {
 		// Everything is being turned back into ordinary files.

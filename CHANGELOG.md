@@ -11,6 +11,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Every release archive carries `THIRD_PARTY_LICENSES.txt`, the licenses of the
   libraries inside the programs.
 
+### Fixed
+
+- Linux no longer needs `lsof`. Without it nothing was ever folded, and only the
+  log said so. The kernel now answers whether a file is being written, and it
+  also counts processes that `lsof` could not look into: those of other users,
+  in containers, or hiding their open files.
+- `cp -a` from a session folder on Linux no longer reports "No such file or
+  directory" for permissions after copying the right content.
+
 ## [0.6.0-beta.1] - 2026-12-25
 
 ### Removed
