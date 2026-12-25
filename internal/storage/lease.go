@@ -35,9 +35,16 @@ func AcquireReadLease(directory string) (*Lease, error) {
 				_ = releaseReadReserveFor(directory)
 				err = PrepareReadLease(directory)
 			}
-			if err != nil {
+			if err != nil && !leaseBeingRemoved(err) {
 				return nil, err
 			}
+			if err != nil {
+				time.Sleep(time.Millisecond)
+			}
+			continue
+		}
+		if leaseBeingRemoved(err) {
+			time.Sleep(time.Millisecond)
 			continue
 		}
 		if err != nil {

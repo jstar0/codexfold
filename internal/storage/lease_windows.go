@@ -24,6 +24,12 @@ func tryLock(file *os.File, how uint32) (bool, error) {
 	return err == nil, err
 }
 
+// leaseBeingRemoved reports the short moment in which Windows neither opens nor
+// creates a file, because its removal is not complete.
+func leaseBeingRemoved(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+}
+
 func unlockLease(file *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, new(windows.Overlapped))
 }
