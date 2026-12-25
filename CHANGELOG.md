@@ -50,6 +50,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   reports an error and stays in its folder until it can. Before, it looked
   deleted, so a program could write a new file in its place, and one such file
   kept others from being loaded.
+- `fsync` through a file opened for reading, which is what `sync FILE` does, now
+  also covers what another program has just written into a folded file.
+- Deleting a file no longer reports an error on a full disk after the file is
+  gone.
 - `codexfold fs restore-all` no longer waits up to ten seconds for each file.
 
 ## [0.6.0-beta.1] - 2026-12-25

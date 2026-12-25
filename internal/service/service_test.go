@@ -356,6 +356,14 @@ func TestProcessLockAllowsOnlyOneFilesystemHost(t *testing.T) {
 	if _, err := AcquireProcessLock(path); err == nil {
 		t.Fatal("a second filesystem host acquired the same process lock")
 	}
+	// A full disk had no room for the number.
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	status, err = InspectProcessLock(path)
+	if err != nil || !status.Held || status.PID != 0 {
+		t.Fatalf("process lock without a number = %#v err=%v", status, err)
+	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}

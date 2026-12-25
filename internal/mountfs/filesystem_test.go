@@ -70,6 +70,15 @@ func TestFilesystemListsStatsReadsAndAppendsSession(t *testing.T) {
 	if n, errno := filesystem.Write(writeHandle, []byte("-tail"), int64(len(source))); errno != 0 || n != 5 {
 		t.Fatalf("Write append = %d errno=%v", n, errno)
 	}
+	// A program that only reads may sync what another one wrote.
+	otherHandle, errno := filesystem.Open("/session.jsonl", os.O_RDONLY)
+	if errno != 0 {
+		t.Fatalf("Open second reader errno=%v", errno)
+	}
+	defer filesystem.Release(otherHandle)
+	if errno := filesystem.Fsync(otherHandle); errno != 0 || filesystem.handles[writeHandle].unsynced {
+		t.Fatalf("Fsync through a reader: errno=%v, still unsynced: %t", errno, filesystem.handles[writeHandle].unsynced)
+	}
 	if errno := filesystem.Fsync(writeHandle); errno != 0 {
 		t.Fatalf("Fsync errno=%v", errno)
 	}

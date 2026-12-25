@@ -1678,7 +1678,16 @@ func (f *Filesystem) fsync(handleID uint64, onlyWritten bool) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
-	handle.mu.Lock()
+	if handle.session != nil && handle.write == nil {
+		// Opened for reading. A sync is about the file, so it covers what
+		// another handle wrote into it.
+		if handle = f.lockActiveWriter(handle.session); handle == nil {
+			return 0
+		}
+		onlyWritten = true
+	} else {
+		handle.mu.Lock()
+	}
 	defer handle.mu.Unlock()
 	if onlyWritten && !handle.unsynced {
 		return 0
@@ -2018,9 +2027,10 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 		if f.managedNamespace.Native[cleaned] {
 			n := f.cloneManagedNamespaceLocked()
 			delete(n.Native, cleaned)
-			if publishErr := f.publishManagedNamespaceLocked(n); publishErr != nil {
+			// The file is gone, so this has succeeded. The mark of a missing file
+			// means nothing, and the next change writes the list again.
+			if err := f.publishManagedNamespaceLocked(n); err != nil {
 				f.managedNamespace = n
-				err = publishErr
 			}
 		}
 		f.mu.Unlock()

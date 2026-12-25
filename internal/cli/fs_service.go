@@ -923,6 +923,9 @@ func validateLaunchdChildProcess(status service.Status, lockPath string, role st
 		status.DaemonError = fmt.Sprintf("%s host is running without an active child process lock", role)
 		return status
 	}
+	if lockStatus.PID == 0 {
+		return status
+	}
 	parentPID, err := service.ProcessParentPID(lockStatus.PID)
 	if err != nil {
 		status.DaemonRunning = false

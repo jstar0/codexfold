@@ -1327,7 +1327,7 @@ func newFSServeCommand() *cobra.Command {
 					delete(pendingRecovery, state.SessionID)
 				}
 				if len(notLoaded) != 0 {
-					observation.Fatal = errors.Join(notLoaded...)
+					observation.Fatal = errors.Join(append([]error{observation.Fatal}, notLoaded...)...)
 					return observation
 				}
 				if profileStartup {

@@ -653,6 +653,30 @@ func TestDeletedNameCanBeUsedAgain(t *testing.T) {
 			t.Fatalf("a deleted session came back: %v", errno)
 		}
 	}
+
+	// What is deleted is deleted, also when that cannot be written down.
+	handle, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if errno := filesystem.Release(handle); errno != 0 {
+		t.Fatal(errno)
+	}
+	folder := filepath.Join(store, "fs")
+	if err := os.Rename(folder, folder+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	unlink()
+	if err := os.Rename(folder+"-away", folder); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if _, errno := filesystem.Getattr(name); errno != syscall.ENOENT {
+		t.Fatalf("a deleted file came back: %v", errno)
+	}
+	if err := filesystem.FoldNativeReplacements(t.Context(), nil); err != nil || len(filesystem.managedNamespace.Native) != 0 {
+		t.Fatalf("%v is still remembered: %v", filesystem.managedNamespace.Native, err)
+	}
 }
 
 // Folding moves a file from the native folder to the store. Whoever looks at
