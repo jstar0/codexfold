@@ -7,252 +7,125 @@
 <meta name="description" content="{{meta.description}}">
 <link rel="canonical" href="{{canonical}}">
 {{alternates}}
-<meta property="og:type" content="website">
 <meta property="og:title" content="{{meta.title}}">
 <meta property="og:description" content="{{meta.description}}">
+<meta property="og:type" content="website">
 <meta property="og:url" content="{{canonical}}">
-<meta name="theme-color" content="#0a0f1c">
+<meta property="og:image" content="{{origin}}/assets/{{og}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#080b1c" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
 <link rel="preload" href="/assets/plex-sans-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/{{css}}">
-<script>document.documentElement.classList.add('js')</script>
-<script src="/assets/{{js}}" defer></script>
+<script>if(window.WebGL2RenderingContext&&!matchMedia('(prefers-reduced-motion: reduce), (max-height: 479px)').matches)document.documentElement.classList.add('live')</script>
 </head>
 <body>
-<a class="skip" href="#main">{{nav.skip}}</a>
+<a class="skip" href="#film">{{nav.skip}}</a>
+<header class="nav">
+  <a class="brand" href="/{{code}}/" aria-label="CodexFold">{{glyph}}<span>CodexFold</span></a>
+  <nav aria-label="{{nav.lang}}" class="langs">{{langs}}</nav>
+  <a class="source" href="https://github.com/jstar0/codexfold">GitHub</a>
+</header>
 
-<header class="top">
-    <div class="wrap top-row">
-      <a class="brand" href="{{home}}" aria-label="CodexFold">
-        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5.4" fill="#2b48dc"/><path fill="#fff" d="M5.422 7.111H9.333L11.111 8.889L12.889 7.111L14.667 8.889L16.444 7.111L18.222 8.889L20 7.111L20 15.111L18.222 16.889L16.444 15.111L14.667 16.889L12.889 15.111L11.111 16.889L9.333 15.111H5.422A1.422 1.422 0 0 1 4 13.689V8.533A1.422 1.422 0 0 1 5.422 7.111Z"/><path fill="#a0adf0" d="M9.333 7.111L11.111 8.889V16.889L9.333 15.111ZM12.889 7.111L14.667 8.889V16.889L12.889 15.111ZM16.444 7.111L18.222 8.889V16.889L16.444 15.111Z"/></svg>
-        <span>CodexFold</span>
-      </a>
-      <nav class="links" aria-label="CodexFold">
-        <a href="#fold">{{nav.how}}</a>
-        <a href="#results">{{nav.results}}</a>
-        <a href="#platforms">{{nav.install}}</a>
-        <a href="https://github.com/jstar0/codexfold">GitHub</a>
-      </nav>
-      <details class="lang">
-        <summary aria-label="{{nav.lang}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 0c1.7 1.8 2.6 4 2.6 6.5S9.7 12.7 8 14.5M8 1.5C6.3 3.3 5.4 5.5 5.4 8s.9 4.7 2.6 6.5M1.8 6h12.4M1.8 10h12.4" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>{{lang_name}}</summary>
-        <ul>{{langmenu}}</ul>
-      </details>
-    </div>
-  </header>
-
-<main id="main">
-<section class="stage">
-  <div class="logs" aria-hidden="true">{{logs}}</div>
-  <div class="hero wrap">
-    <div class="hero-text">
-      <h1>{{hero.title}}</h1>
-      <p class="lede">{{hero.lede}}</p>
-      <div class="install">
-        <span class="install-label" id="install-label">{{hero.install}}</span>
-        <div class="install-box">
-          <!--email_off--><code aria-labelledby="install-label">go install github.com/jstar0/codexfold/cmd/codexfold@main</code><!--/email_off-->
-          <button type="button" class="copy" data-copy="go install github.com/jstar0/codexfold/cmd/codexfold@main" data-done="{{hero.copied}}">{{hero.copy}}</button>
-        </div>
-      </div>
-      <div class="actions">
-        <a class="btn primary" href="https://github.com/jstar0/codexfold/releases/tag/{{version}}">{{hero.cta}}</a>
-        <a class="btn" href="https://github.com/jstar0/codexfold">{{hero.source}}</a>
-      </div>
-      <p class="status">{{hero.status}}</p>
-    </div>
-
-    <figure class="mac">
-      <div class="menubar" aria-hidden="true">
-        <span class="mb-cf"><svg viewBox="0 0 18 11"><path d="M1.6 0H6V9H1.6A1.6 1.6 0 0 1 0 7.4V1.6A1.6 1.6 0 0 1 1.6 0ZM8 2 10 0V9L8 11ZM12 2 14 0V9L12 11ZM16 2 18 0V9L16 11Z"/><path d="M6 0 8 2V11L6 9ZM10 0 12 2V11L10 9ZM14 0 16 2V11L14 9Z" opacity=".5"/></svg>↓{{mac.pct}}%</span>
-        <span class="mb-ic"><svg viewBox="0 0 16 16"><path d="M8 12.6 9.6 11a2.3 2.3 0 0 0-3.2 0L8 12.6Zm-3.3-3.3 1 1a3.3 3.3 0 0 1 4.6 0l1-1a4.7 4.7 0 0 0-6.6 0Zm-2.2-2.2 1 1a6.4 6.4 0 0 1 9 0l1-1a7.8 7.8 0 0 0-11 0Z"/></svg></span>
-        <span class="mb-ic"><svg viewBox="0 0 22 12"><rect x=".6" y=".6" width="18" height="10.8" rx="3" fill="none" stroke="currentColor" stroke-width="1.1" opacity=".5"/><rect x="2.2" y="2.2" width="13" height="7.6" rx="1.8"/><rect x="19.6" y="4" width="1.6" height="4" rx=".8" opacity=".5"/></svg></span>
-        <span class="mb-clock">{{app.clock}}</span>
-      </div>
-      <div class="pop" role="img" aria-label="{{mac.a11y}}">
-        <div class="pop-body">
-          <div class="g head">
-            <span class="ok"><svg viewBox="0 0 16 16"><path d="M4.2 8.3 6.8 10.8 11.8 5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <span><b>CodexFold</b><small>{{app.summary}}</small></span>
-          </div>
-          <div class="g storage">
-            <div class="st-top">
-              <span><small>{{app.saved}}</small><strong>{{mac.saved}}</strong></span>
-              <em>{{mac.pct}}%</em>
-            </div>
-            <svg class="spark" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area" d="{{mac.area}}"/><path class="spark-line" d="{{mac.line}}" pathLength="1"/></svg>
-            <div class="st-row">
-              <span><small><svg viewBox="0 0 16 16"><path d="M5 2.5h5.5L13 5v8.5H5z M3 4.5v11h8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>{{app.original}}</small><span>{{mac.logical}}</span></span>
-              <span class="r"><small><svg viewBox="0 0 16 16"><rect x="2" y="5" width="12" height="6.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="11.2" cy="8.25" r=".9"/></svg>{{app.usage}}</small><span>{{mac.physical}}</span></span>
-            </div>
-          </div>
-          <div class="comp">
-            <small>{{app.components}}</small>
-            <ul class="g">
-              <li><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2 7.1 10 10.9 6" fill="none" stroke="#0b1a10" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{app.c1}}</li>
-              <li><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2 7.1 10 10.9 6" fill="none" stroke="#0b1a10" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{app.c2}}</li>
-              <li><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2 7.1 10 10.9 6" fill="none" stroke="#0b1a10" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{app.c3}}</li>
-              <li><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M5.2 8.2 7.1 10 10.9 6" fill="none" stroke="#0b1a10" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>{{app.c4}}</li>
-            </ul>
-          </div>
-        </div>
-        <div class="pop-foot">
-          <span class="gbtn primary"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 6h12" stroke="currentColor" stroke-width="1.3"/></svg>{{app.open}}</span>
-          <span class="gbtn round"><svg viewBox="0 0 16 16"><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.8 2.8v2.6h-2.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-          <span class="gbtn round"><svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></span>
-        </div>
-      </div>
-      <figcaption>{{hero.visual_note}}</figcaption>
-    </figure>
+<main>
+<div class="deck">
+<div class="stage">
+  <i class="probe"></i>
+  <div class="words">
+    <h1>{{hero.title}}</h1>
+    <p class="lede">{{hero.lede}}</p>
+    <p class="acts"><a class="button" href="#install">{{hero.cta}}</a></p>
   </div>
-</section>
-
-<section class="wrap split" id="fold" aria-labelledby="fold-title">
-  <div class="split-text">
-    <h2 id="fold-title">{{fold.title}}</h2>
-    <p>{{fold.lede}}</p>
-  </div>
-  <figure class="split-body viz" aria-label="{{viz.label}}">
-    {{viz}}
-    <figcaption>
-      <p class="viz-state" aria-live="polite" data-before="{{viz.before}}" data-after="{{viz.after}}">{{viz.before}}</p>
-      <button type="button" class="toggle" data-fold="{{viz.fold}}" data-unfold="{{viz.unfold}}" aria-pressed="false">{{viz.fold}}</button>
-    </figcaption>
-    <ul class="legend">
-      <li><i class="o1"></i>{{viz.o1}}</li>
-      <li><i class="o2"></i>{{viz.o2}}</li>
-      <li><i class="o3"></i>{{viz.o3}}</li>
-      <li><i class="o4"></i>{{viz.o4}}</li>
-      <li><i class="u"></i>{{viz.unique}}</li>
-    </ul>
-    <p class="viz-note">{{viz.note}}</p>
+  <canvas class="c-field" aria-hidden="true"></canvas>
+  <p class="say say-same" aria-hidden="true">{{fold.same}}</p>
+  <ul class="names" aria-hidden="true"><li><span>{{fold.own}}</span></li><li><span>AGENTS.md</span></li><li><span>main.go</span></li><li><span>$ go test</span></li><li><span>README.md</span></li><li><span>git diff</span></li></ul>
+  <figure class="gauge">
+    <button type="button" id="strip" aria-pressed="false" aria-label="{{fold.open}}">{{strip}}<span class="now under" aria-hidden="true"><span>{{fold.now}}</span><b><i class="n-disk">15.3</i> GB</b></span><span class="now"><span>{{fold.now}}</span><b><i class="n-disk">15.3</i> GB</b></span><span class="saved"><span class="once">{{fold.once}}</span><span>{{fold.saved}}</span><b><i class="n-saved">38.2</i> GB</b></span></button>
+    <figcaption><span class="rule"></span><span>{{fold.was}}</span><span class="rule"></span></figcaption>
   </figure>
-</section>
+  <section class="how" id="how">
+    <div class="fact"><div><h2>{{how.3t}}</h2><p>{{how.3}}</p></div>{{draw.3}}</div>
+    <div class="fact"><div><h2>{{how.1t}}</h2><p>{{how.1}}</p></div>{{draw.1}}</div>
+    <div class="fact"><div><h2>{{how.2t}}</h2><p>{{how.2}}</p></div>{{draw.2}}</div>
+  </section>
+  <div class="tags" aria-hidden="true"><p class="t-idle"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5"/><circle cx="18" cy="18" r="15.5" pathLength="1"/></svg>{{draw.idle}}</p><p class="t-old">{{draw.old}}</p><p class="t-new">{{draw.new}}</p></div>
+  <section class="app" id="app">
+    <div class="window" id="window" data-light="/assets/{{app.light.clip}}" data-dark="/assets/{{app.dark.clip}}">
+      <picture><source srcset="/assets/{{app.dark}}" media="(prefers-color-scheme: dark)"><img src="/assets/{{app.light}}" width="1080" height="1168" alt="{{app.alt}}" decoding="async"></picture>
+    </div>
+    <div class="app-text">
+      <h2>{{app.title}}</h2>
+    </div>
+  </section>
+  <canvas class="c-strip" aria-hidden="true"></canvas>
+</div>
+</div>
 
-<section class="band" id="results" aria-labelledby="results-title">
-  <div class="wrap split">
-    <div class="split-text">
-      <h2 id="results-title">{{results.title}}</h2>
-      <p>{{results.lede}}</p>
-      <p class="fine">{{results.note}} <a href="https://github.com/jstar0/codexfold/blob/main/CHANGELOG.md">{{results.source}}</a></p>
-    </div>
-    <div class="split-body">
-      <dl class="bars">
-        <div class="bar" style="--p:100"><dt>{{results.bar1}}</dt><dd>{{results.v1}}</dd><span class="track"><span class="fill src"></span></span></div>
-        <div class="bar" style="--p:34.93"><dt>{{results.bar2}}</dt><dd>{{results.v2}}</dd><span class="track"><span class="fill"></span></span></div>
-        <div class="bar" style="--p:23.99"><dt>{{results.bar3}}</dt><dd>{{results.v3}}</dd><span class="track"><span class="fill"></span></span></div>
-      </dl>
-      <ul class="facts">
-        <li>{{results.f1}}</li>
-        <li>{{results.f2}}</li>
-        <li>{{results.f3}}</li>
-      </ul>
-    </div>
+<section class="film" id="film">
+  <canvas class="c-film" aria-hidden="true"></canvas>
+  <div class="film-text">
+    <h2>{{film.title}}</h2>
   </div>
+  <button type="button" class="screen" id="play" data-src="/assets/{{film.file}}" data-captions="/assets/{{film.captions}}" data-lang="{{lang}}" data-label="{{lang_name}}">
+    <img src="/assets/{{film.poster}}" width="900" height="1203" alt="" loading="lazy" decoding="async">
+    <span class="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.6v14.8L19.4 12z"/></svg>{{film.play}}</span>
+  </button>
 </section>
 
-<section class="wrap split gui" id="gui" aria-labelledby="gui-title">
-  <div class="split-text">
-    <h2 id="gui-title">{{gui.title}}</h2>
-    <p>{{gui.lede}}</p>
-    <h3>{{gui.mac_t}}</h3>
-    <p>{{gui.mac}}</p>
-    <h3>{{gui.win_t}}</h3>
-    <p>{{gui.win}}</p>
-  </div>
-  <figure class="split-body winshot">
-    <div class="win" role="img" aria-label="{{win.a11y}}" lang="zh-CN">
-      <div class="win-bar" aria-hidden="true"><i>&#8211;</i><i>&#9633;</i><i>&#215;</i></div>
-      <div class="win-head">
-        <span class="wpill"><span class="wok"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 8.1 7.3 9.8 10.5 6.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><b>CodexFold</b><small>运行正常</small></span></span>
-        <span class="wbtns"><span class="wbtn">&#8635; 检查状态</span><span class="wbtn blue">查看诊断</span><span class="wbtn round">&#8943;</span></span>
-      </div>
-      <div class="wcards">
-        <div><small>压缩减少</small><b class="blue">{{mac.saved}}</b></div>
-        <div><small>压缩比例</small><b>{{win.ratio}}</b></div>
-        <div><small>会话数据</small><b>{{mac.logical}}</b></div>
-        <div><small>磁盘占用</small><b>{{mac.physical}}</b></div>
-      </div>
-      <div class="wpanel wfold">
-        <b>自动折叠</b><span class="wstate">等待下次检查</span><span class="wtoggle"><i></i></span><span class="wlabel">启用</span>
-      </div>
-      <div class="wpanel">
-        <div class="wp-head"><b>空间变化</b><span class="seg"><i>1 小时</i><i>24 小时</i><i>7 天</i><i class="on">30 天</i></span></div>
-        <div class="wlegend"><span class="dash">原始大小</span><span class="solid">当前占用</span></div>
-        <svg class="wchart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true">
-          <path class="wgrid" d="M0 1H600M0 50H600M0 100H600M0 149H600"/>
-          <path class="wsaved" d="{{win.area}}"/>
-          <path class="wl" d="{{win.logical}}"/>
-          <path class="wp" d="{{win.physical}}"/>
-        </svg>
-        <div class="waxis"><span>30 天前</span><span>现在</span></div>
-      </div>
+<div class="hold">
+<section class="install" id="install">
+  <div class="install-head"><h2>{{install.title}}</h2><p>{{install.lede}}</p></div>
+  <div class="systems">
+    <div class="tabs" role="tablist" aria-label="{{install.title}}">
+      <button type="button" role="tab" id="tab-linux" aria-controls="linux" aria-selected="true">Linux</button>
+      <button type="button" role="tab" id="tab-macos" aria-controls="macos" aria-selected="false" tabindex="-1">macOS</button>
+      <button type="button" role="tab" id="tab-windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows</button>
     </div>
-    <figcaption>{{gui.win_note}}</figcaption>
-  </figure>
-</section>
-
-<section class="band" id="how" aria-labelledby="how-title">
-  <div class="wrap split">
-    <div class="split-text">
-      <h2 id="how-title">{{how.title}}</h2>
-      <ol class="steps">
-        <li><h3>{{how.s1t}}</h3><p>{{how.s1}}</p></li>
-        <li><h3>{{how.s2t}}</h3><p>{{how.s2}}</p></li>
-        <li><h3>{{how.s3t}}</h3><p>{{how.s3}}</p></li>
+    <div class="panel" role="tabpanel" id="linux" aria-labelledby="tab-linux">
+      <p class="need">{{linux.need}}</p>
+      <ol>
+        <li><p>{{linux.1}}</p>{{cmd:sudo apt install fuse3}}</li>
+        <li><p>{{linux.2}}</p></li>
+        <li><p>{{linux.3}}</p>{{cmd:codexfold fs service install --apply --canonical-namespace|codexfold fs namespace activate --apply}}</li>
       </ol>
     </div>
-    <figure class="split-body terminal">
-      <pre tabindex="0"><code>{{terminal}}</code></pre>
-      <figcaption>{{how.caption}}</figcaption>
-    </figure>
+    <div class="panel" role="tabpanel" id="macos" aria-labelledby="tab-macos">
+      <p class="need">{{macos.need}}</p>
+      <ol>
+        <li><p>{{macos.1}}</p>{{cmd:git clone https://github.com/jstar0/codexfold|cd codexfold|./scripts/build-macos.sh}}</li>
+        <li><p>{{macos.2}}</p></li>
+        <li><p>{{macos.3}}</p>{{cmd:"$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply}}</li>
+      </ol>
+    </div>
+    <div class="panel" role="tabpanel" id="windows" aria-labelledby="tab-windows">
+      <p class="need">{{windows.need}}</p>
+      <ol>
+        <li><p>{{windows.1}}</p>{{cmd:go install github.com/jstar0/codexfold/cmd/codexfold@main}}</li>
+        <li><p>{{windows.2}}</p></li>
+      </ol>
+    </div>
+    <details class="leave">
+      <summary>{{leave.title}}</summary>
+      <p>{{leave.body}}</p>
+      {{cmd:codexfold fs restore-all --apply|codexfold fs service stop --apply|codexfold fs namespace deactivate --apply}}
+    </details>
   </div>
 </section>
-
-<section class="wrap split" aria-labelledby="safety-title">
-  <div class="split-text"><h2 id="safety-title">{{safety.title}}</h2></div>
-  <ul class="split-body promises">
-    <li>{{safety.1}}</li>
-    <li>{{safety.2}}</li>
-    <li>{{safety.3}}</li>
-    <li>{{safety.4}}</li>
-    <li>{{safety.5}}</li>
-    <li>{{safety.6}}</li>
-  </ul>
-</section>
-
-<section class="band" id="platforms" aria-labelledby="platforms-title">
-  <div class="wrap">
-    <div class="platforms-head">
-      <h2 id="platforms-title">{{platforms.title}}</h2>
-      <p>{{platforms.lede}}</p>
-    </div>
-    <div class="platforms">
-      <article>
-        <h3>macOS 27 <span class="tag">{{platforms.status}}</span></h3>
-        <p>{{platforms.mac}}</p>
-        <a href="https://github.com/jstar0/codexfold/blob/main/{{readme}}#macos">{{platforms.mac_link}}</a>
-      </article>
-      <article>
-        <h3>Linux <span class="tag">{{platforms.status}}</span></h3>
-        <p>{{platforms.linux}}</p>
-        <a href="https://github.com/jstar0/codexfold/blob/main/{{readme}}#linux">{{platforms.linux_link}}</a>
-      </article>
-      <article>
-        <h3>Windows <span class="tag">{{platforms.status}}</span></h3>
-        <p>{{platforms.win}}</p>
-        <a href="https://github.com/jstar0/codexfold/blob/main/docs/windows-preview.md">{{platforms.win_link}}</a>
-      </article>
-    </div>
-    <a class="btn primary wide" href="https://github.com/jstar0/codexfold/releases">{{platforms.cta}}</a>
-  </div>
-</section>
+</div>
 </main>
 
-<footer class="foot">
-  <div class="wrap foot-row">
-    <p>{{footer.disclaimer}}</p>
-    <p class="foot-links"><a href="https://github.com/jstar0/codexfold/blob/main/LICENSE">{{footer.license}}</a><a href="https://github.com/jstar0/codexfold">{{footer.source}}</a></p>
+<footer class="end">
+  {{pleats}}
+  <div class="end-text">
+    <p class="last">{{fold.once}}</p>
+    <p><a href="https://github.com/jstar0/codexfold">github.com/jstar0/codexfold</a></p>
+    <details class="fine"><summary>{{footer.how}}</summary><p>{{footer.data}}</p></details>
+    <p class="fine">{{footer.license}} {{footer.disclaimer}}</p>
   </div>
 </footer>
+<div class="live-region" role="status" id="status" data-copied="{{copy.done}}"></div>
+<script type="module" src="/assets/{{js}}"></script>
 </body>
 </html>
