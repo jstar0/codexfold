@@ -64,7 +64,7 @@ Codex 会把闲置一周的会话压缩归档，想接着聊，得先把整个�
 
 ## 怎么做到的
 
-<div align="center"><video src="https://github.com/user-attachments/assets/022e2f1e-e204-4d48-91a4-bd3c23b9e009" controls></video></div>
+<div align="center"><video src="https://github.com/user-attachments/assets/e0d0fb8a-7cf1-4328-b83c-db6d56002d02" controls></video></div>
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-dark.svg">
@@ -82,7 +82,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-zh-CN-dark.webp">
 <img src="docs/images/app-zh-CN-light.webp" width="680" alt="macOS 上的 CodexFold 窗口：已节省 46.26 GB，下面是自动折叠的开关">
 </picture>
-<br><sub>App 算的是整个会话文件夹，还没折叠的文件也在内。</sub>
+<br><sub>App 算的是整个会话文件夹，还没折叠的文件也在内。自动折叠随时能开能关，折好的会话照样能用。</sub>
 </p>
 
 ## 安装
