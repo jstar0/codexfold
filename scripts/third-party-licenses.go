@@ -24,11 +24,11 @@ import (
 )
 
 // The programs in .goreleaser.yaml. Listing packages needs no compiler for them.
-var targets = []struct{ os, cgo, tags, program string }{
-	{"darwin", "0", "", "./cmd/codexfold"},
-	{"windows", "0", "", "./cmd/codexfold"},
-	{"linux", "1", "fuse,fuse3", "./cmd/codexfold"},
-	{"linux", "0", "", "./cmd/codexfold-app"},
+var targets = []struct{ os, cgo, program string }{
+	{"darwin", "0", "./cmd/codexfold"},
+	{"windows", "0", "./cmd/codexfold"},
+	{"linux", "1", "./cmd/codexfold"},
+	{"linux", "0", "./cmd/codexfold-app"},
 }
 
 // Code that a library copied in without the license text that belongs to it.
@@ -59,7 +59,7 @@ func write(output string) error {
 	files := map[string]map[string]string{} // "path version" -> license file -> its name in the library
 	for _, target := range targets {
 		for _, arch := range []string{"amd64", "arm64"} {
-			if err := collect(files, target.os, arch, target.cgo, target.tags, target.program); err != nil {
+			if err := collect(files, target.os, arch, target.cgo, target.program); err != nil {
 				return err
 			}
 		}
@@ -92,8 +92,8 @@ func write(output string) error {
 
 // collect finds the license files beside every package of a program and in the
 // folders above it, because a library may contain code with its own license.
-func collect(files map[string]map[string]string, goos, goarch, cgo, tags, program string) error {
-	list := exec.Command("go", "list", "-deps", "-tags", tags, "-f",
+func collect(files map[string]map[string]string, goos, goarch, cgo, program string) error {
+	list := exec.Command("go", "list", "-deps", "-f",
 		"{{with .Module}}{{if not .Main}}{{$.Dir}}\t{{.Dir}}\t{{.Path}}\t{{.Version}}{{end}}{{end}}", program)
 	list.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED="+cgo)
 	list.Stderr = os.Stderr

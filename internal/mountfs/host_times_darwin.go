@@ -1,4 +1,4 @@
-//go:build (darwin && fuse && cgo) || (linux && fuse && fuse3 && cgo)
+//go:build darwin && fuse && cgo
 
 package mountfs
 

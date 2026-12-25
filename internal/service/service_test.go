@@ -143,7 +143,7 @@ func TestRenderSystemdUsesTheSameServeArgumentsAndRestartPolicy(t *testing.T) {
 	}
 	text := string(definition)
 	for _, required := range []string{
-		"[Service]", "Type=simple", "Restart=on-failure", "RestartSec=2s", "TimeoutStopSec=30s",
+		"StartLimitIntervalSec=0", "[Service]", "Type=notify", "Restart=on-failure", "RestartSec=2s", "TimeoutStopSec=30s",
 		"--canonical-namespace", "--native-root", "--operation-trace",
 		"--enrollment-interval", "5m0s", "--enrollment-canary",
 		"ExecStart=:\"", "StandardOutput=append:", "StandardError=append:", "\\x20", "%%", "$",

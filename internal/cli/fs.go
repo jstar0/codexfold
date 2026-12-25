@@ -1471,7 +1471,7 @@ func newFSServeCommand() *cobra.Command {
 				})
 			} else {
 				startEnrollment()
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity})
+				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: service.NotifyReady})
 			}
 			cancel()
 			<-managedHeartbeatDone

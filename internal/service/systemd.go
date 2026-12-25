@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,9 +129,14 @@ func RenderSystemd(options Options) ([]byte, error) {
 	var output bytes.Buffer
 	output.WriteString("[Unit]\n")
 	output.WriteString("Description=CodexFold transparent session filesystem\n")
-	output.WriteString("After=default.target\n\n")
+	output.WriteString("After=default.target\n")
+	// Without the service the files are gone, so systemd must never give up.
+	output.WriteString("StartLimitIntervalSec=0\n\n")
 	output.WriteString("[Service]\n")
-	output.WriteString("Type=simple\n")
+	// Started means that the files can be used. Preparing a large store may
+	// take long after a crash, and starting again would only take longer.
+	output.WriteString("Type=notify\n")
+	output.WriteString("TimeoutStartSec=infinity\n")
 	output.WriteString("ExecStart=:")
 	output.WriteString(strings.Join(execStart, " "))
 	output.WriteByte('\n')
@@ -146,6 +152,19 @@ func RenderSystemd(options Options) ([]byte, error) {
 	output.WriteString("\n\n[Install]\n")
 	output.WriteString("WantedBy=default.target\n")
 	return output.Bytes(), nil
+}
+
+// NotifyReady tells systemd that the files can be used. It does nothing when
+// something else started the service.
+func NotifyReady() {
+	address := &net.UnixAddr{Name: os.Getenv("NOTIFY_SOCKET"), Net: "unixgram"}
+	if address.Name == "" {
+		return
+	}
+	if connection, err := net.DialUnix(address.Net, nil, address); err == nil {
+		_, _ = connection.Write([]byte("READY=1"))
+		_ = connection.Close()
+	}
 }
 
 func SystemdUnitName(label string) (string, error) {

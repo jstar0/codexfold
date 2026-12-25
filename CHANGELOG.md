@@ -18,6 +18,19 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Every release archive carries `THIRD_PARTY_LICENSES.txt`, the licenses of the
   libraries inside the programs.
 
+### Changed
+
+- The Linux mount no longer uses libfuse and only needs the `fuse3` package. One
+  program runs with every version of it. In the same virtual machine, listing
+  3,000 files with details takes 0.23 instead of 2.8 seconds, and opening a
+  folded file and reading its beginning 0.17 instead of 0.56 milliseconds.
+- On Linux a file that was deleted or replaced while a program had it open stays
+  readable and writable for that program, as in any other folder.
+- The Linux service counts as started once the folders are there, and systemd
+  never stops trying to start it again. An existing installation gets this after
+  `codexfold fs service stop --apply` and the install command from
+  [Install](docs/install.md#linux).
+
 ### Fixed
 
 - The settings now offer "5 minutes" for how often to check. That has always

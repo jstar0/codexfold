@@ -750,7 +750,7 @@ func (f *Filesystem) renameManagedLocked(id, oldPath, newPath string) syscall.Er
 		if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() {
 			// Append transactions reopen by path. Never redirect an existing
 			// native writer into the restored managed file or lose its tail.
-			if f.nativePathBusyLocked(newPath) || f.nativeSnapshotPathLocked(target) {
+			if f.nameInUseLocked(newPath) || f.nativeSnapshotPathLocked(target) {
 				return syscall.EBUSY
 			}
 			recorded, err := newNativeCleanup(target, info, "")
@@ -806,6 +806,7 @@ func (f *Filesystem) renameManagedLocked(id, oldPath, newPath string) syscall.Er
 	}
 	delete(f.paths, oldPath)
 	f.paths[newPath] = id
+	f.detachHandlesLocked(newPath)
 	now := time.Now()
 	f.bumpDirectoryGenerationLocked(path.Dir(oldPath), now)
 	f.bumpDirectoryGenerationLocked(path.Dir(newPath), now)
@@ -894,7 +895,7 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	if dest, err := os.Lstat(target); err == nil && dest.IsDir() {
 		return syscall.EISDIR
 	}
-	if f.nativePathBusyLocked(newPath) || f.nativeSnapshotPathLocked(target) {
+	if f.nameInUseLocked(newPath) || f.nativeSnapshotPathLocked(target) {
 		return syscall.EBUSY
 	}
 	displaced := f.paths[newPath]
@@ -922,6 +923,7 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 		f.managedNamespace = n
 	}
 	delete(f.paths, newPath)
+	f.detachHandlesLocked(newPath)
 	for _, h := range f.handles {
 		if h.nativePath == source {
 			h.nativePath = target

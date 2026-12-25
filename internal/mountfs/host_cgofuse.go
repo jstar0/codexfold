@@ -1,4 +1,4 @@
-//go:build (darwin && fuse && cgo) || (linux && fuse && fuse3 && cgo)
+//go:build darwin && fuse && cgo
 
 package mountfs
 
@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -532,9 +531,7 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 	if options.Foreground {
 		arguments = append(arguments, "-f")
 	}
-	if runtime.GOOS == "darwin" {
-		arguments = append(arguments, "-o", "backend=nfs", "-o", "volname=CodexFold")
-	}
+	arguments = append(arguments, "-o", "backend=nfs", "-o", "volname=CodexFold")
 	done := make(chan struct{})
 	go func() {
 		select {

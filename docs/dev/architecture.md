@@ -22,7 +22,7 @@ These are the product. An implementation may be replaced, these may not be weake
 Codex CLI, desktop app, IDE extensions
         │  ordinary file operations on ~/.codex/sessions (a link into the mount)
         ▼
-Linux: FUSE3 host                      internal/mountfs/host_cgofuse.go
+Linux: FUSE protocol, in Go            internal/mountfs/host_linux.go, node_linux.go
 macOS: Swift FSKit extension           platform/darwin/fskit/Extension
         │  macOS only: versioned protocol over a Unix socket, internal/fskitproto
         ▼
@@ -107,7 +107,7 @@ Content added after folding is not folded a second time by itself. `fs compact` 
 
 Every change of more than one file is written to a journal first. At start the daemon goes through it before it mounts anything: a step whose result is already the answer is completed, any other is undone. A reservation that never became a folded file is dropped.
 
-An unmounted `fold-fs` stays empty and read-only until a mount that identifies itself as CodexFold is there. systemd or launchd restarts the daemon, and on macOS a supervisor puts the mount back. CodexFold restarts only its own parts, never Codex.
+An unmounted `fold-fs` stays empty and read-only until a mount that identifies itself as CodexFold is there. When the daemon is killed on Linux, its mount stays behind and answers every request with an error until the next daemon replaces it, so nothing can be written into the empty folder. systemd or launchd restarts the daemon, and on macOS a supervisor puts the mount back. CodexFold restarts only its own parts, never Codex.
 
 A failure that heals within ten seconds is recorded and not shown. After that there is one window with the reason, the effect and what to do.
 
@@ -125,6 +125,7 @@ Report a saving only for space that is really free again. Originals, loose piece
 | Sharing only common beginnings, hard links, APFS clones | Forks often differ from the first line on, and a shared file cannot be continued separately |
 | Restoring a session when it is opened | The opened session takes its full size again, and opening a large one takes long |
 | macFUSE or another kernel extension | People would have to lower their Mac's security |
+| libfuse on Linux | It names files only by path, so a deleted file that a program still has open needs hidden stand-ins. Its two versions also need a separate build each. The Linux mount speaks the FUSE protocol itself |
 | FUSE-T over NFS, and FUSE-T's own FSKit backend | The first puts a network filesystem in between; the second lost bytes in tests |
 | FSKit from Go alone | Could not keep the extension and its open files alive reliably |
 | Two compressed copies of everything | Costs space and adds states, without a failure it would cover |

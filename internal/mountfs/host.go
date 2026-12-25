@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-var ErrPrerequisite = errors.New("FUSE host prerequisite is unavailable in this build")
+var ErrPrerequisite = errors.New("this program was built without a mount")
 
 type HostOptions struct {
 	MountPoint        string
@@ -17,6 +17,7 @@ type HostOptions struct {
 	OperationRecorder func(string)
 	Activity          *IOActivityCounter
 	BuildSHA256       string
+	Ready             func() // called once the files can be used
 }
 
 func Mount(ctx context.Context, options HostOptions) error {
