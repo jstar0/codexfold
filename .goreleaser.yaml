@@ -51,6 +51,8 @@ builds:
 
 archives:
   - id: codexfold
+    # Only the Linux archive has codexfold-app until Windows has a mount.
+    allow_different_binary_count: true
     formats: [tar.gz]
     format_overrides:
       - goos: windows
