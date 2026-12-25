@@ -64,7 +64,7 @@ The background service uses about 420 MB of memory, or about 530 MB on macOS wit
 
 ## How it works
 
-<div align="center"><video src="https://github.com/user-attachments/assets/18782205-98ed-4d57-8e33-1bd1a686f0ac" controls></video></div>
+<div align="center"><video src="https://github.com/user-attachments/assets/b7901c2b-71ac-4176-b1a4-6e8816d3f9dc" controls></video></div>
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-dark.svg">

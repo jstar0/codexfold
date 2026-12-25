@@ -64,7 +64,7 @@ Codex 会把闲置一周的会话压缩归档，想接着聊，得先把整个�
 
 ## 怎么做到的
 
-<div align="center"><video src="https://github.com/user-attachments/assets/022e2f1e-e204-4d48-91a4-bd3c23b9e009" controls></video></div>
+<div align="center"><video src="https://github.com/user-attachments/assets/e0d0fb8a-7cf1-4328-b83c-db6d56002d02" controls></video></div>
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-dark.svg">
