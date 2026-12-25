@@ -212,7 +212,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 xvfb
+          # The one that comes with the desktop of this version.
+          sudo apt-get install -y xvfb ${{ matrix.os == 'ubuntu-22.04' && 'libwebkit2gtk-4.0-37' || 'libwebkit2gtk-4.1-0' }}
+          ldconfig -p | grep libwebkit2gtk
       - name: Test the window on Linux
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum go test ./cmd/codexfold-app ./internal/desktop -count=1
