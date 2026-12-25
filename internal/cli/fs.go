@@ -3484,6 +3484,9 @@ func storageStatusSnapshot(inventory storage.Inventory, scanErr error, observedA
 	return snapshot
 }
 
+// storageStatusFirstLook is how often a new installation looks for its files.
+var storageStatusFirstLook = 5 * time.Second
+
 func startStorageStatusReporter(
 	ctx context.Context,
 	diagnostics io.Writer,
@@ -3504,24 +3507,37 @@ func startStorageStatusReporter(
 		// The reporter only reads, so it may reuse what earlier scans read from
 		// unchanged manifests; decoding all of them took seconds each time.
 		manifests := storage.SharedManifestCache(store)
-		publishCurrent := func() {
+		publishCurrent := func() (empty bool) {
 			inventory, err := scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: manifests})
 			if errors.Is(err, context.Canceled) {
-				return
+				return false
 			}
 			if publishErr := publish(statusPath, storageStatusSnapshot(inventory, err, time.Now())); publishErr != nil {
 				_, _ = fmt.Fprintf(diagnostics, "write storage status: %v\n", publishErr)
 			}
+			return err == nil && inventory.LogicalSessionBytes == 0
 		}
-		// A new installation has no earlier numbers to show while it waits.
-		if _, err := os.Stat(statusPath); errors.Is(err, os.ErrNotExist) {
-			publishCurrent()
+		// A new installation has no earlier numbers to show while it waits. It
+		// gets its files only when Codex's folders are linked to the mount,
+		// after the service has started, so look again until there are some.
+		var again <-chan time.Time
+		if _, err := os.Stat(statusPath); errors.Is(err, os.ErrNotExist) && publishCurrent() {
+			ticker := time.NewTicker(storageStatusFirstLook)
+			defer ticker.Stop()
+			again = ticker.C
 		}
-		if after != nil {
+		for waiting := after != nil; waiting; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-after:
+				waiting = false
+			case <-refresh:
+				publishCurrent()
+			case <-again:
+				if !publishCurrent() {
+					again = nil
+				}
 			}
 		}
 		publishCurrent()

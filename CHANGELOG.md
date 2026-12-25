@@ -13,6 +13,14 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- The settings now offer "5 minutes" for how often to check. That has always
+  been the default, but the App showed it as 30 minutes and wrote 30 minutes when
+  any other setting was changed. Times written into the settings file by hand
+  are kept as well.
+- A new installation shows its sizes within seconds. Until now it could say 0
+  for 15 minutes.
+- On macOS the time under the pointer in History stays on one line and no longer
+  pushes the chart down.
 - Linux no longer needs `lsof`. Without it nothing was ever folded, and only the
   log said so. The kernel now answers whether a file is being written, and it
   also counts processes that `lsof` could not look into: those of other users,

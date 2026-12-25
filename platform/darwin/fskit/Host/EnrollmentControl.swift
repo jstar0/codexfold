@@ -1,6 +1,7 @@
 import Foundation
 
 enum EnrollmentCheckInterval: String, CaseIterable, Identifiable {
+    case fiveMinutes = "5m"
     case thirtyMinutes = "30m"
     case oneHour = "1h"
     case twoHours = "2h"
@@ -9,6 +10,7 @@ enum EnrollmentCheckInterval: String, CaseIterable, Identifiable {
 
     var duration: TimeInterval {
         switch self {
+        case .fiveMinutes: return 5 * 60
         case .thirtyMinutes: return 30 * 60
         case .oneHour: return 60 * 60
         case .twoHours: return 2 * 60 * 60
@@ -17,6 +19,7 @@ enum EnrollmentCheckInterval: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .fiveMinutes: return L10n.text(.durationFiveMinutes)
         case .thirtyMinutes: return L10n.text(.durationThirtyMinutes)
         case .oneHour: return L10n.text(.rangeOneHour)
         case .twoHours: return L10n.text(.durationTwoHours)
@@ -29,6 +32,7 @@ enum EnrollmentCheckInterval: String, CaseIterable, Identifiable {
 
     var durationString: String {
         switch self {
+        case .fiveMinutes: return "5m0s"
         case .thirtyMinutes: return "30m0s"
         case .oneHour: return "1h0m0s"
         case .twoHours: return "2h0m0s"
@@ -109,11 +113,12 @@ struct EnrollmentSettings: Equatable {
     var archivedOnly: Bool
     var batchSize: EnrollmentBatchSize
 
+    /// What the service does without a policy file, except that nothing folds without a service.
     static let `default` = EnrollmentSettings(
         enabled: false,
-        interval: .thirtyMinutes,
+        interval: .fiveMinutes,
         idleFor: .oneHour,
-        archivedOnly: true,
+        archivedOnly: false,
         batchSize: .automatic
     )
 }
@@ -138,7 +143,7 @@ struct EnrollmentPolicyFile: Equatable, Codable {
     var settings: EnrollmentSettings {
         EnrollmentSettings(
             enabled: enabled,
-            interval: EnrollmentCheckInterval.matching(interval) ?? .thirtyMinutes,
+            interval: EnrollmentCheckInterval.matching(interval) ?? .fiveMinutes,
             idleFor: EnrollmentIdleDuration.matching(stableFor) ?? .oneHour,
             archivedOnly: archivedOnly,
             batchSize: EnrollmentBatchSize.matching(batchSize)
@@ -163,11 +168,13 @@ struct EnrollmentPolicyFile: Equatable, Codable {
         if let stored = existing?.batchSize, EnrollmentBatchSize.matching(stored) == settings.batchSize {
             batchSize = stored
         }
+        // The same goes for a time that was written into the file by hand.
+        let shown = existing?.settings
         return EnrollmentPolicyFile(
             version: 1,
             enabled: settings.enabled,
-            interval: settings.interval.rawValue,
-            stableFor: settings.idleFor.rawValue,
+            interval: existing.flatMap { shown?.interval == settings.interval ? $0.interval : nil } ?? settings.interval.rawValue,
+            stableFor: existing.flatMap { shown?.idleFor == settings.idleFor ? $0.stableFor : nil } ?? settings.idleFor.rawValue,
             archivedOnly: settings.archivedOnly,
             batchSize: max(0, batchSize)
         )

@@ -44,6 +44,14 @@ final class PanelViewTests: XCTestCase {
         XCTAssertTrue(thinned([]).isEmpty)
     }
 
+    /// A longer text wraps beside the two sizes and pushes the chart down.
+    func testTimeUnderThePointerIsShort() {
+        let date = Date(timeIntervalSince1970: 1_797_741_840), us = Locale(identifier: "en_US")
+        XCTAssertFalse(historyTime(date, range: .month, locale: us).contains("2026"))
+        XCTAssertTrue(historyTime(date, range: .week, locale: us).hasPrefix("Dec"))
+        XCTAssertFalse(historyTime(date, range: .day, locale: us).contains("Dec"))
+    }
+
     func testOnlyAnApprovalTheUserCanGiveBecomesARow() {
         let store = StatusStore(appGroupURL: nil, recordsHistory: false)
         XCTAssertNil(store.pendingApproval)
