@@ -27,14 +27,14 @@ codexfold fs service start --apply
 
 按顺序看：
 
-1. 自动折叠是不是关着。App 里有开关，Linux 看[设置](settings.zh-CN.md)。
+1. 自动折叠是不是关着。App 里有开关，没有桌面就看[设置](settings.zh-CN.md)。
 2. 会话有没有闲置满一小时。Codex 里还开着的会话，要等它不再写入。
 3. 磁盘空余有没有 5 GB。不够就不会开始折，有空间后自己继续。
 4. Linux 上看日志 `~/.codex/fold-store/service/logs/stderr.log` 里写了什么。
    - `native writer probe requires lsof`：v0.6.0-beta.1 和更早的版本需要这个程序。更新，或者运行 `sudo apt install lsof`，不用重启服务。
    - `this disk does not support file leases`：在这块盘上看不出哪些文件正在写，所以一直不折。有些网络盘会这样，`~/.codex` 要放在本地磁盘上。
 
-Linux 上想看它在做什么，看 `~/.codex/fold-store/enrollment/status.json` 里的 `phase`：`idle` 是在等下一次检查，`disabled` 是关着。
+它在做什么，App 里会写。没有桌面就看 `~/.codex/fold-store/enrollment/status.json` 里的 `phase`：`idle` 是在等下一次检查，`disabled` 是关着。
 
 ## 折了，磁盘空间却没多出多少
 
@@ -60,4 +60,4 @@ codexfold fs doctor
 
 ## 还是不行
 
-到 [Issues](https://github.com/jstar0/codexfold/issues) 说一声，写上系统版本、`codexfold --version` 和 `fs service status` 的输出。macOS 可以在 App 里导出诊断，里面没有聊天内容。别把会话文件贴上来。
+到 [Issues](https://github.com/jstar0/codexfold/issues) 说一声，写上系统版本、`codexfold --version` 和 `fs service status` 的输出。App 里可以导出诊断，里面没有聊天内容。别把会话文件贴上来。

@@ -45,6 +45,7 @@ the daemon, codexfold fs serve
 | `sessionns`, `nsroots` | Link Codex's folders to the mount and back; which folders are served |
 | `service` | launchd and systemd, health, updates with rollback |
 | `storage` | Free space reserve and size limits |
+| `desktop` | The tray icon and window on Linux and Windows. They read what the service writes, as the macOS App does |
 | `scan`, `contain`, `family`, `archive`, `prune` | The commands for ordinary files, which do read Codex's database to find a session |
 
 A new platform needs a mount, a few system calls and a service definition. [platform/README.md](../../platform/README.md) lists them.

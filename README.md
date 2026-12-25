@@ -88,7 +88,7 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 ## Install
 
 <table>
-<tr><td nowrap><b>Linux</b></td><td>Download and install, tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
+<tr><td nowrap><b>Linux</b></td><td>Download and install, with a tray icon and window. Tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
 <tr><td nowrap><b>macOS 27</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
 <tr><td nowrap><b>Windows</b></td><td>Fold and restore files on the command line. Codex cannot read folded sessions there yet</td><td nowrap><a href="docs/command-line.md">Command line</a></td></tr>
 </table>

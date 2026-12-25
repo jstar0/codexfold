@@ -6,7 +6,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 | | What works | How to install |
 |---|---|---|
-| **Linux** | Folded sessions are read and written in place. No graphical interface | Download |
+| **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
 | **macOS 27** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows** | Command line only. Codex cannot read folded sessions yet | Download |
 
@@ -26,7 +26,9 @@ Every platform is still a preview. This page says what has been tested on each s
 | Stopping the service, copying `~/.codex` and putting it back | Files unchanged |
 | Turning off and removing | Every file is an ordinary file again, unchanged |
 
-**Not tested**: everyday use over a long time, a power cut on a physical machine, the Codex desktop app and editor extensions, distributions other than Ubuntu and Debian, Btrfs and XFS.
+**The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
+
+**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, distributions other than Ubuntu and Debian, Btrfs and XFS.
 
 ## macOS
 
@@ -36,6 +38,6 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## Windows
 
-The commands are tested on every change. The first preview with a mount ended with v0.5.0-beta.1 and has been removed.
+The commands are tested on every change. The tray icon and window are written too, and CI opens them on Windows 11 and Windows Server 2025. They will be in the download once Codex can read folded sessions on Windows. The first preview with a mount ended with v0.5.0-beta.1 and has been removed.
 
 Would you like to close one of these gaps? Start [here](../platform/README.md).

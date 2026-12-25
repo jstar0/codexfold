@@ -6,7 +6,7 @@ By default CodexFold looks every 5 minutes and folds sessions that have been idl
 
 ## Change the settings
 
-On macOS, change them in the App's window. Linux has no interface yet: edit `~/.codex/fold-store/enrollment/policy.json`, or create it if it is not there. It takes effect within seconds, without a restart:
+Change them in the App's window. On a machine without a desktop, edit `~/.codex/fold-store/enrollment/policy.json`, or create it if it is not there. It takes effect within seconds, without a restart:
 
 ```json
 {

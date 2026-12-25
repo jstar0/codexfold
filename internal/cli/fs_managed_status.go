@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fskitstatus"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -166,6 +167,9 @@ type managedStatusReporter struct {
 	now            func() time.Time
 	mountPoint     string
 	resourcePath   string
+	// activity counts what goes through a FUSE mount. The macOS App reads the
+	// same totals from the status of its own mount.
+	activity *mountfs.IOActivityCounter
 }
 
 func newManagedStatusReporter(path string, mountPoint string, resourcePath string, onError func(error)) *managedStatusReporter {
@@ -252,9 +256,17 @@ func (r *managedStatusReporter) Observe(observation managedReloadObservation) {
 	r.lastObserved = observation
 	r.hasObserved = true
 	r.lastObservedAt = r.now()
-	snapshot := r.tracker.snapshot(observation, r.lastObservedAt)
+	r.publishNow(r.tracker.snapshot(observation, r.lastObservedAt))
+}
+
+// publishNow is called with the lock held.
+func (r *managedStatusReporter) publishNow(snapshot fskitstatus.Snapshot) {
 	snapshot.MountPoint = r.mountPoint
 	snapshot.ResourcePath = r.resourcePath
+	if r.activity != nil {
+		totals := r.activity.Snapshot()
+		snapshot.ReadBytesTotal, snapshot.WrittenBytesTotal = &totals.ReadBytes, &totals.WrittenBytes
+	}
 	if r.publish != nil {
 		r.publish(snapshot)
 	}
@@ -293,11 +305,7 @@ func (r *managedStatusReporter) Heartbeat() {
 	if now.Sub(r.lastObservedAt) > managedObservationStallDeadline {
 		snapshot.Detail = strings.TrimSpace(snapshot.Detail + "\nBackground session refresh is taking longer than usual; the last completed observation is from " + r.lastObservedAt.UTC().Format(time.RFC3339) + ". Existing mounted routes remain in place; file access is monitored separately.")
 	}
-	snapshot.MountPoint = r.mountPoint
-	snapshot.ResourcePath = r.resourcePath
-	if r.publish != nil {
-		r.publish(snapshot)
-	}
+	r.publishNow(snapshot)
 }
 
 func (r *managedStatusReporter) Close(timeout time.Duration) error {

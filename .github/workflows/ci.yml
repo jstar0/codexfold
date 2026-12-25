@@ -190,6 +190,36 @@ jobs:
         shell: bash
         run: go test $(go list ./... | grep -vE '/internal/(compat|fskitstatus|mountfs|service|vfs)$') -count=1
 
+  # Opens the real window, and installs and removes the app like a person would.
+  interface:
+    name: interface (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-26.04, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "0"
+      CODEXFOLD_TEST_WINDOW: "1"
+      CODEXFOLD_TEST_INSTALL: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install the web view and a desktop without a screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 xvfb
+      - name: Test the window on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum go test ./cmd/codexfold-app ./internal/desktop -count=1
+      - name: Test the window on Windows
+        if: runner.os == 'Windows'
+        run: go test ./cmd/codexfold-app ./internal/desktop -count=1
+
   race:
     name: race
     runs-on: ubuntu-latest
@@ -215,5 +245,7 @@ jobs:
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-linux-amd64" ./cmd/codexfold
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-windows-amd64.exe" ./cmd/codexfold
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-app-linux-amd64" ./cmd/codexfold-app
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/codexfold-app-windows-amd64.exe" ./cmd/codexfold-app
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-linux.test" ./internal/testfs
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-windows.test.exe" ./internal/testfs

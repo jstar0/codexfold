@@ -8,7 +8,7 @@
 
 先关掉 Codex。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把下面每条开头的 `codexfold` 换成 `./codexfold`。
 
-**第一步，写回所有文件。** 可用空间要不少于所有会话原来的大小，因为折好的那一份要到后面“删除”那一步才删。原来多大，macOS 的 App 里有；Linux 上运行 `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`。会话多的话要等一会儿。
+**第一步，写回所有文件。** 可用空间要不少于所有会话原来的大小，因为折好的那一份要到后面“删除”那一步才删。原来多大，App 里有；没有桌面就运行 `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`。会话多的话要等一会儿。
 
 ```bash
 codexfold fs restore-all --apply
@@ -35,12 +35,13 @@ codexfold fs namespace deactivate --apply
 **Linux**
 
 ```bash
+codexfold-app remove
 systemctl --user disable com.codexfold.fs.service
 rm ~/.config/systemd/user/com.codexfold.fs.service
 rm -r ~/.codex/fold-store ~/.codex/fold-native
 ```
 
-最后删掉 `codexfold` 程序本身。
+没装过托盘的话，跳过第一行。最后删掉 `codexfold` 和 `codexfold-app` 两个程序本身。
 
 **macOS**
 

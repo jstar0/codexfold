@@ -8,7 +8,7 @@ Three commands write every file back in full. Your session folders become ordina
 
 Close Codex first. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` instead of `codexfold` in every command below.
 
-**First, write every file back.** You need as much free disk space as all your sessions take at their original size, because the folded copy stays until you remove it below. The macOS App shows that size; on Linux, run `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`. With many sessions this takes a while.
+**First, write every file back.** You need as much free disk space as all your sessions take at their original size, because the folded copy stays until you remove it below. The App shows that size; without a desktop, run `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`. With many sessions this takes a while.
 
 ```bash
 codexfold fs restore-all --apply
@@ -35,12 +35,13 @@ After that, `~/.codex/sessions` holds complete ordinary files, and the rest can 
 **Linux**
 
 ```bash
+codexfold-app remove
 systemctl --user disable com.codexfold.fs.service
 rm ~/.config/systemd/user/com.codexfold.fs.service
 rm -r ~/.codex/fold-store ~/.codex/fold-native
 ```
 
-Then delete the `codexfold` program itself.
+Skip the first line if you never installed the tray icon. Then delete the programs `codexfold` and `codexfold-app` themselves.
 
 **macOS**
 

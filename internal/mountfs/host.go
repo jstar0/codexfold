@@ -15,6 +15,7 @@ type HostOptions struct {
 	Filesystem        *Filesystem
 	Foreground        bool
 	OperationRecorder func(string)
+	Activity          *IOActivityCounter
 	BuildSHA256       string
 }
 

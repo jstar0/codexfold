@@ -27,14 +27,14 @@ If the folder is still empty:
 
 Check in this order:
 
-1. Is automatic folding off? The App has the switch; on Linux, see [Settings](settings.md).
+1. Is automatic folding off? The App has the switch; without a desktop, see [Settings](settings.md).
 2. Has the session been idle for an hour? One that is still open in Codex has to stop being written first.
 3. Are 5 GB of disk free? Below that folding does not start. It continues by itself once there is room.
 4. On Linux, what does the log `~/.codex/fold-store/service/logs/stderr.log` say?
    - `native writer probe requires lsof`: v0.6.0-beta.1 and older need that program. Update, or run `sudo apt install lsof`; the service does not need a restart.
    - `this disk does not support file leases`: CodexFold cannot tell which files are being written there, so it folds nothing. Some network drives are like that. `~/.codex` has to be on a local disk.
 
-To see what it is doing on Linux, look at `phase` in `~/.codex/fold-store/enrollment/status.json`: `idle` means it is waiting for the next check, `disabled` means it is off.
+The App shows what it is doing. Without a desktop, look at `phase` in `~/.codex/fold-store/enrollment/status.json`: `idle` means it is waiting for the next check, `disabled` means it is off.
 
 ## Less space was saved than expected
 
@@ -60,4 +60,4 @@ It rebuilds and compares every folded file without changing anything. With a few
 
 ## Still stuck
 
-Open an [issue](https://github.com/jstar0/codexfold/issues) with your system version, `codexfold --version` and the output of `fs service status`. On macOS the App can export diagnostics, which contain no conversations. Please do not attach session files.
+Open an [issue](https://github.com/jstar0/codexfold/issues) with your system version, `codexfold --version` and the output of `fs service status`. The App can export diagnostics, which contain no conversations. Please do not attach session files.
