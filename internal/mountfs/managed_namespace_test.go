@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -516,5 +518,212 @@ func TestManagedNamespaceFailedFoldWaitsForTheFileToChange(t *testing.T) {
 	}
 	if len(f.failedReplacements) != 0 {
 		t.Fatalf("folded replacement stayed remembered as failed: %#v", f.failedReplacements)
+	}
+}
+
+// A deletion hides its name for good, but not a file that takes the name later:
+// not when that file is created, folded, unfolded or deleted, and not after a
+// restart.
+func TestDeletedNameCanBeUsedAgain(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "/sessions/a.jsonl"
+	target := filepath.Join(native, "sessions", "a.jsonl")
+	var filesystem *Filesystem
+	var deleted []string
+	restart := func() {
+		t.Helper()
+		folded := map[string]*vfs.Session{}
+		if filesystem != nil {
+			folded = filesystem.sessions
+		}
+		filesystem = NewCanonical()
+		filesystem.SetNativeRoot(native)
+		if err := filesystem.SetManagedStore(store); err != nil {
+			t.Fatal(err)
+		}
+		filesystem.SetSessionDeletionPublisher(func(state vfs.SessionState, _ string) error {
+			deleted = append(deleted, state.SessionID)
+			return nil
+		})
+		for _, id := range deleted {
+			if err := filesystem.HideDeletedSessionAt(id, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for id, session := range folded {
+			if err := filesystem.UpsertSessionAt(id, name, session); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := func(content string) {
+		t.Helper()
+		attribute, errno := filesystem.Getattr(name)
+		if errno != 0 || attribute.Size != int64(len(content)) {
+			t.Fatalf("%+v %v, want %q", attribute, errno, content)
+		}
+		if entries, errno := filesystem.ReadDir("/sessions"); errno != 0 || !slices.Equal(entries, []string{"a.jsonl"}) {
+			t.Fatalf("the folder lists %v %v", entries, errno)
+		}
+	}
+	unlink := func() {
+		t.Helper()
+		if errno := filesystem.Unlink(name); errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno := filesystem.Open(name, os.O_RDWR); errno != syscall.ENOENT {
+			t.Fatalf("opened a deleted session: %v", errno)
+		}
+	}
+	restart()
+	if err := filesystem.AddSessionAt("a", name, mountSessionFixture(t, "a", []byte("old\n"))); err != nil {
+		t.Fatal(err)
+	}
+	unlink()
+	for _, content := range []string{"new\n", "newer\n"} {
+		handle, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno := filesystem.Write(handle, []byte(content), 0); errno != 0 {
+			t.Fatal(errno)
+		}
+		if errno := filesystem.Release(handle); errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL); errno != syscall.EEXIST {
+			t.Fatalf("created an existing file: %v", errno)
+		}
+		want(content)
+		restart()
+		want(content)
+
+		fold := func() string {
+			t.Helper()
+			id := ""
+			err := filesystem.FoldNativeReplacements(t.Context(), func(_ context.Context, source, reserved string) (*vfs.Session, io.Closer, error) {
+				id = reserved
+				data, err := os.ReadFile(source)
+				return mountSessionFixture(t, reserved, data), nil, err
+			})
+			if err != nil || filesystem.paths[name] == "" {
+				t.Fatalf("not folded: %v", err)
+			}
+			if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the original is still there: %v", err)
+			}
+			return id
+		}
+		before, _ := filesystem.Getattr(name)
+		id := fold()
+		want(content)
+		if after, _ := filesystem.Getattr(name); !after.ModTime.Equal(before.ModTime) || after.Mode != before.Mode {
+			t.Fatalf("folding changed the file from %+v to %+v", before, after)
+		}
+		restart()
+		if err := filesystem.FoldNativeReplacements(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		want(content)
+
+		// Unfold it, as rollback does.
+		if err := filesystem.RemoveSession(id); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := filesystem.ForgetManagedName(id); err != nil {
+			t.Fatal(err)
+		}
+		want(content)
+		restart()
+		want(content)
+
+		fold()
+		unlink()
+		restart()
+		if _, errno := filesystem.Getattr(name); errno != syscall.ENOENT {
+			t.Fatalf("a deleted session came back: %v", errno)
+		}
+	}
+}
+
+// Folding moves a file from the native folder to the store. Whoever looks at
+// that moment must find it in one of the two.
+func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 40 {
+		id := "s" + strconv.Itoa(round)
+		name := "/sessions/" + id + ".jsonl"
+		target := nativePathFromRoot(native, name)
+		if err := os.WriteFile(target, []byte("content\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		folded, missing := make(chan struct{}), make(chan string, 4)
+		look := func(what string, found func() bool) {
+			for {
+				select {
+				case <-folded:
+					missing <- ""
+					return
+				default:
+					if !found() {
+						missing <- what
+						return
+					}
+				}
+			}
+		}
+		go look("the file", func() bool {
+			_, errno := filesystem.Getattr(name)
+			return errno == 0
+		})
+		go look("its name in the folder", func() bool {
+			entries, errno := filesystem.ReadDir("/sessions")
+			return errno == 0 && slices.Contains(entries, id+".jsonl")
+		})
+		go look("its permissions", func() bool {
+			return filesystem.SetAttributes(name, SetAttrRequest{Valid: fskitproto.SetAttrMode, Mode: 0o600}) == 0
+		})
+		go look("its attributes", func() bool {
+			_, errno := filesystem.ListXattrs(name)
+			return errno == 0
+		})
+		err = filesystem.EnrollNativeFile(t.Context(), id, name, NativeFileIdentity(info), EnrollOptions{
+			Prepare: func(context.Context, string, string) (*vfs.Session, io.Closer, error) {
+				return mountSessionFixture(t, id, []byte("content\n")), nil, nil
+			},
+		})
+		close(folded)
+		for range 4 {
+			if what := <-missing; what != "" {
+				t.Errorf("round %d: %s was missing for a moment", round, what)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -433,6 +433,9 @@ func TestCompactSwitchesGenerationAndPreservesPinnedReader(t *testing.T) {
 	if result.Generation != 2 || session.State().BackingPath != "" {
 		t.Fatalf("unexpected compact result/state: result=%#v state=%#v", result, session.State())
 	}
+	if info, err := os.Stat(session.MetadataPath()); err != nil || info.ModTime().Sub(oldTime).Abs() > time.Microsecond {
+		t.Fatalf("compacting changed the modification time: %v %v", info.ModTime(), err)
+	}
 	newReader, err := session.OpenReader()
 	if err != nil {
 		t.Fatalf("OpenReader after compact: %v", err)

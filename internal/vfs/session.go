@@ -540,6 +540,9 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	if err := s.copySessionAttributes(temporaryPath); err != nil {
+		return "", err
+	}
 	backingPath := filepath.Join(s.directory, fmt.Sprintf("backing-%020d.jsonl", currentGeneration+1))
 	if err := replaceStateFile(temporaryPath, backingPath); err != nil {
 		return "", fmt.Errorf("publish session backing: %w", err)
@@ -652,6 +655,9 @@ func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwri
 		return NativeFile{}, err
 	}
 	if err := temporary.Close(); err != nil {
+		return NativeFile{}, err
+	}
+	if err := s.copySessionAttributes(temporaryPath); err != nil {
 		return NativeFile{}, err
 	}
 	if overwrite {
