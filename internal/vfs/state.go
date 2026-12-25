@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 const (
@@ -85,7 +87,7 @@ func readSessionState(path string) (SessionState, []byte, error) {
 	if !info.Mode().IsRegular() {
 		return SessionState{}, nil, errors.New("session state is not a regular file")
 	}
-	data, err := os.ReadFile(path)
+	data, err := replacefile.Read(path)
 	if err != nil {
 		return SessionState{}, nil, err
 	}

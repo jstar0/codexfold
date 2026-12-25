@@ -24,6 +24,7 @@ import (
 	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -127,7 +128,7 @@ func namespaceFilePath(name string) bool {
 
 func readManagedNamespace(store string) (managedNamespace, error) {
 	n := newManagedNamespace()
-	data, err := os.ReadFile(filepath.Join(store, "fs", "namespace.json"))
+	data, err := replacefile.Read(filepath.Join(store, "fs", "namespace.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return n, nil
 	}
@@ -728,7 +729,7 @@ func (f *Filesystem) publishManagedNamespaceLocked(n managedNamespace) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporary.Name(), filepath.Join(directory, "namespace.json")); err != nil {
+	if err := replacefile.Replace(temporary.Name(), filepath.Join(directory, "namespace.json")); err != nil {
 		return err
 	}
 	// The rename is already visible, so memory must agree even if directory
@@ -875,7 +876,7 @@ func (f *Filesystem) cleanupRenamedNativeLocked(name string, cleanup nativeRenam
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	return dirsync.Sync(dir)
 }
 
 // Native replacement is a namespace operation, not a compression job. Record

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 const initialSessionStagingPrefix = ".codexfold-initial-"
@@ -117,7 +119,7 @@ func publishInitialSession(ctx context.Context, options SessionOptions, view *Vi
 		cleanupReservedLease()
 		return SessionState{}, nil, fmt.Errorf("inspect initial session publication target: %w", err)
 	}
-	if err := os.Rename(staging, directory); err != nil {
+	if err := replacefile.Move(staging, directory); err != nil {
 		cleanupReservedLease()
 		return SessionState{}, nil, fmt.Errorf("publish initial session directory: %w", err)
 	}
