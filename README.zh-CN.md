@@ -57,7 +57,7 @@ codexfold fs namespace activate --apply
 
 ### macOS
 
-需要 macOS 27 和 Xcode 27。苹果只允许付费的 Apple Developer Program 成员签名文件系统扩展，所以自己编译需要一个付费账号，并且已在 Xcode 里登录。
+需要 macOS 27、Xcode 27 和 Go 1.26。苹果只允许付费的 Apple Developer Program 成员签名文件系统扩展，所以自己编译需要一个付费账号，并且已在 Xcode 里登录。
 
 ```bash
 git clone https://github.com/jstar0/codexfold && cd codexfold
@@ -90,7 +90,7 @@ go install github.com/jstar0/codexfold/cmd/codexfold@main
 
 ## 停用
 
-先关闭 Codex。第一条命令会把每个折叠过的文件完整写回，磁盘需要放得下原始大小。
+先关闭 Codex。第一条命令会把每个折叠过的文件完整写回，磁盘需要放得下原始大小。在 macOS 上，先运行 `cd "$HOME/Library/Application Support/CodexFold"` 进到安装目录，再把 `codexfold` 写成 `./codexfold`。
 
 ```bash
 codexfold fs restore-all --apply

@@ -61,7 +61,7 @@ codexfold fs namespace activate --apply
 
 ### macOS
 
-Needs macOS 27 and Xcode 27. Apple only lets members of the paid Apple Developer Program sign a filesystem extension, so building it yourself needs a paid account that Xcode is signed in to.
+Needs macOS 27, Xcode 27 and Go 1.26. Apple only lets members of the paid Apple Developer Program sign a filesystem extension, so building it yourself needs a paid account that Xcode is signed in to.
 
 ```bash
 git clone https://github.com/jstar0/codexfold && cd codexfold
@@ -94,7 +94,7 @@ See [using CodexFold without the mount](docs/command-line.md).
 
 ## Turn it off
 
-Close Codex first. The first command writes every folded file back in full, so the disk needs room for the original size.
+Close Codex first. The first command writes every folded file back in full, so the disk needs room for the original size. On macOS, go to the installed program first with `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` in place of `codexfold`.
 
 ```bash
 codexfold fs restore-all --apply
