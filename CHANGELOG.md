@@ -36,6 +36,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The sizes no longer go missing for up to 15 minutes when they are counted at
   the moment a file is being folded. Files that come and go meanwhile are not
   counted, and a count that fails is repeated within seconds.
+- `fs restore-all` and `fs rollback` wait for a service that is busy instead of
+  giving up. A rollback that fails removes the file it wrote, and one that was
+  cut off can be repeated, also after the session has grown. Before, the file
+  left behind made every later one refuse.
 
 ## [0.6.0-beta.2] - 2026-12-26
 
