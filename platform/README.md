@@ -27,7 +27,7 @@ Then make `ProbeMount` tell a CodexFold mount that answers from an ordinary fold
 
 Folding needs these to be exact. Until a system has its own version, they refuse to run:
 
-- Which files someone is writing to: `detectEnrollmentWriters` in [`internal/cli`](../internal/cli/fs_enroll_writer_unix.go).
+- Which files someone is writing to: `detectEnrollmentWriters` in [`internal/cli`](../internal/cli/fs_enroll_writer_linux.go).
 - Renaming without ever replacing: `sessionDeletionRenameNoReplace` in [`internal/vfs`](../internal/vfs/session_deletion_rename_linux.go).
 - Proving that a file is still the same file: `sessionDeletionObjectFromFile` in [`internal/vfs`](../internal/vfs/session_deletion_object_linux.go).
 - Linking Codex's folders to the mount: [`internal/sessionns`](../internal/sessionns/activation.go) uses symbolic links, which Windows allows only with special rights.
@@ -64,6 +64,5 @@ Linux works from the command line and CI tests it with the real Codex, but nobod
 
 - An interface. The service already writes everything in the table above.
 - A power cut and long everyday use on a physical machine. A restart, a full disk and an update have been tested in a virtual machine.
-- Saying so when `lsof` is missing. Without it nothing is ever folded, and only the log mentions it.
 - Fedora, Arch and others, and Btrfs and XFS. So far only Ubuntu and Debian on ext4 are tested.
 - The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.

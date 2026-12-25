@@ -859,11 +859,15 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	}
 	// Candidates are native files, not Codex threads: every unmanaged rollout
 	// file is considered on its own, and Codex's thread index is not read.
-	sessions, _, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	sessions, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
 	if err != nil {
 		return enroll.Plan{}, "", err
 	}
-	writers, err := enrollmentWriterProbe(ctx, sessions)
+	users := make([]codex.Session, 0, 2*len(sessions))
+	for _, session := range sessions {
+		users = append(users, nativeFileUsers(session.ID, session.RolloutPath, candidates[session.ID].Native)...)
+	}
+	writers, err := enrollmentWriterProbe(ctx, users)
 	if err != nil {
 		return enroll.Plan{}, "", fmt.Errorf("probe native session writers: %w", err)
 	}

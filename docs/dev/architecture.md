@@ -74,7 +74,7 @@ A name that cannot be proven stays unresolved: it is not mounted, not treated as
 
 ## Folding a file
 
-1. **Pick.** Ordinary files whose identity, size and time have not changed for the idle period, across at least two rounds. Nobody may be writing: neither through the mount nor outside it (`lsof`). The free space reserve has to cover the worst case.
+1. **Pick.** Ordinary files whose identity, size and time have not changed for the idle period, across at least two rounds. Nobody may be writing: neither through the mount nor outside it (a file lease on Linux, `lsof` on macOS). The free space reserve has to cover the worst case.
 2. **Reserve** an id and the path in the record of names, marked pending.
 3. **Store.** A child process splits the file. Long JSON strings are good places to cut, but a file without any folds just as well. It then writes the pieces that are new and a manifest, rebuilds the file from the store and compares length and SHA-256.
 4. **Switch.** Under the namespace lock, the daemon looks at the original again. If anything changed, or somebody writes, the reservation is dropped and the original stays as it was. Otherwise one write to the record makes the folded file the answer.

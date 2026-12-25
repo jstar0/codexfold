@@ -30,7 +30,9 @@ Check in this order:
 1. Is automatic folding off? The App has the switch; on Linux, see [Settings](settings.md).
 2. Has the session been idle for an hour? One that is still open in Codex has to stop being written first.
 3. Are 5 GB of disk free? Below that folding does not start. It continues by itself once there is room.
-4. On Linux, is `lsof` installed? Without it nothing is ever folded, and the log says `native writer probe requires lsof`. Run `sudo apt install lsof`; the service does not need a restart.
+4. On Linux, what does the log `~/.codex/fold-store/service/logs/stderr.log` say?
+   - `native writer probe requires lsof`: v0.6.0-beta.1 and older need that program. Update, or run `sudo apt install lsof`; the service does not need a restart.
+   - `this disk does not support file leases`: CodexFold cannot tell which files are being written there, so it folds nothing. Some network drives are like that. `~/.codex` has to be on a local disk.
 
 To see what it is doing on Linux, look at `phase` in `~/.codex/fold-store/enrollment/status.json`: `idle` means it is waiting for the next check, `disabled` means it is off.
 

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestRealFuse3ManagedReadWriteAndRestart(t *testing.T) {
@@ -164,6 +166,78 @@ func TestRealFuse3CanonicalArchiveUnarchiveRename(t *testing.T) {
 	stopMount()
 	waitForRealFuse3Unmount(t, mountPoint)
 	assertRealFuse3BackingSealed(t, mountPoint)
+}
+
+// A folded file has no attributes until somebody sets one, and a folder that
+// holds only folded files may exist nowhere else. Answering ENOENT for either
+// makes cp -a report an error for content it copied correctly.
+func TestRealFuse3CopiesWithAttributes(t *testing.T) {
+	requireRealFuse3(t)
+	root := t.TempDir()
+	nativeRoot := filepath.Join(root, "native")
+	if err := os.MkdirAll(filepath.Join(nativeRoot, "sessions", "2026"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	folded := []byte("{\"folded\":true}\n")
+	ordinary := []byte("{\"folded\":false}\n")
+	if err := os.WriteFile(filepath.Join(nativeRoot, "sessions", "2026", "ordinary.jsonl"), ordinary, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(nativeRoot)
+	if err := filesystem.AddSessionAt("linux-copy", "/sessions/2026/only-folded/one.jsonl", mountSessionFixture(t, "linux-copy", folded)); err != nil {
+		t.Fatal(err)
+	}
+	mountPoint := filepath.Join(root, "mount")
+	if err := os.MkdirAll(mountPoint, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stopMount := startRealFuse3Mount(t, mountPoint, filesystem)
+	defer func() {
+		stopMount()
+		waitForRealFuse3Unmount(t, mountPoint)
+	}()
+
+	for _, flags := range []string{"-a", "-aL"} {
+		copied := filepath.Join(root, "copy"+flags)
+		if output, err := exec.Command("cp", flags, mountPoint, copied).CombinedOutput(); err != nil || len(output) != 0 {
+			t.Fatalf("cp %s: %v\n%s", flags, err, output)
+		}
+		for name, want := range map[string][]byte{"only-folded/one.jsonl": folded, "ordinary.jsonl": ordinary} {
+			if got, err := os.ReadFile(filepath.Join(copied, "sessions", "2026", name)); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("cp %s changed %s: %q err=%v", flags, name, got, err)
+			}
+		}
+	}
+
+	attribute, value := "user.codexfold-test", []byte("value")
+	for _, name := range []string{"sessions/2026/only-folded/one.jsonl", "sessions/2026/only-folded", "sessions/2026/ordinary.jsonl", ".codexfold-health"} {
+		path := filepath.Join(mountPoint, name)
+		if size, err := unix.Listxattr(path, nil); err != nil || size != 0 {
+			t.Errorf("list attributes of %s: %d %v", name, size, err)
+		}
+		if _, err := unix.Getxattr(path, attribute, nil); err != unix.ENODATA {
+			t.Errorf("read a missing attribute of %s: %v, want ENODATA", name, err)
+		}
+		// The kernel itself refuses to change the read-only health file.
+		if err := unix.Removexattr(path, attribute); err != unix.ENODATA && name != ".codexfold-health" {
+			t.Errorf("remove a missing attribute of %s: %v, want ENODATA", name, err)
+		}
+	}
+	path := filepath.Join(mountPoint, "sessions/2026/only-folded/one.jsonl")
+	if err := unix.Setxattr(path, attribute, value, unix.XATTR_REPLACE); err != unix.ENODATA {
+		t.Fatalf("replace a missing attribute: %v, want ENODATA", err)
+	}
+	if err := unix.Setxattr(path, attribute, value, unix.XATTR_CREATE); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Setxattr(path, attribute, value, unix.XATTR_CREATE); err != unix.EEXIST {
+		t.Fatalf("create an attribute twice: %v, want EEXIST", err)
+	}
+	got := make([]byte, 64)
+	if n, err := unix.Getxattr(path, attribute, got); err != nil || !bytes.Equal(got[:n], value) {
+		t.Fatalf("attribute reads back as %q err=%v", got[:max(n, 0)], err)
+	}
 }
 
 func TestRealFuse3HostCrashUnmountsAndRestarts(t *testing.T) {

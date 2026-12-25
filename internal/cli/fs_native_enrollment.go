@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
@@ -387,14 +386,11 @@ func setAsideUnpublished(store, id string) error {
 // nativeFileHasExternalWriter looks for a writer outside the mount: through
 // the Codex-visible path and the native path itself.
 func nativeFileHasExternalWriter(ctx context.Context, home, route, nativePath string) (bool, error) {
-	writers, err := enrollmentWriterProbe(ctx, []codex.Session{
-		{ID: "visible", RolloutPath: homeRolloutPath(home, route)},
-		{ID: "native", RolloutPath: nativePath},
-	})
+	writers, err := enrollmentWriterProbe(ctx, nativeFileUsers("native", homeRolloutPath(home, route), nativePath))
 	if err != nil {
 		return false, err
 	}
-	return writers["visible"] || writers["native"], nil
+	return writers["native"], nil
 }
 
 // ensurePackPublished builds the first pack of a store that has managed state
