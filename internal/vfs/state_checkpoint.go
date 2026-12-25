@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -1001,7 +1002,7 @@ func syncAndVerifyStateCheckpointCandidate(path string, expected []byte) error {
 	if !before.Mode().IsRegular() || before.Size() > maximumStateCheckpointBytes {
 		return errors.New("session state checkpoint candidate is not a bounded regular file")
 	}
-	file, err := os.Open(path)
+	file, err := os.OpenFile(path, stateSyncAccess, 0)
 	if err != nil {
 		return err
 	}
@@ -1320,7 +1321,7 @@ func loadCatalogStateCheckpoint(metadataDirectory string, sessionID string) (sta
 	if !info.Mode().IsRegular() {
 		return stateCheckpointChain{}, errors.New("catalog session state checkpoint is not a regular file")
 	}
-	data, err := os.ReadFile(path)
+	data, err := replacefile.Read(path)
 	if err != nil {
 		return stateCheckpointChain{}, err
 	}
@@ -1438,7 +1439,7 @@ func loadStateCatalog(metadataDirectory string) (sessionStateCatalog, error) {
 	if !info.Mode().IsRegular() {
 		return sessionStateCatalog{}, errors.New("session state catalog is not a regular file")
 	}
-	data, err := os.ReadFile(path)
+	data, err := replacefile.Read(path)
 	if err != nil {
 		return sessionStateCatalog{}, err
 	}

@@ -36,6 +36,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The sizes no longer go missing for up to 15 minutes when they are counted at
   the moment a file is being folded. Files that come and go meanwhile are not
   counted, and a count that fails is repeated within seconds.
+- On Windows, a write no longer fails because something else reads the state of
+  the same session at that moment.
 
 ## [0.6.0-beta.2] - 2026-12-26
 
