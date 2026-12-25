@@ -2849,6 +2849,21 @@ func TestFSRollbackRejectsActiveWriter(t *testing.T) {
 }
 
 func TestFSRollbackCanonicalRetiresManagedStateAndKeepsRoute(t *testing.T) {
+	testFSRollbackCanonical(t, nil)
+}
+
+func TestFSRollbackCanonicalResumesAfterItWasCutOff(t *testing.T) {
+	testFSRollbackCanonical(t, func(original, tail []byte) []byte { return append(bytes.Clone(original), tail...) })
+}
+
+func TestFSRollbackCanonicalResumesAfterTheSessionGrew(t *testing.T) {
+	testFSRollbackCanonical(t, func(original, _ []byte) []byte { return original })
+}
+
+// testFSRollbackCanonical rolls a session back. With left, an earlier rollback
+// was cut off and left a native file with what it returns.
+func testFSRollbackCanonical(t *testing.T, left func(original, tail []byte) []byte) {
+	t.Helper()
 	allowFixtureMount(t)
 	home, storeDir, originalPath := fsFixture(t, true)
 	original, err := os.ReadFile(originalPath)
@@ -2918,6 +2933,14 @@ func TestFSRollbackCanonicalRetiresManagedStateAndKeepsRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDirectory := filepath.Join(storeDir, "fs", "sessions", "session")
+	if left != nil {
+		if err := os.MkdirAll(filepath.Dir(targetNativePath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(targetNativePath, left(original, tail), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	copyDone := emulateCanonicalRetirement(storeDir, "session", mountedTarget, targetNativePath)
 	executeFS(t, []string{
 		"fs", "rollback", "session", "--apply", "--canonical-namespace",
@@ -4940,10 +4963,7 @@ func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget
 				done <- readErr
 				return
 			}
-			if !errors.Is(err, os.ErrNotExist) {
-				done <- err
-				return
-			}
+			// Not there yet, or being written at this moment.
 			time.Sleep(5 * time.Millisecond)
 		}
 		done <- errors.New("retirement request was not created")
