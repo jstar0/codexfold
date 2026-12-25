@@ -1451,6 +1451,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 				}, command.ErrOrStderr())
 			}
+			go hurryWhileRestoring(ctx, store, filesystem, recoveryRequested)
 			watcherDone := make(chan struct{})
 			go func() {
 				defer close(watcherDone)

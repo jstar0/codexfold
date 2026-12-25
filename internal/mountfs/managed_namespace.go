@@ -481,6 +481,18 @@ type ManagedNamespaceSnapshot struct {
 	Moving             bool
 }
 
+// HasManagedFiles reports whether any folded file has a name.
+func (f *Filesystem) HasManagedFiles() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	for _, entry := range f.managedNamespace.Names {
+		if entry.Path != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *Filesystem) ManagedNamespaceSnapshot() ManagedNamespaceSnapshot {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
