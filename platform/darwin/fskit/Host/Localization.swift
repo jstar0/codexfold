@@ -146,6 +146,7 @@ enum L10nKey: String {
     case autoFoldCheckMinutesFormat
     case autoFoldCheckHoursFormat
     case autoFoldSaveFailed
+    case durationFiveMinutes
     case durationThirtyMinutes
     case durationTwoHours
     case durationSixHours
@@ -332,6 +333,7 @@ enum L10n {
         .autoFoldCheckMinutesFormat: "约 %d 分钟后再检查",
         .autoFoldCheckHoursFormat: "约 %d 小时后再检查",
         .autoFoldSaveFailed: "自动折叠设置没能保存，请再试一次。",
+        .durationFiveMinutes: "5 分钟",
         .durationThirtyMinutes: "30 分钟",
         .durationTwoHours: "2 小时",
         .durationSixHours: "6 小时",
@@ -484,6 +486,7 @@ enum L10n {
         .autoFoldCheckMinutesFormat: "約 %d 分鐘後再檢查",
         .autoFoldCheckHoursFormat: "約 %d 小時後再檢查",
         .autoFoldSaveFailed: "自動折疊設定沒能儲存，請再試一次。",
+        .durationFiveMinutes: "5 分鐘",
         .durationThirtyMinutes: "30 分鐘",
         .durationTwoHours: "2 小時",
         .durationSixHours: "6 小時",
@@ -636,6 +639,7 @@ enum L10n {
         .autoFoldCheckMinutesFormat: "Checking again in about %d minutes",
         .autoFoldCheckHoursFormat: "Checking again in about %d hours",
         .autoFoldSaveFailed: "Could not save auto-fold settings. Try again.",
+        .durationFiveMinutes: "5 minutes",
         .durationThirtyMinutes: "30 minutes",
         .durationTwoHours: "2 hours",
         .durationSixHours: "6 hours",

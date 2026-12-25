@@ -2835,7 +2835,7 @@ final class StatusStore: ObservableObject {
         if progress.updatedAt != nil {
             return (progress, EnrollmentSettings(
                 enabled: progress.enabled,
-                interval: EnrollmentCheckInterval.matching(progress.interval) ?? .thirtyMinutes,
+                interval: EnrollmentCheckInterval.matching(progress.interval) ?? .fiveMinutes,
                 idleFor: EnrollmentIdleDuration.matching(progress.stableFor) ?? .oneHour,
                 archivedOnly: progress.archivedOnly,
                 // Status carries no batch; without a policy to read, automatic is

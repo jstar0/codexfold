@@ -79,6 +79,28 @@ final class EnrollmentControlTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(EnrollmentPolicyFile.load(from: store)).batchSize, 50)
     }
 
+    /// The service looks every five minutes unless told otherwise, and the pane has to say so.
+    func testTheServicesOwnDefaultsAreShown() {
+        XCTAssertEqual(EnrollmentCheckInterval.matching("5m0s"), .fiveMinutes)
+        XCTAssertEqual(EnrollmentSettings.default.interval, .fiveMinutes)
+        XCTAssertEqual(EnrollmentSettings.default.idleFor, .oneHour)
+        XCTAssertFalse(EnrollmentSettings.default.archivedOnly)
+    }
+
+    func testChangingOneSettingKeepsTimesWrittenByHand() {
+        let stored = EnrollmentPolicyFile(
+            version: 1, enabled: true, interval: "45m", stableFor: "90m", archivedOnly: false, batchSize: 0
+        )
+        var settings = stored.settings
+        settings.enabled = false
+        let paused = EnrollmentPolicyFile.from(settings, preserving: stored)
+        XCTAssertFalse(paused.enabled)
+        XCTAssertEqual(paused.interval, "45m")
+        XCTAssertEqual(paused.stableFor, "90m")
+        settings.interval = .twoHours
+        XCTAssertEqual(EnrollmentPolicyFile.from(settings, preserving: stored).interval, "2h")
+    }
+
     func testProgressCaptionAndFraction() {
         var progress = EnrollmentProgress.empty
         progress.enabled = true

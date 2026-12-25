@@ -4655,6 +4655,52 @@ func TestStorageStatusReporterHasNumbersAtOnceOnANewInstallation(t *testing.T) {
 	<-done
 }
 
+// The folders are linked to the mount after the service has started. Until its
+// first long maintenance is over, nothing else would count them.
+func TestStorageStatusReporterFindsTheFilesOfANewInstallation(t *testing.T) {
+	pause := storageStatusFirstLook
+	storageStatusFirstLook = 5 * time.Millisecond
+	defer func() { storageStatusFirstLook = pause }()
+	ctx, cancel := context.WithCancel(context.Background())
+	published := make(chan int64, 100)
+	refresh := make(chan struct{})
+	var scans int64
+	done := startStorageStatusReporter(
+		ctx, io.Discard, "store", filepath.Join(t.TempDir(), "storage.json"), time.Hour, make(chan struct{}), refresh,
+		func(context.Context, storage.Options) (storage.Inventory, error) {
+			scans++
+			return storage.Inventory{LogicalSessionBytes: max(0, scans-3) * 100}, nil
+		},
+		func(_ string, snapshot fskitstatus.Snapshot) error {
+			published <- *snapshot.LogicalBytes
+			return nil
+		},
+	)
+	for _, want := range []int64{0, 0, 0, 100} {
+		select {
+		case got := <-published:
+			if got != want {
+				t.Fatalf("published %d, want %d", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("the files of a new installation were not counted")
+		}
+	}
+	select {
+	case <-published:
+		t.Fatal("kept counting after the files were found")
+	case <-time.After(30 * time.Millisecond):
+	}
+	refresh <- struct{}{}
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("folded files were not counted before the maintenance was over")
+	}
+	cancel()
+	<-done
+}
+
 func TestStartStorageMaintenanceReportsCandidatesWithoutExactDeletionProof(t *testing.T) {
 	var diagnostics bytes.Buffer
 	done := startStorageMaintenance(context.Background(), &diagnostics, "store", func(context.Context, string) (storage.StorageGCResult, bool, error) {

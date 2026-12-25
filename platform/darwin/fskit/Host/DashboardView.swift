@@ -211,7 +211,7 @@ struct DashboardView: View {
     }
 
     @ViewBuilder private func time(_ s: StorageHistorySample?) -> some View {
-        if let s { Text(s.capturedAt.formatted(date: range == .hour || range == .day ? .omitted : .abbreviated, time: .shortened)).foregroundStyle(.secondary).monospacedDigit() }
+        if let s { Text(historyTime(s.capturedAt, range: range)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize() }
     }
 }
 
@@ -232,6 +232,13 @@ private struct QuietAxes: ViewModifier {
                 }
             }
     }
+}
+
+/// The moment under the pointer. The history covers 30 days, so the year says nothing, and leaving it
+/// out keeps the time on one line: a second line pushes the chart down while the pointer moves over it.
+func historyTime(_ date: Date, range: HistoryRange, locale: Locale = .current) -> String {
+    let time = Date.FormatStyle(locale: locale).hour().minute()
+    return date.formatted(range == .hour || range == .day ? time : time.month(.abbreviated).day())
 }
 
 /// Not the strip's blue: that colour already means "on disk" in this window.
