@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodexFold</title>
+<meta name="description" content="CodexFold stores what your Codex sessions repeat only once. Codex works as before, and every file reads back byte for byte.">
+{{alternates}}
+<link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+<script>
+(function () {
+  var paths = { "en": "/en/", "zh-cn": "/zh-cn/", "zh-tw": "/zh-tw/" };
+  var target;
+  try { target = paths[localStorage.getItem("cf-lang")]; } catch (e) {}
+  var wanted = navigator.languages || [navigator.language || "en"];
+  for (var i = 0; !target && i < wanted.length; i++) {
+    var tag = String(wanted[i] || "").toLowerCase();
+    if (/^zh-(tw|hk|mo|hant)/.test(tag)) target = paths["zh-tw"];
+    else if (tag.indexOf("zh") === 0) target = paths["zh-cn"];
+    else if (tag.indexOf("en") === 0) target = paths.en;
+  }
+  location.replace((target || paths.en) + location.search + location.hash);
+})();
+</script>
+<style>body{font:16px/1.6 -apple-system,"Segoe UI",sans-serif;margin:40px 16px;color:#161a23;background:#fff}a{color:#2b48dc;margin-right:16px}@media (prefers-color-scheme:dark){body{color:#e8ebf0;background:#0e1117}a{color:#8196ff}}</style>
+</head>
+<body>
+<p>{{langlinks}}</p>
+</body>
+</html>
