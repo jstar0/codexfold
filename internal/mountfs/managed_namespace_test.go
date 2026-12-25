@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -650,6 +651,79 @@ func TestDeletedNameCanBeUsedAgain(t *testing.T) {
 		restart()
 		if _, errno := filesystem.Getattr(name); errno != syscall.ENOENT {
 			t.Fatalf("a deleted session came back: %v", errno)
+		}
+	}
+}
+
+// Folding moves a file from the native folder to the store. Whoever looks at
+// that moment must find it in one of the two.
+func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 40 {
+		id := "s" + strconv.Itoa(round)
+		name := "/sessions/" + id + ".jsonl"
+		target := nativePathFromRoot(native, name)
+		if err := os.WriteFile(target, []byte("content\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		folded, missing := make(chan struct{}), make(chan string, 4)
+		look := func(what string, found func() bool) {
+			for {
+				select {
+				case <-folded:
+					missing <- ""
+					return
+				default:
+					if !found() {
+						missing <- what
+						return
+					}
+				}
+			}
+		}
+		go look("the file", func() bool {
+			_, errno := filesystem.Getattr(name)
+			return errno == 0
+		})
+		go look("its name in the folder", func() bool {
+			entries, errno := filesystem.ReadDir("/sessions")
+			return errno == 0 && slices.Contains(entries, id+".jsonl")
+		})
+		go look("its permissions", func() bool {
+			return filesystem.SetAttributes(name, SetAttrRequest{Valid: fskitproto.SetAttrMode, Mode: 0o600}) == 0
+		})
+		go look("its attributes", func() bool {
+			_, errno := filesystem.ListXattrs(name)
+			return errno == 0
+		})
+		err = filesystem.EnrollNativeFile(t.Context(), id, name, NativeFileIdentity(info), EnrollOptions{
+			Prepare: func(context.Context, string, string) (*vfs.Session, io.Closer, error) {
+				return mountSessionFixture(t, id, []byte("content\n")), nil, nil
+			},
+		})
+		close(folded)
+		for range 4 {
+			if what := <-missing; what != "" {
+				t.Errorf("round %d: %s was missing for a moment", round, what)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

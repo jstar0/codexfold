@@ -870,6 +870,17 @@ func (f *Filesystem) HideDeletedSessionAt(sessionID string, name string) error {
 }
 
 func (f *Filesystem) ReadDir(name string) ([]string, syscall.Errno) {
+	version := f.namespaceVersion.Load()
+	entries, errno := f.readDir(name)
+	if !f.changedSince(version) {
+		return entries, errno
+	}
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
+	return f.readDir(name)
+}
+
+func (f *Filesystem) readDir(name string) ([]string, syscall.Errno) {
 	cleaned := cleanPath(name)
 	if !f.canonical && cleaned != "/" {
 		return nil, syscall.ENOTDIR
@@ -946,7 +957,29 @@ func (f *Filesystem) ReadDir(name string) ([]string, syscall.Errno) {
 	return entries, 0
 }
 
+// A lookup asks the store first and the native folder second. When a file is
+// folded in between, it is in neither, so an answer from such a moment is asked
+// for again while nothing can move.
+
+// changedSince waits for a move that is under way.
+func (f *Filesystem) changedSince(version uint64) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.namespaceVersion.Load() != version
+}
+
 func (f *Filesystem) Getattr(name string) (Attr, syscall.Errno) {
+	version := f.namespaceVersion.Load()
+	attribute, errno := f.getattr(name)
+	if errno != syscall.ENOENT || !f.changedSince(version) {
+		return attribute, errno
+	}
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
+	return f.getattr(name)
+}
+
+func (f *Filesystem) getattr(name string) (Attr, syscall.Errno) {
 	cleaned := cleanPath(name)
 	if cleaned == "/" {
 		if nativePath, ok := f.nativeMetadataPath(cleaned); ok {
@@ -1017,6 +1050,8 @@ func (f *Filesystem) managedObjectID(name string) string {
 }
 
 func (f *Filesystem) SetAttributes(name string, request SetAttrRequest) syscall.Errno {
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
 	metadataPath, _, errno := f.metadataPath(name)
 	if errno != 0 {
 		return errno
@@ -1062,6 +1097,8 @@ func (f *Filesystem) GetXattr(name string, attribute string) ([]byte, syscall.Er
 	if attribute == nativezst.MarkerAttribute {
 		return nil, xattrMissingErrno()
 	}
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
 	xattrPath, managed, errno := f.xattrPath(name, false)
 	if errno != 0 {
 		return nil, errno
@@ -1084,6 +1121,8 @@ func (f *Filesystem) SetXattr(name string, attribute string, value []byte, polic
 		return syscall.EPERM
 	}
 	createCarrier := policy != fskitproto.XattrDelete
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
 	xattrPath, managed, errno := f.xattrPath(name, createCarrier)
 	if errno != 0 {
 		return errno
@@ -1102,6 +1141,8 @@ func (f *Filesystem) SetXattr(name string, attribute string, value []byte, polic
 }
 
 func (f *Filesystem) ListXattrs(name string) ([]string, syscall.Errno) {
+	f.renameMu.RLock()
+	defer f.renameMu.RUnlock()
 	xattrPath, managed, errno := f.xattrPath(name, false)
 	if errno != 0 {
 		return nil, errno
@@ -1745,7 +1786,7 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		return syscall.EPERM
 	}
 	if oldPath == newPath {
-		_, errno := f.Getattr(oldPath)
+		_, errno := f.getattr(oldPath)
 		return errno
 	}
 	f.mu.Lock()

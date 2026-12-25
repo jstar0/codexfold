@@ -37,6 +37,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Folding a file keeps its modification time and its permissions, and so do
   rewriting its middle, compacting it and unfolding it. Before, a folded file
   looked as if it had been changed at the moment it was folded.
+- A file is never missing while it is being folded. For less than a millisecond
+  it could be in neither place, and a program that looked just then was told "No
+  such file or directory".
 - A file can be created again under the name of a folded session that was
   deleted. It said "No such file or directory" before. Deleting two folded
   sessions of the same name no longer keeps the service from starting.
