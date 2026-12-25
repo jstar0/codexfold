@@ -82,7 +82,7 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-en-dark.webp">
 <img src="docs/images/app-en-light.webp" width="680" alt="The CodexFold window on macOS: 46.26 GB saved, and the switch for automatic folding">
 </picture>
-<br><sub>The App counts the whole session folders, including files that are not folded yet.</sub>
+<br><sub>The App counts the whole session folders, including files that are not folded yet. Turn automatic folding on or off anytime; folded sessions stay usable either way.</sub>
 </p>
 
 ## Install

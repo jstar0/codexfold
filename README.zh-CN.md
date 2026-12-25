@@ -82,7 +82,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-zh-CN-dark.webp">
 <img src="docs/images/app-zh-CN-light.webp" width="680" alt="macOS 上的 CodexFold 窗口：已节省 46.26 GB，下面是自动折叠的开关">
 </picture>
-<br><sub>App 算的是整个会话文件夹，还没折叠的文件也在内。</sub>
+<br><sub>App 算的是整个会话文件夹，还没折叠的文件也在内。自动折叠随时能开能关，折好的会话照样能用。</sub>
 </p>
 
 ## 安装
