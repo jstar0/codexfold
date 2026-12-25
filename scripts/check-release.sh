@@ -19,7 +19,7 @@ grep -Fqx 'module github.com/jstar0/codexfold' go.mod || fail "canonical Go modu
 grep -Fq "MARKETING_VERSION: \"$marketing_version\"" platform/darwin/fskit/project.yml || fail "FSKit marketing version does not match $marketing_version"
 grep -Fq "## [$version]" CHANGELOG.md || fail "CHANGELOG has no $version entry"
 [ -f "docs/releases/$expected_tag.md" ] || fail "release notes for $expected_tag are missing"
-grep -Fq 'go install github.com/jstar0/codexfold/cmd/codexfold@' README.md || fail "README does not install the canonical Go module"
+grep -Fq 'go install github.com/jstar0/codexfold/cmd/codexfold@' docs/command-line.md || fail "docs/command-line.md does not install the canonical Go module"
 
 # Release notes keep the module path their own version was published under.
 if git grep -n 'github\.com/samekind/codexfold' -- ':!CHANGELOG.md' ':!docs'; then

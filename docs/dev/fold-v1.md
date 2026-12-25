@@ -4,7 +4,7 @@
 
 Fold V1 represents a Codex rollout as an ordered list of immutable content-addressed byte objects. Concatenating the decompressed objects must reproduce the original JSONL byte-for-byte and match its recorded SHA-256.
 
-Fold V1 belongs to the `storage-engine` capability level. It does not make folded manifests directly readable by an unmodified Codex client. Transparent normal-path access is governed separately by the virtual-filesystem product contract.
+Fold V1 only describes storage. How Codex reads a folded file at its usual path is in [architecture.md](architecture.md).
 
 ## Segmentation
 
@@ -73,7 +73,3 @@ Unknown manifest versions or kinds are rejected.
 - Restore writes to a temporary file, verifies SHA-256 and size, then renames atomically.
 - Existing restore targets require `--overwrite`.
 - `gc` is dry-run unless `--apply` is supplied.
-
-## Lifecycle
-
-Active Codex rollouts remain materialized. Fold V1 initially targets archived or explicitly selected stable sessions. `materialize` is an alias for verified restore; it is not transparent session access and must not be described as `随点随开`.

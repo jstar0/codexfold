@@ -47,7 +47,7 @@ generation does not delete the new generation's link. If object references
 were removed, pack-file fragmentation reaches 16 files, or block sizing is
 incompatible, the builder compacts instead. `--incremental=false` explicitly
 requests compaction. Candidate recovery and full byte verification remain in
-place. See [the optimization validation](optimization-pass-2026-09-13.md).
+place.
 
 - New builds emit `version: 3`, `kind: pack-v3`.
 - Existing `pack-v1` and `pack-v2` JSON indexes remain readable.
@@ -94,6 +94,3 @@ stamp. Platforms without a recognized change-time field use full revalidation.
 A closed guard cannot be reused. This avoids per-object JSON decoding and
 hashing of the entire manifest corpus; metadata work still scales with the
 number of managed sessions and is not O(1).
-
-The regression and performance fixtures are documented in
-[the reclamation validation note](validation-retirement-performance-2026-09-13.md).

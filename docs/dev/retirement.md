@@ -56,7 +56,7 @@ observation uses metadata caching; destructive fences do not.
 
 `codexfold fs enroll reclaim --apply --workers 4` can finish cleanup without
 starting another fold. The normal service yields new retirement work to active
-foreground I/O. See [the implementation and measurements](optimization-pass-2026-09-13.md).
+foreground I/O.
 
 If a process stops after state publication but before file removal, rerunning
 `--apply` verifies the remaining snapshot's byte count and SHA-256 before
