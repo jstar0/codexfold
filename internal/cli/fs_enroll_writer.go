@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"path/filepath"
-	"strings"
+	"runtime"
 
 	"github.com/jstar0/codexfold/internal/codex"
 )
@@ -11,7 +11,7 @@ import (
 var enrollmentWriterProbe = detectEnrollmentWriters
 
 // filesystemMigrationWriterProbe is kept injectable so migration tests can
-// exercise the destructive boundary without depending on the host lsof view.
+// exercise the destructive boundary without depending on what the host has open.
 var filesystemMigrationWriterProbe = probeFilesystemMigrationWriter
 
 func probeFilesystemMigrationWriter(ctx context.Context, session codex.Session, aliases ...string) (bool, error) {
@@ -28,54 +28,15 @@ func probeFilesystemMigrationWriter(ctx context.Context, session codex.Session, 
 	return writers[session.ID], nil
 }
 
-func parseEnrollmentWriterSnapshot(output []byte, sessions []codex.Session) map[string]bool {
-	aliases := make(map[string][]string, len(sessions)*2)
-	for _, session := range sessions {
-		for _, path := range enrollmentPathAliases(session.RolloutPath) {
-			aliases[path] = append(aliases[path], session.ID)
-		}
+// nativeFileUsers lists the paths under which writers of one native file are
+// found. lsof names a file by the path it was opened with, so it needs both.
+// On Linux the native file answers for both, because the daemon has it open for
+// everybody who writes through the mount. The visible path must stay out there:
+// probing opens the file, and the daemon does not fold one that is in use.
+func nativeFileUsers(id, visible, native string) []codex.Session {
+	users := []codex.Session{{ID: id, RolloutPath: native}}
+	if runtime.GOOS != "linux" {
+		users = append(users, codex.Session{ID: id, RolloutPath: visible})
 	}
-	writers := make(map[string]bool)
-	var access string
-	var name string
-	flush := func() {
-		if name == "" || !strings.ContainsAny(access, "wu") {
-			access = ""
-			name = ""
-			return
-		}
-		for _, sessionID := range aliases[canonicalEnrollmentPath(name)] {
-			writers[sessionID] = true
-		}
-		access = ""
-		name = ""
-	}
-	for _, line := range strings.Split(string(output), "\n") {
-		if line == "" {
-			continue
-		}
-		switch line[0] {
-		case 'p', 'f':
-			flush()
-		case 'a':
-			access = line[1:]
-		case 'n':
-			name = strings.TrimSuffix(line[1:], " (deleted)")
-		}
-	}
-	flush()
-	return writers
-}
-
-func enrollmentPathAliases(path string) []string {
-	path = canonicalEnrollmentPath(path)
-	aliases := []string{path}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
-		aliases = append(aliases, resolved)
-	}
-	return aliases
-}
-
-func canonicalEnrollmentPath(path string) string {
-	return filepath.Clean(path)
+	return users
 }

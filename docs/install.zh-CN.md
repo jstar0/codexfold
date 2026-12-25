@@ -8,13 +8,15 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
 ## Linux
 
-在 Ubuntu 22.04、24.04 和 26.04 上测过。需要 systemd 用户会话、FUSE3 和 `lsof`。
+在 Ubuntu 22.04、24.04 和 26.04 上测过。需要 systemd 用户会话和 FUSE3。
 
-1. 装上这两样。没有 `lsof` 就看不出哪些文件正在写，CodexFold 会一直不折。
+1. 装上 FUSE3。
 
    ```bash
-   sudo apt install fuse3 lsof
+   sudo apt install fuse3
    ```
+
+   v0.6.0-beta.1 和更早的版本还需要 `lsof`，没装就一直不折：`sudo apt install lsof`。
 
 2. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后把 `codexfold` 放进一个不会再挪动、又在 `PATH` 里的文件夹，比如 `~/.local/bin`。
 

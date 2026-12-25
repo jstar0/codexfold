@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/fskitproto"
 	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/winfsp/cgofuse/fuse"
 )
@@ -338,81 +339,65 @@ func (f *fuseFilesystem) Utimens(name string, times []fuse.Timespec) int {
 }
 
 func (f *fuseFilesystem) Setxattr(name string, attribute string, value []byte, flags int) int {
-	f.record("setxattr")
-	path, errc := f.xattrPath(name, true)
-	if errc != 0 {
-		return errc
+	policy := fskitproto.XattrAlwaysSet
+	switch flags {
+	case 0:
+	case fuse.XATTR_CREATE:
+		policy = fskitproto.XattrMustCreate
+	case fuse.XATTR_REPLACE:
+		policy = fskitproto.XattrMustReplace
+	default:
+		return -int(syscall.EINVAL)
 	}
-	return setExtendedAttribute(path, attribute, value, flags)
+	errno := f.core.SetXattr(name, attribute, value, policy)
+	if errno == syscall.ENOENT && f.visible(name) {
+		errno = syscall.ENOTSUP
+	}
+	f.recordResult("setxattr", name, -int(errno))
+	return -int(errno)
 }
 
 func (f *fuseFilesystem) Getxattr(name string, attribute string) (int, []byte) {
-	f.record("getxattr")
-	path, errc := f.xattrPath(name, false)
-	if errc != 0 {
-		return errc, nil
+	value, errno := f.core.GetXattr(name, attribute)
+	if errno == syscall.ENOENT && f.visible(name) {
+		errno = xattrMissingErrno()
 	}
-	return getExtendedAttribute(path, attribute)
+	f.recordResult("getxattr", name, -int(errno))
+	return -int(errno), value
 }
 
 func (f *fuseFilesystem) Listxattr(name string, fill func(string) bool) int {
-	f.record("listxattr")
-	path, errc := f.xattrPath(name, false)
-	if errc != 0 {
-		return errc
+	attributes, errno := f.core.ListXattrs(name)
+	if errno == syscall.ENOENT && f.visible(name) {
+		errno = 0
 	}
-	result, attributes := listExtendedAttributes(path)
-	if result != 0 {
-		return result
-	}
+	f.recordResult("listxattr", name, -int(errno))
 	for _, attribute := range attributes {
-		if attribute != "" && !fill(attribute) {
+		if !fill(attribute) {
 			break
 		}
 	}
-	return 0
+	return -int(errno)
 }
 
 func (f *fuseFilesystem) Removexattr(name string, attribute string) int {
-	f.record("removexattr")
-	path, errc := f.xattrPath(name, false)
-	if errc != 0 {
-		return errc
+	errno := f.core.SetXattr(name, attribute, nil, fskitproto.XattrDelete)
+	if errno == syscall.ENOENT && f.visible(name) {
+		errno = xattrMissingErrno()
 	}
-	return removeExtendedAttribute(path, attribute)
+	f.recordResult("removexattr", name, -int(errno))
+	return -int(errno)
 }
 
-func (f *fuseFilesystem) xattrPath(name string, create bool) (string, int) {
-	if f.core == nil {
-		return "", -int(syscall.ENOSYS)
+// visible reports a name the mount shows. Some have no file of their own that
+// could hold attributes: the health file, and a folder known only from the
+// folded files in it. ENOENT for one of those makes cp -a fail.
+func (f *fuseFilesystem) visible(name string) bool {
+	if cleanPath(name) == "/"+mountid.Path {
+		return f.mountReady.Load()
 	}
-	cleaned := cleanPath(name)
-	if _, _, errno := f.core.sessionForPath(cleaned); errno == 0 {
-		f.core.mu.RLock()
-		root := f.core.nativeRoot
-		f.core.mu.RUnlock()
-		if root == "" {
-			return "", -int(syscall.ENOTSUP)
-		}
-		carrier := managedXattrCarrier(root, cleaned)
-		if create {
-			if err := os.MkdirAll(filepath.Dir(carrier), 0o700); err != nil {
-				return "", unixResult(err)
-			}
-			file, err := os.OpenFile(carrier, os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				return "", unixResult(err)
-			}
-			if err := file.Close(); err != nil {
-				return "", unixResult(err)
-			}
-		}
-		return carrier, 0
-	}
-	if native, ok := f.core.nativePath(cleaned); ok {
-		return native, 0
-	}
-	return "", -int(syscall.ENOENT)
+	_, errno := f.core.Getattr(name)
+	return errno == 0
 }
 
 func (f *fuseFilesystem) metadataPath(name string) (string, bool, int) {

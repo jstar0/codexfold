@@ -140,6 +140,10 @@ step "wait for every file to fold"
 all_folded() { [[ $(folded) -eq $(find "$expected" -type f | wc -l) ]]; }
 wait_for "every file to fold" all_folded
 same
+mkdir "$work/copy"
+cp -a "$CODEX_HOME/sessions/" "$work/copy/sessions"
+cp -aL "$CODEX_HOME/archived_sessions" "$work/copy/archived_sessions"
+diff -r "$expected" "$work/copy"
 codex_says "said in a folded session"
 
 step "read the numbers an interface shows"
