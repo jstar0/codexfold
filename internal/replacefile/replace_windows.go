@@ -64,6 +64,11 @@ func Move(source, target string) error {
 	return retry(func() error { return os.Rename(source, target) })
 }
 
+// Remove deletes a file. Who opened it with Open keeps reading it.
+func Remove(path string) error {
+	return retry(func() error { return os.Remove(path) })
+}
+
 const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
 func retry(attempt func() error) error {

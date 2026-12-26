@@ -3,6 +3,8 @@ package mountfs
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -453,6 +455,10 @@ func TestManagedNamespaceNativeRenameIntentReplay(t *testing.T) {
 			f.mu.Lock()
 			n := f.cloneManagedNamespaceLocked()
 			n.Move = &nativeRenameIntent{Source: temporary, Target: route, ObjectID: fileObjectIdentity(info), Displaced: "user-thread"}
+			if n.Move.ObjectID == "" {
+				digest := sha256.Sum256(content)
+				n.Move.SHA256 = hex.EncodeToString(digest[:])
+			}
 			err = f.publishManagedNamespaceLocked(n)
 			f.mu.Unlock()
 			if err != nil {
@@ -598,7 +604,7 @@ func TestDeletedNameCanBeUsedAgain(t *testing.T) {
 		if errno := filesystem.Release(handle); errno != 0 {
 			t.Fatal(errno)
 		}
-		if _, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL); errno != syscall.EEXIST {
+		if _, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL); errno != syscall.EEXIST && !errors.Is(errno, os.ErrExist) {
 			t.Fatalf("created an existing file: %v", errno)
 		}
 		want(content)
@@ -734,7 +740,7 @@ func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
 		})
 		go look("its attributes", func() bool {
 			_, errno := filesystem.ListXattrs(name)
-			return errno == 0
+			return errno == 0 || errno == syscall.ENOTSUP // Windows has none
 		})
 		err = filesystem.EnrollNativeFile(t.Context(), id, name, NativeFileIdentity(info), EnrollOptions{
 			Prepare: func(context.Context, string, string) (*vfs.Session, io.Closer, error) {

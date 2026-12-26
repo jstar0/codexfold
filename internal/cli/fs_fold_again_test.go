@@ -48,7 +48,6 @@ type foldedFile struct {
 // removed.
 func newFoldedFile(t *testing.T, size int) *foldedFile {
 	t.Helper()
-	needsMount(t)
 	content := madeUpRecords(1, size)
 	filesystem, home, store, route, native := daemonEnrollmentFixture(t, content)
 	id := writeEnrollmentRequestForTest(t, store, route, native)

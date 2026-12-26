@@ -89,6 +89,10 @@ func TestNativePreflightRepairsInteriorGarbageLosslessly(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	report, err := preflightNativeWriterRollouts(context.Background(), root, true)
 	if err != nil || len(report.Issues) != 0 {
 		t.Fatalf("repair preflight err=%v report=%#v", err, report)
@@ -107,7 +111,7 @@ func TestNativePreflightRepairsInteriorGarbageLosslessly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o640 || !info.ModTime().Equal(modTime) {
+	if info.Mode() != before.Mode() || !info.ModTime().Equal(modTime) {
 		t.Fatalf("repair changed mode/mtime: %v %v", info.Mode().Perm(), info.ModTime())
 	}
 	if _, err := ValidateNativeRollout(context.Background(), path); err != nil {

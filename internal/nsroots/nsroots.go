@@ -17,6 +17,10 @@ import (
 // Filename is the optional settings file in the agent's home.
 const Filename = ".codexfold-roots.json"
 
+// RetiredMountFile is there after the namespace was deactivated, until the
+// mount comes back.
+const RetiredMountFile = ".codexfold-retired-mount"
+
 // Root is one served directory. Archived marks files the client has put away,
 // for a policy that folds only those.
 type Root struct {
