@@ -18,3 +18,6 @@ platform/darwin/fskit/build/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+/cmd/codexfold-setup/payload/*.gz
+/cmd/*/*.syso
+/.setup/

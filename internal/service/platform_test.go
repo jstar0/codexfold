@@ -2,7 +2,9 @@ package service
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -32,8 +34,18 @@ func TestEveryPlatformReadsBackItsServiceFile(t *testing.T) {
 			if binary, err := format.Binary(definition); err != nil || binary != options.BinaryPath {
 				t.Fatalf("binary = %q, %v; want %q", binary, err, options.BinaryPath)
 			}
-			// systemd takes the name from the file, launchd from its content.
 			path := filepath.Join(root, options.Label+".service")
+			if err := os.WriteFile(path, definition, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			arguments, err := DefinitionArguments(platform, path)
+			if err != nil || len(arguments) == 0 || arguments[0] != options.BinaryPath {
+				t.Fatalf("arguments = %q, %v", arguments, err)
+			}
+			if at := slices.Index(arguments, "--store"); at < 0 || at+1 == len(arguments) || arguments[at+1] != options.StoreDir {
+				t.Fatalf("no store in %q", arguments)
+			}
+			// systemd takes the name from the file, launchd from its content.
 			if label, err := format.Label(path, definition); err != nil || label != options.Label {
 				t.Fatalf("label = %q, %v; want %q", label, err, options.Label)
 			}

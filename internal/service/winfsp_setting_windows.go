@@ -210,3 +210,9 @@ func asAdministrator(action string, done func() bool) error {
 	}
 	return nil
 }
+
+// MountsAllowed reports whether WinFsp is there and may register mounts.
+func MountsAllowed() bool {
+	value, present, err := systemWinFsp.value()
+	return err == nil && present && value == winFspAllowed
+}

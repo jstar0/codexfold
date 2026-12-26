@@ -31,6 +31,9 @@ func Prepare() {
 	}
 }
 
+// SystemLanguage is what this person has set Windows to.
+func SystemLanguage() Language { return systemLanguage() }
+
 func systemLanguage() Language {
 	var reads string
 	if languages, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME); err == nil && len(languages) > 0 {

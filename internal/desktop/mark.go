@@ -135,6 +135,9 @@ func pngOf(picture image.Image) []byte {
 }
 
 // iconFile is the app icon as a Windows .ico.
+// IconFile is the icon as an .ico file.
+func IconFile() []byte { return iconFile() }
+
 func iconFile() []byte {
 	sizes := []int{16, 20, 24, 32, 40, 48, 64, 256}
 	var header, pictures bytes.Buffer
