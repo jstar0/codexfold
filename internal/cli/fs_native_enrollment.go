@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -307,6 +308,18 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 	if known != source {
 		args = append(args, "--recorded-path", known)
 	}
+	// Measuring the store takes longer the more it holds. The service knows its
+	// size well enough; free space is looked up for every file.
+	guard, err := storage.DefaultGuard(store)
+	if err != nil {
+		return nil, nil, err
+	}
+	budget := storage.SharedInventoryGuard{Guard: guard}
+	if bytes, err := budget.KnownBytes(ctx); err != nil {
+		return nil, nil, err
+	} else if bytes > 0 {
+		args = append(args, "--store-bytes", strconv.FormatInt(bytes, 10))
+	}
 	if err := runEnrollmentCommand(ctx, args); err != nil {
 		return nil, nil, err
 	}
@@ -345,7 +358,8 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 		closeResolver()
 		return nil, nil, err
 	}
-	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256}, nil)
+	storage.NoteAdded(store, addedByFold(manifest))
+	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256}, budget)
 	if err != nil {
 		closeResolver()
 		return nil, nil, err
@@ -357,6 +371,20 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 		return nil, nil, err
 	}
 	return session, reader, nil
+}
+
+// addedByFold is the most a fold can have added to the store: the kept original
+// and every object it names, as if none had been there before.
+func addedByFold(manifest fold.Manifest) int64 {
+	added := manifest.Source.Bytes
+	seen := make(map[string]struct{}, len(manifest.Parts))
+	for _, part := range manifest.Parts {
+		if _, counted := seen[part.Object.SHA256]; !counted {
+			seen[part.Object.SHA256] = struct{}{}
+			added += part.Object.StoredBytes
+		}
+	}
+	return added
 }
 
 // discardEnrollmentArtifacts removes what a rejected or failed enrollment
