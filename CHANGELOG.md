@@ -33,6 +33,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- The hour that a session has to be idle before it is folded goes on counting
+  when the service starts again. With more than a few sessions it began anew at
+  every login, so on a computer that is never on for much longer than an hour
+  nothing was ever folded.
 - A new installation folds many sessions per round, as "Automatic" in the
   settings says. Until somebody changed a setting it folded one every five
   minutes, which takes days for a few thousand sessions. On macOS the update puts
