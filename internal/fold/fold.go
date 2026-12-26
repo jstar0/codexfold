@@ -544,6 +544,7 @@ func verifyCurrentSource(path string, initial os.FileInfo, source ManifestSource
 
 func verifyStoredManifest(ctx context.Context, reader ObjectReader, manifest Manifest) error {
 	hasher := sha256.New()
+	buffer := make([]byte, 128<<10)
 	var bytesWritten int64
 	for _, part := range manifest.Parts {
 		if err := ctx.Err(); err != nil {
@@ -553,7 +554,7 @@ func verifyStoredManifest(ctx context.Context, reader ObjectReader, manifest Man
 		if err != nil {
 			return err
 		}
-		written, copyErr := io.Copy(hasher, stream)
+		written, copyErr := io.CopyBuffer(hasher, stream, buffer)
 		closeErr := stream.Close()
 		if copyErr != nil {
 			return copyErr

@@ -56,7 +56,7 @@ Codex is not completely closed. Quit the desktop app, the command line and any `
 codexfold fs doctor
 ```
 
-It rebuilds and compares every folded file without changing anything. With a few thousand sessions it takes well over ten minutes.
+It rebuilds and compares every folded file without changing anything. With a few thousand sessions it takes several minutes.
 
 ## Still stuck
 

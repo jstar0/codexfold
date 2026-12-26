@@ -3371,7 +3371,7 @@ func requireStorageHealth(ctx context.Context, store string) error {
 	if packReport.IssueCount != 0 {
 		return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
 	}
-	foldReport, err := doctorFoldStore(ctx, store)
+	foldReport, err := doctorFoldStoreAfter(ctx, store, packReport)
 	if err != nil {
 		return err
 	}
@@ -3618,6 +3618,7 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 	var storageInventory storage.Inventory
 	var storageLimits storage.Limits
 	var availableBytes int64
+	var packReport pack.DoctorResult
 	checks := []fsctl.Check{
 		{Component: fsctl.ComponentDaemon, Run: func(context.Context) error {
 			if !serviceStatus.DaemonRunning {
@@ -3635,17 +3636,18 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 			return nil
 		}},
 		{Component: fsctl.ComponentPack, Run: func(ctx context.Context) error {
-			report, err := pack.Doctor(ctx, store)
+			var err error
+			packReport, err = pack.Doctor(ctx, store)
 			if err != nil {
 				return err
 			}
-			if report.IssueCount != 0 {
-				return fmt.Errorf("pack doctor reported %d issues", report.IssueCount)
+			if packReport.IssueCount != 0 {
+				return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
 			}
 			return nil
 		}},
 		{Component: fsctl.ComponentManifest, Run: func(ctx context.Context) error {
-			report, err := doctorFoldStore(ctx, store)
+			report, err := doctorFoldStoreAfter(ctx, store, packReport)
 			if err != nil {
 				return err
 			}
