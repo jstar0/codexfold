@@ -185,10 +185,20 @@ func newDoctorCommand() *cobra.Command {
 }
 
 func doctorFoldStore(ctx context.Context, storeDir string) (fold.DoctorResult, error) {
+	return doctorFoldStoreAfter(ctx, storeDir, pack.DoctorResult{})
+}
+
+// doctorFoldStoreAfter does not rebuild again what checked has just rebuilt from
+// the same packs.
+func doctorFoldStoreAfter(ctx context.Context, storeDir string, checked pack.DoctorResult) (fold.DoctorResult, error) {
 	resolver, err := pack.Open(storeDir, pack.OpenOptions{CacheBytes: -1})
 	if err == nil {
 		defer resolver.Close()
-		return fold.DoctorWithOptions(ctx, storeDir, fold.DoctorOptions{Reader: resolver})
+		options := fold.DoctorOptions{Reader: resolver}
+		if checked.Generation == resolver.Generation() {
+			options.Rebuilt = checked.Rebuilt
+		}
+		return fold.DoctorWithOptions(ctx, storeDir, options)
 	}
 	current := filepath.Join(filepath.Clean(storeDir), "packs", "CURRENT")
 	if _, currentErr := os.Lstat(current); errors.Is(currentErr, os.ErrNotExist) {

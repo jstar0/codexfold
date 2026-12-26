@@ -1,16 +1,18 @@
 package pack
 
 import (
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 type DoctorIssue struct {
@@ -26,6 +28,19 @@ type DoctorResult struct {
 	VerifiedManifestCount int           `json:"verified_manifest_count"`
 	IssueCount            int           `json:"issue_count"`
 	Issues                []DoctorIssue `json:"issues,omitempty"`
+
+	rebuilt map[string]storage.FileIdentity
+}
+
+// Rebuilt reports whether this check has rebuilt the file that the manifest at
+// path describes, and the manifest is still the same.
+func (r DoctorResult) Rebuilt(path string) bool {
+	checked, ok := r.rebuilt[path]
+	if !ok {
+		return false
+	}
+	now, err := storage.IdentifyFile(path)
+	return err == nil && now == checked
 }
 
 func Doctor(ctx context.Context, storeDir string) (DoctorResult, error) {
@@ -42,34 +57,8 @@ func Doctor(ctx context.Context, storeDir string) (DoctorResult, error) {
 	}
 	defer resolver.Close()
 	result := DoctorResult{Generation: resolver.Generation(), ObjectCount: resolver.ObjectCount()}
-	buffer := make([]byte, 128<<10)
-	for position := int64(0); position < resolver.ObjectCount(); {
-		batch := make([]Object, 0, 256)
-		for len(batch) < 256 && position < resolver.ObjectCount() {
-			if err := ctx.Err(); err != nil {
-				return DoctorResult{}, err
-			}
-			object, objectErr := resolver.objectAt(position)
-			position++
-			if objectErr != nil {
-				result.Issues = append(result.Issues, DoctorIssue{Message: objectErr.Error()})
-				continue
-			}
-			batch = append(batch, object)
-		}
-		// A bounded physical-order window reduces pack switches without a
-		// corpus-sized object map or reordering a session's reconstruction.
-		sortByPackOffset(batch)
-		for _, object := range batch {
-			if err := verifyObject(ctx, resolver, object, buffer); err != nil {
-				if ctx.Err() != nil {
-					return DoctorResult{}, ctx.Err()
-				}
-				result.Issues = append(result.Issues, DoctorIssue{ObjectSHA256: object.SHA256, Message: err.Error()})
-				continue
-			}
-			result.VerifiedCount++
-		}
+	if err := verifyPackedObjects(ctx, resolver, &result); err != nil {
+		return DoctorResult{}, err
 	}
 	if err := verifyPackedManifests(ctx, storeDir, resolver, &result); err != nil {
 		return DoctorResult{}, err
@@ -98,64 +87,88 @@ func IsBootstrapStore(storeDir string) (bool, error) {
 	return true, nil
 }
 
+// verifyPackedObjects reads every object back, a batch at a time.
+func verifyPackedObjects(ctx context.Context, resolver *Resolver, result *DoctorResult) error {
+	type batch struct {
+		objects []Object
+		issues  []DoctorIssue
+	}
+	batches := func(hand func(batch) error) error {
+		for position := int64(0); position < resolver.ObjectCount(); {
+			next := batch{objects: make([]Object, 0, 256)}
+			for len(next.objects) < 256 && position < resolver.ObjectCount() {
+				object, err := resolver.objectAt(position)
+				position++
+				if err != nil {
+					next.issues = append(next.issues, DoctorIssue{Message: err.Error()})
+					continue
+				}
+				next.objects = append(next.objects, object)
+			}
+			if err := hand(next); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var mu sync.Mutex // guards result
+	err := fold.SeveralAtOnce(ctx, batches, func(ctx context.Context, batch batch) error {
+		// A bounded physical-order window reduces pack switches without a
+		// corpus-sized object map or reordering a session's reconstruction.
+		sortByPackOffset(batch.objects)
+		buffer := make([]byte, 128<<10)
+		var verified int64
+		for _, object := range batch.objects {
+			if err := verifyObject(ctx, resolver, object, buffer); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				batch.issues = append(batch.issues, DoctorIssue{ObjectSHA256: object.SHA256, Message: err.Error()})
+				continue
+			}
+			verified++
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		result.VerifiedCount += verified
+		result.Issues = append(result.Issues, batch.issues...)
+		return nil
+	})
+	sortIssues(result.Issues)
+	return err
+}
+
+// verifyPackedManifests rebuilds every file from the packs alone.
 func verifyPackedManifests(ctx context.Context, storeDir string, resolver *Resolver, result *DoctorResult) error {
-	manifestRoot := filepath.Join(storeDir, "manifests")
-	err := filepath.WalkDir(manifestRoot, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	result.rebuilt = make(map[string]storage.FileIdentity)
+	var issues []DoctorIssue
+	var mu sync.Mutex // guards result and issues
+	paths := func(hand func(string) error) error { return fold.WalkManifestPaths(storeDir, hand) }
+	err := fold.SeveralAtOnce(ctx, paths, func(ctx context.Context, path string) error {
+		proven, err := proveManifest(ctx, resolver, path)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+		mu.Lock()
+		defer mu.Unlock()
 		result.ManifestCount++
-		manifest, err := fold.LoadManifestPath(path)
 		if err != nil {
-			result.Issues = append(result.Issues, DoctorIssue{Message: fmt.Sprintf("manifest %s: %v", path, err)})
-			return nil
-		}
-		hasher := sha256.New()
-		buffer := make([]byte, 1<<20)
-		var manifestBytes int64
-		for partIndex, part := range manifest.Parts {
-			var objectOffset int64
-			for objectOffset < part.Object.RawBytes {
-				need := len(buffer)
-				if remaining := part.Object.RawBytes - objectOffset; int64(need) > remaining {
-					need = int(remaining)
-				}
-				n, readErr := resolver.ReadAt(ctx, part.Object, buffer[:need], objectOffset)
-				if n > 0 {
-					_, _ = hasher.Write(buffer[:n])
-					objectOffset += int64(n)
-					manifestBytes += int64(n)
-				}
-				if readErr != nil && !errors.Is(readErr, io.EOF) {
-					result.Issues = append(result.Issues, DoctorIssue{Message: fmt.Sprintf("manifest %s part %d: %v", path, partIndex, readErr)})
-					return nil
-				}
-				if n == 0 {
-					break
-				}
-			}
-			if objectOffset != part.Object.RawBytes {
-				result.Issues = append(result.Issues, DoctorIssue{Message: fmt.Sprintf("manifest %s part %d: packed object ended at %d of %d bytes", path, partIndex, objectOffset, part.Object.RawBytes)})
-				return nil
-			}
-		}
-		if manifestBytes != manifest.Source.Bytes || hex.EncodeToString(hasher.Sum(nil)) != manifest.Source.SHA256 {
-			result.Issues = append(result.Issues, DoctorIssue{Message: fmt.Sprintf("manifest %s: packed reconstruction mismatch", path)})
+			issues = append(issues, DoctorIssue{Message: fmt.Sprintf("manifest %s: %v", path, err)})
 			return nil
 		}
 		result.VerifiedManifestCount++
+		result.rebuilt[path] = proven.Identity
 		return nil
 	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	sortIssues(issues)
+	result.Issues = append(result.Issues, issues...)
 	return err
+}
+
+func sortIssues(issues []DoctorIssue) {
+	slices.SortFunc(issues, func(a, b DoctorIssue) int {
+		return cmp.Or(strings.Compare(a.ObjectSHA256, b.ObjectSHA256), strings.Compare(a.Message, b.Message))
+	})
 }
 
 func verifyGeneration(ctx context.Context, directory string) error {

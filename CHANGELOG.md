@@ -13,6 +13,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
   idle for the usual time, the file is folded again.
 
+### Changed
+
+- `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
+  most half of the processors, and `fs doctor` no longer rebuilds every file
+  twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for
+  600 MB of sessions) and half of the processor time, and still reads every byte.
+
 ### Fixed
 
 - Deleting a session while CodexFold is folding no longer fails with an

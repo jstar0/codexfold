@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/jstar0/codexfold/internal/storage"
 )
@@ -37,6 +40,9 @@ type loadedManifest struct {
 
 type DoctorOptions struct {
 	Reader ObjectReader
+	// Rebuilt reports whether the file that the manifest at path describes was
+	// already rebuilt through Reader and matched, so it is not read twice.
+	Rebuilt func(path string) bool
 }
 
 func Doctor(ctx context.Context, storeDir string) (DoctorResult, error) {
@@ -51,34 +57,41 @@ func DoctorWithOptions(ctx context.Context, storeDir string, options DoctorOptio
 		return DoctorResult{}, err
 	}
 	defer unique.Close()
-	err = walkManifestPaths(storeDir, func(path string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		result.ManifestCount++
+	var mu sync.Mutex // guards result and unique
+	check := func(ctx context.Context, path string) error {
 		manifest, err := LoadManifestPath(path)
-		if err != nil {
-			result.Issues = append(result.Issues, DoctorIssue{Scope: "manifest", Path: path, Error: err.Error()})
-			return nil
-		}
-		for _, part := range manifest.Parts {
-			result.ObjectReferenceCount++
-			if err := unique.Add(part.Object.SHA256); err != nil {
-				return err
+		if err == nil {
+			mu.Lock()
+			for _, part := range manifest.Parts {
+				result.ObjectReferenceCount++
+				if err := unique.Add(part.Object.SHA256); err != nil {
+					mu.Unlock()
+					return err
+				}
+			}
+			mu.Unlock()
+			if options.Rebuilt == nil || !options.Rebuilt(path) {
+				err = verifyStoredManifest(ctx, reader, manifest)
 			}
 		}
-		if err := verifyStoredManifest(ctx, reader, manifest); err != nil {
-			result.Issues = append(result.Issues, DoctorIssue{
-				Scope: "manifest", Path: path, Error: err.Error(),
-			})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		result.ManifestCount++
+		if err != nil {
+			result.Issues = append(result.Issues, DoctorIssue{Scope: "manifest", Path: path, Error: err.Error()})
 		} else {
 			result.VerifiedManifestCount++
 		}
 		return nil
-	})
+	}
+	err = SeveralAtOnce(ctx, func(hand func(string) error) error { return walkManifestPaths(storeDir, hand) }, check)
 	if err != nil {
 		return DoctorResult{}, err
 	}
+	slices.SortFunc(result.Issues, func(a, b DoctorIssue) int { return strings.Compare(a.Path, b.Path) })
 	uniqueCount, err := unique.Count(ctx)
 	if err != nil {
 		return DoctorResult{}, err

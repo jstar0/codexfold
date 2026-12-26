@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,12 @@ import (
 func recordVerifiedObjects(t *testing.T, run func()) []string {
 	t.Helper()
 	var digests []string
-	objectVerified = func(digest string) { digests = append(digests, digest) }
+	var mu sync.Mutex
+	objectVerified = func(digest string) {
+		mu.Lock()
+		defer mu.Unlock()
+		digests = append(digests, digest)
+	}
 	defer func() { objectVerified = nil }()
 	run()
 	slices.Sort(digests)
