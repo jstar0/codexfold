@@ -20,6 +20,7 @@ func newPackCommand() *cobra.Command {
 
 func newPackRetireLooseCommand() *cobra.Command {
 	var workers int
+	var paced bool
 	var codexHome string
 	var storeDir string
 	var apply bool
@@ -33,7 +34,7 @@ func newPackRetireLooseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := pack.RetireLoose(command.Context(), resolveFoldStore(home, storeDir), pack.RetireLooseOptions{Apply: apply, Workers: workers})
+			result, err := pack.RetireLoose(command.Context(), resolveFoldStore(home, storeDir), pack.RetireLooseOptions{Apply: apply, Workers: workers, Paced: paced})
 			if err != nil {
 				return err
 			}
@@ -48,6 +49,8 @@ func newPackRetireLooseCommand() *cobra.Command {
 	command.Flags().StringVar(&storeDir, "store", "", "Fold store directory; defaults to <codex-home>/fold-store")
 	command.Flags().BoolVar(&apply, "apply", false, "Delete eligible loose objects after pack-only verification")
 	command.Flags().IntVar(&workers, "workers", 0, "Verification workers (0: size-aware automatic, at most 4; 1-16: explicit limit)")
+	command.Flags().BoolVar(&paced, "paced", false, "Rest between two objects so that the clean-up never keeps a core busy")
+	_ = command.Flags().MarkHidden("paced")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
 }

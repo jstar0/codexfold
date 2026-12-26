@@ -801,9 +801,7 @@ func newFSServeCommand() *cobra.Command {
 				enrollmentStatusPaths = append(enrollmentStatusPaths, service.FSKitStatusPath(nativeFSKitResource, "enrollment"))
 			}
 			flags := enrollmentFlags{
-				reclaimWorkers: min(4, runtime.GOMAXPROCS(0)),
-				backgroundIdle: func() bool { return filesystem.IOIdleFor(2 * time.Second) },
-				codexHome:      home, storeDir: store, mountPoint: mount, nativeRoot: nativeRoot,
+				codexHome: home, storeDir: store, mountPoint: mount, nativeRoot: nativeRoot,
 				stableFor: enrollmentStableFor, batchSize: enrollmentBatchSize,
 				canonicalNamespace: canonicalNamespace, canary: enrollmentCanary,
 				statusPaths: enrollmentStatusPaths,
@@ -1375,7 +1373,12 @@ func newFSServeCommand() *cobra.Command {
 					// A concurrent state publication after initial discovery is
 					// retained by the durable final fence. Re-run the loader now so
 					// its in-memory route catches up without waiting for the poll.
-					observation.NeedsReload = !slices.Equal(publishedStates, states)
+					// An original that was cleaned up meanwhile is no reason to: a
+					// session finds that out itself, and a clean-up of many files
+					// would keep the loader going around. The next poll sees to it.
+					changed, onlyRetired := statesChanged(publishedStates, states)
+					observation.NeedsReload = changed && !onlyRetired
+					observation.Pending = observation.Pending || changed
 					observation.StateIssues = issues
 					reportManagedStateIssues(command.ErrOrStderr(), issues, &lastStateIssueSignature)
 				} else {

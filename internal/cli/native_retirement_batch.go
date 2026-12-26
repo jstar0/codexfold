@@ -7,15 +7,35 @@ import (
 	"io"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
+// statesChanged compares two lists of the same store. onlyRetired means that
+// the only difference is that the originals of some sessions were cleaned up.
+func statesChanged(before, after []vfs.SessionState) (changed, onlyRetired bool) {
+	if len(before) != len(after) {
+		return true, false
+	}
+	for index, state := range before {
+		if state == after[index] {
+			continue
+		}
+		changed = true
+		state.Generation++
+		state.NativeSnapshot = vfs.NativeFile{}
+		if state != after[index] || before[index].NativeSnapshot.Path == "" {
+			return true, false
+		}
+	}
+	return changed, changed
+}
+
 type nativeRetirementBatchKey struct{}
 type nativeRetirementWorkersKey struct{}
-type nativeRetirementIdleKey struct{}
 
 func nativeRetirementInventory(ctx context.Context, store string) (storage.Inventory, error) {
 	if _, ok := ctx.Value(nativeRetirementBatchKey{}).(*nativeRetirementBatch); ok {
@@ -45,7 +65,11 @@ func runNativeRetirementGroup(ctx context.Context, states []vfs.SessionState, ru
 			if ctx.Err() != nil {
 				return
 			}
+			started := time.Now()
 			report(state, run(state))
+			if isBackgroundWork(ctx) {
+				storage.Rest(ctx, time.Since(started))
+			}
 		}
 		return
 	}
@@ -55,17 +79,12 @@ func runNativeRetirementGroup(ctx context.Context, states []vfs.SessionState, ru
 		err   error
 	}
 	results := make(chan outcome, workers)
-	idle, _ := ctx.Value(nativeRetirementIdleKey{}).(func() bool)
 	next, active := 0, 0
 	for next < len(states) || active > 0 {
 		if ctx.Err() != nil {
 			next = len(states)
 		}
-		limit := workers
-		if idle != nil && !idle() {
-			limit = 1
-		}
-		if next < len(states) && active < limit {
+		if next < len(states) && active < workers {
 			state := states[next]
 			next++
 			active++

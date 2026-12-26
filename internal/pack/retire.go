@@ -26,12 +26,18 @@ import (
 // been compared, so nothing is lost between two checks.
 const managedSessionRecheckInterval = 250 * time.Millisecond
 
+// With many sessions the check itself takes a while. It then waits this many
+// times as long, so that it stays a small part of the work.
+const managedSessionRecheckRest = 10
+
 type RetireLooseOptions struct {
 	Apply        bool
 	BeforeRemove func(string) error
 	// Workers bounds simultaneous verification. Zero samples object sizes and
 	// uses one worker for small objects, or up to four for larger objects.
 	Workers int
+	// Paced rests after each object for as long as it took.
+	Paced bool
 }
 
 type RetireLooseResult struct {
@@ -111,6 +117,7 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 	defer cancel()
 	var serial sync.Mutex
 	var managedCheckedAt time.Time
+	recheckAfter := managedSessionRecheckInterval
 	process := func(path string, entry fs.DirEntry) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -168,7 +175,8 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 		if current != resolver.Generation() {
 			return fmt.Errorf("refusing loose retirement: pack CURRENT changed from %s to %s", resolver.Generation(), current)
 		}
-		if time.Since(managedCheckedAt) >= managedSessionRecheckInterval {
+		if time.Since(managedCheckedAt) >= recheckAfter {
+			started := time.Now()
 			managed, err := guard.Refresh(ctx, storeDir)
 			if err != nil {
 				return fmt.Errorf("refresh managed-session deletion proof: %w", err)
@@ -177,6 +185,7 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 				return errors.New("managed-session deletion proof changed before loose retirement")
 			}
 			managedCheckedAt = time.Now()
+			recheckAfter = max(managedSessionRecheckInterval, managedSessionRecheckRest*managedCheckedAt.Sub(started))
 		}
 		finalIdentity, err := fold.CaptureLooseObjectIdentity(path, digest, packedObject.RawBytes)
 		if err != nil {
@@ -210,9 +219,13 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 		go func() {
 			defer wg.Done()
 			for job := range jobs {
+				started := time.Now()
 				if err := process(job.path, job.entry); err != nil {
 					fail(err)
 					return
+				}
+				if options.Paced {
+					storage.Rest(ctx, time.Since(started))
 				}
 			}
 		}()
