@@ -47,7 +47,7 @@ func publishInitialSession(ctx context.Context, options SessionOptions, view *Vi
 		BaseBytes: view.Size(), BaseSHA256: options.Manifest.Source.SHA256,
 		DeltaPath: filepath.Join(directory, "delta.jsonl"), NativeSnapshot: options.NativeSnapshot,
 	}
-	if err := cleanupInitialSessionStaging(parent, options.Manifest.Session.ID, state); err != nil {
+	if _, err := cleanupInitialSessionStaging(parent, options.Manifest.Session.ID); err != nil {
 		return SessionState{}, nil, err
 	}
 	removed, err := removeAbandonedLegacyInitialSession(directory)
@@ -129,29 +129,53 @@ func publishInitialSession(ctx context.Context, options SessionOptions, view *Vi
 	return state, reservedLease, nil
 }
 
-func cleanupInitialSessionStaging(parent string, sessionID string, expectedState SessionState) error {
+// RemoveInterruptedInitialSession removes what a crash left of a session that
+// was being published for the first time. It reports whether something was
+// removed. A publication that is still running is left alone.
+func RemoveInterruptedInitialSession(root string, sessionID string) (bool, error) {
+	if !safeSessionID(sessionID) {
+		return false, fmt.Errorf("unsafe managed session id %q", sessionID)
+	}
+	parent := filepath.Join(filepath.Clean(root), "fs", "sessions")
+	lease, err := acquireWriterLease(filepath.Join(parent, initialSessionLockName(sessionID)))
+	if errors.Is(err, ErrWriterBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("acquire session initialization lease: %w", err)
+	}
+	defer func() {
+		_ = unlockWriterFile(lease)
+		_ = lease.Close()
+	}()
+	return cleanupInitialSessionStaging(parent, sessionID)
+}
+
+func cleanupInitialSessionStaging(parent string, sessionID string) (bool, error) {
 	entries, err := os.ReadDir(parent)
 	if err != nil {
-		return fmt.Errorf("read initial session staging directories: %w", err)
+		return false, fmt.Errorf("read initial session staging directories: %w", err)
 	}
+	removed := false
 	prefix := initialSessionStagingNamePrefix(sessionID)
 	for _, entry := range entries {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
 			continue
 		}
 		path := filepath.Join(parent, entry.Name())
-		removable, err := removableInitialSessionDirectory(path, &expectedState)
+		removable, err := removableInitialSessionStaging(path)
 		if err != nil {
-			return err
+			return removed, err
 		}
 		if !removable {
 			continue
 		}
 		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("remove abandoned initial session staging directory %s: %w", entry.Name(), err)
+			return removed, fmt.Errorf("remove abandoned initial session staging directory %s: %w", entry.Name(), err)
 		}
+		removed = true
 	}
-	return nil
+	return removed, nil
 }
 
 func removeAbandonedLegacyInitialSession(directory string) (bool, error) {
@@ -165,7 +189,7 @@ func removeAbandonedLegacyInitialSession(directory string) (bool, error) {
 	if !info.IsDir() {
 		return false, nil
 	}
-	removable, err := removableInitialSessionDirectory(directory, nil)
+	removable, err := removableInitialSessionDirectory(directory)
 	if err != nil {
 		return false, err
 	}
@@ -193,96 +217,66 @@ func removeAbandonedLegacyInitialSession(directory string) (bool, error) {
 	return true, nil
 }
 
-func removableInitialSessionDirectory(directory string, expectedState *SessionState) (bool, error) {
+// removableInitialSessionStaging accepts any point at which a publication can
+// stop. Nobody has seen a staging directory: what it holds was made from the
+// native file, which is still there. A delta with bytes in it, or a name that a
+// publication does not write, keeps the whole directory.
+func removableInitialSessionStaging(directory string) (bool, error) {
+	return removableInitialSessionFiles(directory, func(entry os.FileInfo) (bool, error) {
+		switch entry.Name() {
+		case "state.json", stateCatalogFilename:
+			return entry.Mode().IsRegular(), nil
+		case stateGenerationsDirectoryName:
+			if !entry.IsDir() {
+				return false, nil
+			}
+			generations, err := os.ReadDir(filepath.Join(directory, entry.Name()))
+			if err != nil {
+				return false, fmt.Errorf("read initial session generations: %w", err)
+			}
+			for _, generation := range generations {
+				if !generation.Type().IsRegular() {
+					return false, nil
+				}
+			}
+			return true, nil
+		}
+		return false, nil
+	})
+}
+
+func removableInitialSessionDirectory(directory string) (bool, error) {
+	return removableInitialSessionFiles(directory, func(os.FileInfo) (bool, error) { return false, nil })
+}
+
+func removableInitialSessionFiles(directory string, known func(os.FileInfo) (bool, error)) (bool, error) {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return false, fmt.Errorf("read initial session directory: %w", err)
 	}
-	hasCatalog := false
-	hasGenerations := false
 	for _, entry := range entries {
-		path := filepath.Join(directory, entry.Name())
-		entryInfo, err := entry.Info()
+		info, err := entry.Info()
 		if err != nil {
 			return false, fmt.Errorf("inspect initial session artifact %s: %w", entry.Name(), err)
 		}
+		removable := false
 		switch {
-		case expectedState != nil && entry.Name() == stateGenerationsDirectoryName:
-			if !entryInfo.IsDir() || entryInfo.Mode()&os.ModeSymlink != 0 {
-				return false, nil
-			}
-			hasGenerations = true
-			continue
-		case expectedState != nil && entry.Name() == stateCatalogFilename:
-			if !entryInfo.Mode().IsRegular() {
-				return false, nil
-			}
-			hasCatalog = true
-			continue
-		case !entryInfo.Mode().IsRegular():
-			return false, nil
+		case !info.Mode().IsRegular():
+			removable, err = known(info)
 		case entry.Name() == "delta.jsonl":
-			if entryInfo.Size() != 0 {
-				return false, nil
-			}
+			removable = info.Size() == 0
 		case entry.Name() == "writer.lease":
-			available, err := abandonedWriterLease(path)
-			if err != nil {
-				return false, err
-			}
-			if !available {
-				return false, nil
-			}
-		case expectedState != nil && entry.Name() == "state.json":
-			state, err := loadSessionState(path)
-			if err != nil || state != *expectedState {
-				return false, nil
-			}
+			removable, err = abandonedWriterLease(filepath.Join(directory, entry.Name()))
 		case strings.HasPrefix(entry.Name(), ".state-") && strings.HasSuffix(entry.Name(), ".tmp"):
+			removable = true
 		default:
-			return false, nil
+			removable, err = known(info)
 		}
-	}
-	if hasCatalog != hasGenerations {
-		return false, nil
-	}
-	if hasCatalog {
-		valid, err := validInitialStateCheckpoint(directory, *expectedState)
-		if err != nil {
+		if err != nil || !removable {
 			return false, err
-		}
-		if !valid {
-			return false, nil
 		}
 	}
 	return true, nil
-}
-
-func validInitialStateCheckpoint(stagingDirectory string, expectedState SessionState) (bool, error) {
-	chain, err := loadStateCheckpointChain(stagingDirectory, expectedState.SessionID, true)
-	if err != nil {
-		return false, nil
-	}
-	stateData, err := encodeSessionState(expectedState)
-	if err != nil {
-		return false, err
-	}
-	candidate, err := buildStateCheckpoint(
-		expectedState,
-		digestStateBytes(stateData),
-		chain.checkpoint.PreviousCheckpointSHA256,
-		chain.checkpoint.Sequence,
-		filepath.Dir(expectedState.DeltaPath),
-		map[string]string{filepath.Clean(expectedState.DeltaPath): filepath.Join(stagingDirectory, "delta.jsonl")},
-	)
-	if err != nil {
-		return false, nil
-	}
-	return candidate.Version == chain.checkpoint.Version &&
-		candidate.SessionID == chain.checkpoint.SessionID &&
-		candidate.Sequence == chain.checkpoint.Sequence &&
-		candidate.PreviousCheckpointSHA256 == chain.checkpoint.PreviousCheckpointSHA256 &&
-		sameStateCheckpointArtifacts(candidate, chain.checkpoint), nil
 }
 
 func abandonedWriterLease(path string) (bool, error) {
