@@ -73,6 +73,18 @@ func (r winFspRegistry) before() (string, error) {
 	return before, err
 }
 
+// MissingDriver names the driver that has to be installed first, or nothing.
+func MissingDriver() string {
+	key, err := registry.OpenKey(systemWinFsp.root, systemWinFsp.setting, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "WinFsp"
+	}
+	if err == nil {
+		_ = key.Close()
+	}
+	return ""
+}
+
 // allow turns the setting on. It writes the record first, so that a crash in
 // between cannot leave a change that nobody knows of.
 func (r winFspRegistry) allow() error {
