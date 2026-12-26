@@ -29,17 +29,43 @@ type SessionOptions struct {
 }
 
 type Session struct {
-	mu               sync.Mutex
-	state            SessionState
+	*liveSession
 	statePath        string
 	directory        string
 	view             *View
-	readerLeases     map[uint64]int
-	readerLeaseFiles map[uint64]*storage.Lease
-	writerOpen       bool
 	recoveryDeferred bool
 	budget           storage.Checker
 	beforeCOWPhase   func(string) error
+}
+
+// liveSession is what changes while a session is served. A session and the one
+// that is mounted in its place share it; see TakeOver.
+type liveSession struct {
+	mu               sync.Mutex
+	state            SessionState
+	readerLeases     map[uint64]int
+	readerLeaseFiles map[uint64]*storage.Lease
+	writerOpen       bool
+}
+
+// TakeOver makes s, which nobody uses yet, continue previous, which it is about
+// to replace. Files opened through previous stay open and may still change the
+// session: without this s would go on serving what it was before that. A session
+// that was compacted meanwhile has another base; only s can read that one, and
+// nobody was writing, or it could not have been compacted.
+func (s *Session) TakeOver(previous *Session) {
+	if previous == nil || previous.liveSession == s.liveSession || previous.statePath != s.statePath {
+		return
+	}
+	previous.mu.Lock()
+	defer previous.mu.Unlock()
+	if previous.state.ManifestSHA256 != s.state.ManifestSHA256 || previous.state.BaseSHA256 != s.state.BaseSHA256 {
+		return
+	}
+	if s.state.Generation >= previous.state.Generation {
+		previous.state = s.state // another process changed it
+	}
+	s.liveSession = previous.liveSession
 }
 
 type VisibleInfo struct {
@@ -174,8 +200,8 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		}
 	}
 	session := &Session{
-		state: state, statePath: statePath, directory: directory, view: view,
-		readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease),
+		liveSession: &liveSession{state: state, readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease)},
+		statePath:   statePath, directory: directory, view: view,
 		recoveryDeferred: options.DeferRecovery, budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
 	}
 	var writer *WriteHandle

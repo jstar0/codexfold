@@ -447,7 +447,7 @@ func RecoverSessionJournalWithWriterLease(ctx context.Context, statePath string)
 		return SessionState{}, err
 	}
 	statePath = filepath.Clean(statePath)
-	session := &Session{state: state, statePath: statePath, directory: filepath.Dir(statePath)}
+	session := &Session{liveSession: &liveSession{state: state}, statePath: statePath, directory: filepath.Dir(statePath)}
 	if err := session.recover(ctx, true); err != nil {
 		return SessionState{}, err
 	}

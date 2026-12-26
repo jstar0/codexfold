@@ -174,6 +174,7 @@ type Filesystem struct {
 	// thousands of identical lines that hide the transition that mattered.
 	loadRecorder      func(string)
 	sessions          map[string]*vfs.Session
+	invalidated       map[string]*vfs.Session // dropped, to be loaded again
 	owners            map[string]*sessionOwner
 	paths             map[string]string
 	retained          map[string]string
@@ -559,11 +560,22 @@ func (f *Filesystem) UpsertSessionOwned(sessionID string, session *vfs.Session, 
 	}
 	f.mu.Lock()
 	previous := f.owners[sessionID]
+	f.takeOverLocked(sessionID, session)
 	f.sessions[sessionID] = session
 	f.owners[sessionID] = owner
 	f.mu.Unlock()
 	f.bumpNamespaceVersion()
 	return previous.retire()
+}
+
+// takeOverLocked makes session continue the one it is mounted in place of.
+func (f *Filesystem) takeOverLocked(sessionID string, session *vfs.Session) {
+	previous := f.sessions[sessionID]
+	if previous == nil {
+		previous = f.invalidated[sessionID]
+	}
+	session.TakeOver(previous)
+	delete(f.invalidated, sessionID)
 }
 
 func (f *Filesystem) AddSessionAt(sessionID string, name string, session *vfs.Session) error {
@@ -648,6 +660,7 @@ func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session
 		return errors.Join(err, owner.retire())
 	}
 	previous := f.owners[sessionID]
+	f.takeOverLocked(sessionID, session)
 	f.sessions[sessionID] = session
 	f.owners[sessionID] = owner
 	f.paths[cleaned] = sessionID
@@ -1519,6 +1532,12 @@ func (f *Filesystem) rereadThroughReloadedSession(handle *fileHandle, destinatio
 func (f *Filesystem) invalidateSession(sessionID string) {
 	f.mu.Lock()
 	owner := f.owners[sessionID]
+	if session := f.sessions[sessionID]; session != nil {
+		if f.invalidated == nil {
+			f.invalidated = make(map[string]*vfs.Session)
+		}
+		f.invalidated[sessionID] = session // a file may still be open for writing
+	}
 	delete(f.sessions, sessionID)
 	delete(f.owners, sessionID)
 	f.mu.Unlock()
@@ -2427,6 +2446,7 @@ func (f *Filesystem) loadSessionOnce(sessionID string) (*vfs.Session, *sessionOw
 	loadedOwner := newSessionOwner(closer)
 	f.mu.Lock()
 	if session = f.sessions[sessionID]; session == nil {
+		f.takeOverLocked(sessionID, loaded)
 		f.sessions[sessionID] = loaded
 		f.owners[sessionID] = loadedOwner
 		session = loaded

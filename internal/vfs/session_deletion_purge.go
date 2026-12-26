@@ -751,7 +751,7 @@ func validateDeletionTerminalJournal(directory string, sessionID string) error {
 				return errors.New("deletion copy-on-write journal has an unknown phase")
 			}
 		case "compact":
-			session := &Session{directory: originalDirectory}
+			session := &Session{liveSession: &liveSession{}, directory: originalDirectory}
 			if err := session.validateCompactJournalRecord(record); err != nil {
 				return err
 			}
