@@ -35,6 +35,7 @@ sessions() {
   done
   head -c 700000 /dev/urandom > "$CODEX_HOME/archived_sessions/unknown.v9"
   cp -a "$CODEX_HOME/sessions" "$CODEX_HOME/archived_sessions" "$expected/"
+  printf '# made up\r\nmodel = "test"\r\n' | tee "$expected/config.toml" > "$CODEX_HOME/config.toml"
   touch -d '2 hours ago' "$CODEX_HOME/sessions/2026/01/02/"* "$CODEX_HOME/archived_sessions/"*
 }
 install_and_fold() {
@@ -42,6 +43,7 @@ install_and_fold() {
   [[ -L "$CODEX_HOME/sessions" ]] || fail "the sessions do not lead into the mount"
   same
   has "$listed" || fail "not in the list of apps"
+  grep -q '^local_thread_store_compression = false' "$CODEX_HOME/config.toml" || fail "the compression of Codex is still on"
   # The same service, only quicker at folding.
   "$programs/codexfold.exe" fs service install --apply --canonical-namespace --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4 >/dev/null
   all_folded() { [[ $(folded) -eq 4 ]]; }
@@ -54,6 +56,7 @@ remove() {
   wait_for gone || fail "the programs are still there"
   [[ ! -L "$CODEX_HOME/sessions" ]] || fail "sessions is still a link"
   same
+  cmp "$expected/config.toml" "$CODEX_HOME/config.toml" || fail "the settings of Codex are not what they were"
   for path in "$CODEX_HOME/fold-store" "$CODEX_HOME/fold-native" "$USERPROFILE/.codexfold" "$LOCALAPPDATA/CodexFold" "$APPDATA/Microsoft/Windows/Start Menu/Programs/CodexFold.lnk"; do
     [[ ! -e "$path" ]] || fail "still there: $path"
   done
