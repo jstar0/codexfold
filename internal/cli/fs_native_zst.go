@@ -398,6 +398,9 @@ func withNativeFootprint(nativeRoot string, scan func(context.Context, storage.O
 		var unnamed int64
 		for _, session := range inventory.Sessions {
 			route, named := routes[session.ID]
+			if named && route == "" {
+				continue // what a file was before it was replaced or folded again
+			}
 			if !named {
 				route = routeFromRolloutPath(session.SourcePath)
 			}

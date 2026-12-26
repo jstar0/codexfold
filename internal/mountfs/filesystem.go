@@ -206,10 +206,13 @@ type Filesystem struct {
 	publishingManagedDeletions     map[string]struct{}
 	deletedManagedSessions         map[string]struct{}
 	stalePending                   []string
-	foldPaused                     func() bool
-	preparedDiscard                func(string) error
-	nativeZst                      *nativezst.Source
-	nativeZstRestoreMu             sync.Mutex
+	// abandoned holds the reservations that were given up but are still there,
+	// each with what removes its leftovers.
+	abandoned          map[string]func(string) error
+	foldPaused         func() bool
+	preparedDiscard    func(string) error
+	nativeZst          *nativezst.Source
+	nativeZstRestoreMu sync.Mutex
 }
 
 func New() *Filesystem {

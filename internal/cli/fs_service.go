@@ -1082,6 +1082,12 @@ func restoreManagedStateWithWriterLease(store string, sessionID string, retiredP
 	return clearRetirementControl(target)
 }
 
+// canonicalSnapshotPath is where the original of a folded file is kept until a
+// pack is proven to hold it.
+func canonicalSnapshotPath(store, sessionID string) string {
+	return filepath.Join(filepath.Clean(store), "fs", "snapshots", sessionID, "native.jsonl")
+}
+
 func retainCanonicalSnapshot(ctx context.Context, store string, sessionID string, source vfs.NativeFile, budget storage.Checker) (vfs.NativeFile, error) {
 	if store == "" || !validSessionID(sessionID) || source.Path == "" {
 		return vfs.NativeFile{}, errors.New("store, session ID, and source snapshot are required")
@@ -1104,9 +1110,8 @@ func retainCanonicalSnapshot(ctx context.Context, store string, sessionID string
 	if _, err := budget.Check(ctx, storage.Projection{Operation: "retain-migration-snapshot", AdditionalPersistentBytes: source.Bytes}); err != nil {
 		return vfs.NativeFile{}, err
 	}
-	retainedDir := filepath.Join(filepath.Clean(store), "fs", "snapshots", sessionID)
-	retainedPath := filepath.Join(retainedDir, "native.jsonl")
-	if err := os.MkdirAll(retainedDir, 0o700); err != nil {
+	retainedPath := canonicalSnapshotPath(store, sessionID)
+	if err := os.MkdirAll(filepath.Dir(retainedPath), 0o700); err != nil {
 		return vfs.NativeFile{}, err
 	}
 	if existing, err := os.Lstat(retainedPath); err == nil {

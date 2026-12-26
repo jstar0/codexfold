@@ -114,20 +114,7 @@ func (f *Filesystem) EnrollNativeFile(ctx context.Context, id, route string, obs
 	f.mu.Lock()
 	defer f.renameMu.Unlock()
 	defer f.mu.Unlock()
-	abort := func(cause error) error {
-		retireErr := owner.retire()
-		if discard != nil {
-			if err := discard(id); err != nil {
-				// Keep the reservation: its leftovers are set aside at the
-				// next start instead of being exposed without one.
-				return errors.Join(cause, retireErr, fmt.Errorf("discard unpublished enrollment %s: %w", id, err))
-			}
-		}
-		n := f.cloneManagedNamespaceLocked()
-		delete(n.Names, id)
-		publishErr := f.publishManagedNamespaceLocked(n)
-		return errors.Join(cause, retireErr, publishErr)
-	}
+	abort := func(cause error) error { return f.abandonReservationLocked(id, owner, discard, cause) }
 	if prepareErr != nil {
 		return abort(fmt.Errorf("prepare native enrollment: %w", prepareErr))
 	}
@@ -180,6 +167,50 @@ func (f *Filesystem) EnrollNativeFile(ctx context.Context, id, route string, obs
 			delete(n.Cleanup, route)
 			_ = f.publishManagedNamespaceLocked(n)
 		}
+	}
+	return nil
+}
+
+// abandonReservationLocked gives up what was prepared under the reservation id
+// and returns cause. If that fails, on a full disk for example, the reservation
+// stays and retryAbandoned tries again.
+func (f *Filesystem) abandonReservationLocked(id string, owner *sessionOwner, discard func(string) error, cause error) error {
+	retireErr := owner.retire()
+	err := f.dropReservationLocked(id, discard)
+	if err != nil {
+		if f.abandoned == nil {
+			f.abandoned = make(map[string]func(string) error)
+		}
+		f.abandoned[id] = discard
+	}
+	return errors.Join(cause, retireErr, err)
+}
+
+// dropReservationLocked removes what was prepared under id first, so that it is
+// never there without a reservation.
+func (f *Filesystem) dropReservationLocked(id string, discard func(string) error) error {
+	if discard != nil {
+		if err := discard(id); err != nil {
+			return fmt.Errorf("discard unpublished enrollment %s: %w", id, err)
+		}
+	}
+	n := f.cloneManagedNamespaceLocked()
+	delete(n.Names, id)
+	return f.publishManagedNamespaceLocked(n)
+}
+
+// retryAbandoned drops the reservations that could not be dropped before. Until
+// then nothing else can be folded at their routes.
+func (f *Filesystem) retryAbandoned() error {
+	f.renameMu.Lock()
+	defer f.renameMu.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, discard := range f.abandoned {
+		if err := f.dropReservationLocked(id, discard); err != nil {
+			return err
+		}
+		delete(f.abandoned, id)
 	}
 	return nil
 }

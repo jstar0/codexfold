@@ -219,15 +219,7 @@ func processEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesyst
 				if request.Background {
 					foldCtx = withBackgroundWork(foldCtx)
 				}
-				enrollErr := filesystem.EnrollNativeFile(foldCtx, request.ID, request.Route, request.Observed, mountfs.EnrollOptions{
-					Prepare: func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
-						return prepareNativeEnrollment(ctx, home, store, source, id)
-					},
-					Discard: func(id string) error { return discardEnrollmentArtifacts(store, id) },
-					ExternalWriter: func(nativePath string) (bool, error) {
-						return nativeFileHasExternalWriter(ctx, home, request.Route, nativePath)
-					},
-				})
+				enrollErr := foldRequested(foldCtx, filesystem, home, store, request)
 				withdrawn := errors.Is(context.Cause(foldCtx), errEnrollmentWithdrawn)
 				stopWatching()
 				_ = os.Remove(withdrawnPath)
@@ -261,12 +253,60 @@ func processEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesyst
 	return nil
 }
 
-// prepareNativeEnrollment folds source under id in a child process, keeps a
-// hard-linked snapshot of the native bytes until pack-only recovery is proven
-// (native retirement removes it later, as for every enrollment), and opens the
-// managed session. It never touches the native file itself.
-func prepareNativeEnrollment(ctx context.Context, home, store, source, id string) (*vfs.Session, io.Closer, error) {
-	if err := runEnrollmentCommand(ctx, []string{"fold", id, "--path", source, "--codex-home", home, "--store", store, "--apply"}); err != nil {
+// foldRequested folds an ordinary file, or folds again what was written to a
+// folded one.
+func foldRequested(ctx context.Context, filesystem *mountfs.Filesystem, home, store string, request enrollmentRequest) error {
+	discard := func(id string) error { return discardEnrollmentArtifacts(store, id) }
+	externalWriter := func(path string) (bool, error) {
+		return nativeFileHasExternalWriter(ctx, home, request.Route, path)
+	}
+	if !filesystem.Folded(request.Route) {
+		return filesystem.EnrollNativeFile(ctx, request.ID, request.Route, request.Observed, mountfs.EnrollOptions{
+			Prepare: func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+				return prepareNativeEnrollment(ctx, home, store, source, source, id)
+			},
+			Discard: discard, ExternalWriter: externalWriter,
+		})
+	}
+	return filesystem.FoldAgain(ctx, request.ID, request.Route, request.Observed, mountfs.FoldAgainOptions{
+		Prepare: func(ctx context.Context, current *vfs.Session, id string) (*vfs.Session, io.Closer, error) {
+			return prepareFoldAgain(ctx, home, store, request.Route, current, id)
+		},
+		Discard: discard, ExternalWriter: externalWriter,
+		Retiring: func(id string) (bool, error) {
+			_, pending, err := readRetirementRequest(store, id)
+			return pending, err
+		},
+	})
+}
+
+// prepareFoldAgain folds all that current holds under id. What was rewritten is
+// one ordinary file already. Content that was only added to a folded file is
+// put together with it first, right where the new file keeps its original.
+func prepareFoldAgain(ctx context.Context, home, store, route string, current *vfs.Session, id string) (*vfs.Session, io.Closer, error) {
+	source := current.State().BackingPath
+	if source == "" {
+		source = canonicalSnapshotPath(store, id)
+		if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+			return nil, nil, err
+		}
+		if _, err := current.MaterializeCurrent(ctx, source, false); err != nil {
+			return nil, nil, err
+		}
+	}
+	return prepareNativeEnrollment(ctx, home, store, source, homeRolloutPath(home, route), id)
+}
+
+// prepareNativeEnrollment folds source, which people know as known, under id in
+// a child process, keeps a hard-linked snapshot of the native bytes until
+// pack-only recovery is proven (native retirement removes it later, as for every
+// enrollment), and opens the managed session. It never touches source itself.
+func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id string) (*vfs.Session, io.Closer, error) {
+	args := []string{"fold", id, "--path", source, "--codex-home", home, "--store", store, "--apply"}
+	if known != source {
+		args = append(args, "--recorded-path", known)
+	}
+	if err := runEnrollmentCommand(ctx, args); err != nil {
 		return nil, nil, err
 	}
 	// A store's first enrollment builds its first pack before the route is
@@ -412,9 +452,13 @@ func ensurePackPublished(ctx context.Context, home, store string) {
 func cleanupStaleEnrollments(filesystem *mountfs.Filesystem, store string) error {
 	var errs []error
 	for _, id := range filesystem.StalePendingReservations() {
-		// Release the reservation only once its leftovers are safely aside.
-		if err := setAsideUnpublished(store, id); err != nil {
-			errs = append(errs, fmt.Errorf("set aside unpublished enrollment %s: %w", id, err))
+		giveUp := setAsideUnpublished
+		if filesystem.StaleFoldAgain(id) {
+			giveUp = discardEnrollmentArtifacts
+		}
+		// Release the reservation only once its leftovers are out of the way.
+		if err := giveUp(store, id); err != nil {
+			errs = append(errs, fmt.Errorf("give up unpublished enrollment %s: %w", id, err))
 			continue
 		}
 		if err := filesystem.ForgetManagedName(id); err != nil {

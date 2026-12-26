@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,8 @@ func newFoldCommand() *cobra.Command {
 				if !filepath.IsAbs(sourcePath) || !validSessionID(args[0]) {
 					return errors.New("fold --path needs an absolute path and a safe id")
 				}
-				session = codex.Session{ID: args[0], RolloutPath: filepath.Clean(sourcePath), Archived: nsroots.Archived(routeFromRolloutPath(sourcePath))}
+				known := cmp.Or(options.RecordedPath, sourcePath)
+				session = codex.Session{ID: args[0], RolloutPath: filepath.Clean(sourcePath), Archived: nsroots.Archived(routeFromRolloutPath(known))}
 			} else {
 				sessions, err := codex.LoadSessions(home)
 				if err != nil {
@@ -94,6 +96,7 @@ func newFoldCommand() *cobra.Command {
 	command.Flags().StringVar(&codexHome, "codex-home", "", "Codex home directory; defaults to CODEX_HOME or ~/.codex")
 	command.Flags().StringVar(&options.StoreDir, "store", "", "Fold store directory; defaults to <codex-home>/fold-store")
 	command.Flags().StringVar(&sourcePath, "path", "", "Fold this rollout file under <session-id> without looking the id up in Codex metadata")
+	command.Flags().StringVar(&options.RecordedPath, "recorded-path", "", "With --path: the path to write down as the source, if the file is known under another one")
 	command.Flags().BoolVar(&options.Apply, "apply", false, "Write objects and manifest; omitted means dry-run")
 	command.Flags().BoolVar(&options.Overwrite, "overwrite", false, "Replace an existing manifest after verification")
 	command.Flags().BoolVar(&options.RemoveSource, "remove-source", false, "Remove the source rollout after stored reconstruction verification")

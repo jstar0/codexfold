@@ -66,8 +66,10 @@ type Fingerprint struct {
 type WriterProbe func(context.Context, codex.Session) (bool, error)
 
 type Input struct {
-	Sessions     []codex.Session
-	Managed      map[string]struct{}
+	Sessions []codex.Session
+	Managed  map[string]struct{}
+	// Again names the sessions that are folded and are to be folded anew.
+	Again        map[string]struct{}
 	Previous     Observations
 	Now          time.Time
 	Policy       Policy
@@ -87,6 +89,7 @@ type Decision struct {
 	Archived    bool        `json:"archived"`
 	Eligible    bool        `json:"eligible"`
 	Selected    bool        `json:"selected"`
+	Again       bool        `json:"again,omitempty"`
 	Reasons     []Reason    `json:"reasons,omitempty"`
 	Fingerprint Fingerprint `json:"fingerprint"`
 }
@@ -125,6 +128,7 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 			return Plan{}, err
 		}
 		decision := Decision{SessionID: session.ID, RolloutPath: filepath.Clean(session.RolloutPath), Archived: session.Archived}
+		_, decision.Again = input.Again[session.ID]
 		if _, managed := input.Managed[session.ID]; managed {
 			decision.Reasons = append(decision.Reasons, ReasonAlreadyManaged)
 			plan.Decisions = append(plan.Decisions, decision)
@@ -257,7 +261,8 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 
 // WaitingCount is the Host progress denominator: sessions that are ready now
 // or only waiting on idle time / this cycle's one-session limit. Busy, open
-// (when archived-only), unhealthy, or already managed sessions are excluded.
+// (when archived-only), unhealthy, or already managed sessions are excluded,
+// and so are folded ones that are to be folded again.
 func WaitingCount(plan Plan) int {
 	count := 0
 	for _, decision := range plan.Decisions {
@@ -269,6 +274,9 @@ func WaitingCount(plan Plan) int {
 }
 
 func decisionCountsAsWaiting(decision Decision) bool {
+	if decision.Again {
+		return false
+	}
 	if decision.Selected || decision.Eligible {
 		return true
 	}

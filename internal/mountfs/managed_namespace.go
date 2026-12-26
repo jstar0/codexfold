@@ -1219,6 +1219,9 @@ func NamespaceReader(store string, packed vfs.ObjectReader) vfs.ObjectReader {
 // inodes, never for named backups. Existing leases continue to delay physical
 // removal through the existing deletion recovery/purge protocol.
 func (f *Filesystem) RetireReplacedFiles(ctx context.Context) error {
+	if err := f.retryAbandoned(); err != nil {
+		return err
+	}
 	f.renameMu.Lock()
 	defer f.renameMu.Unlock()
 	f.mu.RLock()
@@ -1230,6 +1233,13 @@ func (f *Filesystem) RetireReplacedFiles(ctx context.Context) error {
 		}
 	}
 	f.mu.RUnlock()
+	if len(names) == 0 {
+		return nil
+	}
+	// What took the place of these files has to outlive a power failure first.
+	if err := f.syncNamespaceDirectoryLocked(); err != nil {
+		return fmt.Errorf("namespace is not durable yet; replaced files wait: %w", err)
+	}
 	for id, entry := range names {
 		if err := ctx.Err(); err != nil {
 			return err

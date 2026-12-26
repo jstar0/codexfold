@@ -19,8 +19,10 @@ type RevalidateOptions struct {
 }
 
 type ApplyResult struct {
-	Selected       int `json:"selected"`
-	Applied        int `json:"applied"`
+	Selected int `json:"selected"`
+	Applied  int `json:"applied"`
+	// Again counts those of Applied that had been folded before.
+	Again          int `json:"again,omitempty"`
 	SkippedChanged int `json:"skipped_changed"`
 	SkippedManaged int `json:"skipped_managed"`
 }

@@ -3,6 +3,7 @@ package fold
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,6 +42,9 @@ type FoldOptions struct {
 	// is not allowed.
 	Content      io.Reader
 	ContentBytes int64
+	// RecordedPath is the source the manifest names, where people know the file
+	// under another path than the one it is read from.
+	RecordedPath string
 	// NewBytesEstimate, when positive, prices the fold instead of assuming
 	// every source byte is new. A dry run's NewStoredBytes is exact for the
 	// same store, so a fold whose content the store already holds can run
@@ -200,7 +204,7 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 		CreatedAt: newManifestTimestamp(),
 		Session: ManifestSession{
 			ID: session.ID, Title: session.Title, CWD: session.CWD,
-			RolloutPath: session.RolloutPath, Archived: session.Archived,
+			RolloutPath: cmp.Or(options.RecordedPath, session.RolloutPath), Archived: session.Archived,
 		},
 		Settings: ManifestSettings{
 			FieldThreshold: options.FieldThreshold, MaxJSONLineBytes: options.MaxJSONLineBytes,
