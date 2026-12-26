@@ -3,32 +3,44 @@ import Foundation
 
 // One bounded snapshot per in-progress directory enumeration. A new enumeration
 // always rereads the backend; only continuation pages reuse the same listing.
+/// Keeps the list that a program is reading piece by piece. It gets the rest of
+/// the same list even if files come and go in the folder meanwhile, as in an
+/// ordinary folder.
 final class DirectoryEnumerationCache<Element> {
-    private struct Snapshot {
+    private struct Key: Hashable {
+        var node: UInt64
         var generation: UInt64
-        var entries: [Element]
     }
     private let lock = NSLock()
-    private var snapshots: [UInt64: Snapshot] = [:]
+    private let limit: Int
+    private var lists: [Key: [Element]] = [:]
+    private var order: [Key] = []
+
+    /// `limit` is the number of names kept in all lists together.
+    init(limit: Int = 65_536) { self.limit = limit }
 
     func continuation(node: UInt64, generation: UInt64, start: UInt64) -> [Element]? {
         lock.lock()
         defer { lock.unlock() }
-        guard start != 0, let snapshot = snapshots[node], snapshot.generation == generation else {
-            snapshots[node] = nil
-            return nil
-        }
-        return snapshot.entries
+        let key = Key(node: node, generation: generation)
+        guard start != 0, let entries = lists[key] else { return nil }
+        order.removeAll { $0 == key }
+        order.append(key)
+        return entries
     }
 
     func store(node: UInt64, generation: UInt64, entries: [Element]) {
         lock.lock()
         defer { lock.unlock() }
-        guard entries.count <= 16_384 else { snapshots[node] = nil; return }
-        if snapshots[node] == nil && snapshots.count >= 4 {
-            snapshots.removeAll(keepingCapacity: true)
+        let key = Key(node: node, generation: generation)
+        order.removeAll { $0 == key }
+        lists[key] = entries
+        order.append(key)
+        // The list that was just read stays, however long it is.
+        var names = lists.values.reduce(0) { $0 + $1.count }
+        while order.count > 1, names > limit || order.count > 64 {
+            names -= lists.removeValue(forKey: order.removeFirst())?.count ?? 0
         }
-        snapshots[node] = Snapshot(generation: generation, entries: entries)
     }
 }
 
