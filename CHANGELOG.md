@@ -6,6 +6,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.7.0-beta.1] - 2026-12-26
+
 ### Added
 
 - A tray icon and a window for Linux, with the same numbers, settings, history
@@ -733,7 +735,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...HEAD
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.7.0-beta.1...HEAD
+[0.7.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...v0.7.0-beta.1
 [0.6.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.5.0-beta.1...v0.6.0-beta.1
 [0.5.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.4...v0.5.0-beta.1
 [0.4.0-beta.4]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.3...v0.4.0-beta.4

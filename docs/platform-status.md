@@ -14,7 +14,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
-**Tested by hand on December 26, 2026**: the version after v0.6.0-beta.1, which mounts the folder in a new way, with generated files in an Ubuntu 26.04 (arm64) virtual machine. The rows about disk space were done on ext4, Btrfs and XFS.
+**Tested by hand on December 26, 2026**: v0.7.0-beta.1, which mounts the folder in a new way, with generated files in an Ubuntu 26.04 (arm64) virtual machine. The rows about disk space were done on ext4, Btrfs and XFS.
 
 | | Result |
 |---|---|
