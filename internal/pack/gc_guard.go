@@ -567,7 +567,7 @@ func survivalStamp(ctx context.Context, storeDir string, current string, readAt 
 	settled := true
 	fmt.Fprintf(hash, "current %s\n", current)
 	stampFile := func(path string) error {
-		info, err := os.Lstat(path)
+		info, err := storage.Lstat(path)
 		if err != nil {
 			return err
 		}

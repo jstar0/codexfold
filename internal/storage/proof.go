@@ -248,12 +248,12 @@ type managedSessionsStamp struct {
 }
 
 func (s managedSessionsStamp) same(other managedSessionsStamp) bool {
-	return s.valid && other.valid && os.SameFile(s.info, other.info) && s.info.ModTime() == other.info.ModTime() && s.info.Size() == other.info.Size() && sameChangeTime(s.info, other.info) && slices.Equal(s.names, other.names)
+	return s.valid && other.valid && sameFile(s.info, other.info) && s.info.ModTime() == other.info.ModTime() && s.info.Size() == other.info.Size() && sameChangeTime(s.info, other.info) && slices.Equal(s.names, other.names)
 }
 
 func stampManagedSessions(storeDir string) managedSessionsStamp {
 	directory := filepath.Join(filepath.Clean(storeDir), "fs", "sessions")
-	info, err := os.Stat(directory)
+	info, err := statFollowing(directory)
 	if err != nil {
 		return managedSessionsStamp{}
 	}
@@ -440,7 +440,7 @@ func (g *ManagedSessionDeletionGuard) stampProofFiles(storeDir string) (map[stri
 	files := make(map[string]os.FileInfo, len(g.References)*2)
 	for _, ref := range g.References {
 		for _, path := range []string{ref.ManifestPath, filepath.Join(storeDir, "fs", "sessions", ref.SessionID, "state.json")} {
-			info, err := os.Lstat(path)
+			info, err := Lstat(path)
 			if err != nil {
 				return nil, err
 			}
@@ -459,7 +459,7 @@ func sameProofFiles(a, b map[string]os.FileInfo) bool {
 	}
 	for path, info := range a {
 		other, ok := b[path]
-		if !ok || !os.SameFile(info, other) || info.Size() != other.Size() || info.ModTime() != other.ModTime() || !sameChangeTime(info, other) {
+		if !ok || !sameFile(info, other) || info.Size() != other.Size() || info.ModTime() != other.ModTime() || !sameChangeTime(info, other) {
 			return false
 		}
 	}
@@ -486,11 +486,14 @@ func FileMetadataUnchanged(a, b os.FileInfo) bool {
 	if _, ok := fileChangeTime(a); !ok {
 		return false
 	}
-	return os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime() == b.ModTime() && sameChangeTime(a, b)
+	return sameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime() == b.ModTime() && sameChangeTime(a, b)
 }
 
 // FileChangeTime returns a file's inode change time where the platform has one.
 func FileChangeTime(info os.FileInfo) (any, bool) { return fileChangeTime(info) }
+
+// FileChangeInstant is FileChangeTime as a point in time.
+func FileChangeInstant(info os.FileInfo) (time.Time, bool) { return fileChangeInstant(info) }
 
 func fileChangeTime(info os.FileInfo) (any, bool) {
 	x := reflect.ValueOf(info.Sys())

@@ -393,7 +393,7 @@ func activeFileUnchangedSinceCheckpoint(directory string, state SessionState, ch
 	if err != nil || !checkpointInfo.Mode().IsRegular() {
 		return sessionStateFileIdentity{}, false
 	}
-	info, err := os.Lstat(path)
+	info, err := storage.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != recorded.Bytes {
 		return sessionStateFileIdentity{}, false
 	}

@@ -38,7 +38,7 @@ func TestProofFileStampDetectsRewriteWithRestoredMtime(t *testing.T) {
 	if err := os.WriteFile(path, []byte("aaaa"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(path)
+	before, err := Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestProofFileStampDetectsRewriteWithRestoredMtime(t *testing.T) {
 	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.Stat(path)
+	after, err := Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +154,11 @@ func TestGuardRefreshDoesNotReloadWhenTheSessionSetIsUnchanged(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(sessions, "session"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	info, err := Lstat(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForLaterChangeTick(t, store, info)
 
 	reloads := 0
 	old := reloadManagedSessionReferences
@@ -192,6 +197,11 @@ func TestGuardRefreshStillReloadsWhenASessionAppears(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(sessions, "first"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	info, err := Lstat(sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForLaterChangeTick(t, store, info)
 
 	reloads := 0
 	old := reloadManagedSessionReferences
@@ -265,7 +275,7 @@ func TestMetadataSettledMeasuresChangeTimeAgainstTheRead(t *testing.T) {
 	if err := os.WriteFile(path, []byte("aaaa"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(path)
+	info, err := Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +326,7 @@ func waitForLaterChangeTick(t *testing.T, directory string, reference os.FileInf
 		if err := os.WriteFile(probe, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		info, err := os.Stat(probe)
+		info, err := Lstat(probe)
 		if err != nil {
 			t.Fatal(err)
 		}
