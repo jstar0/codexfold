@@ -46,7 +46,8 @@ func sessionDeletionObjectFromFile(file *os.File, _ os.FileInfo) (SessionDeletio
 }
 
 // captureSessionDeletionXattrs refuses a file that carries anything besides its
-// contents. On Windows that is a named stream, such as the mark of a download.
+// contents. On Windows that is a named stream, such as the mark of a download,
+// or an extended attribute, as WSL uses for the owner of a file.
 func captureSessionDeletionXattrs(file *os.File, _ os.FileInfo, path string) (SessionDeletionPurgeXattrs, error) {
 	streams, err := namedStreams(windows.Handle(file.Fd()))
 	if err != nil {
@@ -55,8 +56,30 @@ func captureSessionDeletionXattrs(file *os.File, _ os.FileInfo, path string) (Se
 	if len(streams) != 0 {
 		return SessionDeletionPurgeXattrs{}, fmt.Errorf("unproved named streams prevent exact session deletion purge: %s", path)
 	}
+	attributes, err := extendedAttributeBytes(windows.Handle(file.Fd()))
+	if err != nil {
+		return SessionDeletionPurgeXattrs{}, fmt.Errorf("read the extended attributes of a session deletion object: %w", err)
+	}
+	if attributes != 0 {
+		return SessionDeletionPurgeXattrs{}, fmt.Errorf("unproved extended attributes prevent exact session deletion purge: %s", path)
+	}
 	empty := sha256.Sum256(nil)
 	return SessionDeletionPurgeXattrs{SHA256: hex.EncodeToString(empty[:])}, nil
+}
+
+var ntQueryInformationFile = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtQueryInformationFile")
+
+// extendedAttributeBytes returns how much room the extended attributes take.
+func extendedAttributeBytes(handle windows.Handle) (uint32, error) {
+	const fileEaInformation = 7
+	var status windows.IO_STATUS_BLOCK
+	var size uint32 // FILE_EA_INFORMATION
+	result, _, _ := ntQueryInformationFile.Call(uintptr(handle), uintptr(unsafe.Pointer(&status)),
+		uintptr(unsafe.Pointer(&size)), unsafe.Sizeof(size), fileEaInformation)
+	if status := windows.NTStatus(result); status != windows.STATUS_SUCCESS {
+		return 0, status
+	}
+	return size, nil
 }
 
 func namedStreams(handle windows.Handle) ([]string, error) {
