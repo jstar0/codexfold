@@ -52,4 +52,17 @@ Quit CodexFold in the menu bar, then delete:
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` and `~/.codex/fold-native`
 
-On both systems, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them.
+**Windows**
+
+In PowerShell:
+
+```powershell
+schtasks /Delete /F /TN com.codexfold.fs
+Remove-Item -Recurse "$HOME\.codexfold", "$HOME\.codex\fold-store", "$HOME\.codex\fold-native"
+```
+
+Then delete `codexfold.exe` and `codexfold-service.exe`. If you skip the first line, the task and `.codexfold` remove themselves the next time you sign in, as long as the two programs are still there.
+
+If CodexFold turned on the setting `MountUseMountmgrFromFSD` of WinFsp, `fs namespace deactivate` puts it back, and Windows asks for permission. If you refuse, the command prints what to run later. If nothing else needs WinFsp, uninstall it under **Settings > Apps**.
+
+On every system, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them.

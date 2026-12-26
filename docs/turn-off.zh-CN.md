@@ -52,4 +52,17 @@ rm -r ~/.codex/fold-store ~/.codex/fold-native
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` 和 `~/.codex/fold-native`
 
-两个系统都请留着 `~/.codex/fold-fs`。里面只有两个链接，不占空间；Codex 在 CodexFold 运行期间记下的路径，靠它们还能打开。
+**Windows**
+
+在 PowerShell 里运行：
+
+```powershell
+schtasks /Delete /F /TN com.codexfold.fs
+Remove-Item -Recurse "$HOME\.codexfold", "$HOME\.codex\fold-store", "$HOME\.codex\fold-native"
+```
+
+再删掉 `codexfold.exe` 和 `codexfold-service.exe`。要是漏了第一行，只要那两个程序还在，任务和 `.codexfold` 也会在你下次登录时自动删除。
+
+如果 WinFsp 的设置 `MountUseMountmgrFromFSD` 是 CodexFold 打开的，`fs namespace deactivate` 会把它改回原样，这时 Windows 会请你授权。你要是拒绝，命令会告诉你以后该运行什么。如果没有别的程序需要 WinFsp，在**设置 > 应用**里卸载它。
+
+每个系统都请留着 `~/.codex/fold-fs`。里面只有两个链接，不占空间；Codex 在 CodexFold 运行期间记下的路径，靠它们还能打开。
