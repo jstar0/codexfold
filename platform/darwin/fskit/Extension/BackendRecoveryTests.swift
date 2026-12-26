@@ -24,15 +24,20 @@ private enum BackendRecoveryTests {
     }
 
     private static func testDirectoryEnumerationContinuation() throws {
-        let cache = DirectoryEnumerationCache<Int>()
+        let cache = DirectoryEnumerationCache<Int>(limit: 10)
         cache.store(node: 10, generation: 1, entries: [1, 2, 3])
-        try require(cache.continuation(node: 10, generation: 1, start: 2) == [1, 2, 3], "continuation must reuse listing")
-        try require(cache.continuation(node: 10, generation: 2, start: 2) == nil, "changed directory must not reuse listing")
-        cache.store(node: 10, generation: 2, entries: [4])
-        try require(cache.continuation(node: 10, generation: 2, start: 0) == nil, "new enumeration must reread even unchanged directory")
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "new enumeration invalidates previous snapshot")
-        cache.store(node: 10, generation: 2, entries: Array(0...16_384))
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "oversized snapshots must not remain resident")
+        try require(cache.continuation(node: 10, generation: 1, start: 2) == [1, 2, 3], "a program must get the rest of its list")
+        // Codex packs old sessions while it lists the folder they are in. Each one
+        // changes the folder, and another program may start to list it as well.
+        cache.store(node: 10, generation: 2, entries: [4, 5])
+        try require(cache.continuation(node: 10, generation: 1, start: 2) == [1, 2, 3], "a change in the folder must not end a listing")
+        try require(cache.continuation(node: 10, generation: 2, start: 1) == [4, 5], "each program must get its own list")
+        try require(cache.continuation(node: 10, generation: 3, start: 1) == nil, "an unknown list must not be made up")
+        try require(cache.continuation(node: 11, generation: 1, start: 1) == nil, "a list belongs to one folder")
+        try require(cache.continuation(node: 10, generation: 2, start: 0) == nil, "a new listing must read the folder again")
+        cache.store(node: 12, generation: 1, entries: Array(0..<20))
+        try require(cache.continuation(node: 12, generation: 1, start: 1)?.count == 20, "a long list must stay until it has been read")
+        try require(cache.continuation(node: 10, generation: 1, start: 2) == nil, "lists must not pile up in memory")
     }
 
     private static func testTransportClassification() throws {

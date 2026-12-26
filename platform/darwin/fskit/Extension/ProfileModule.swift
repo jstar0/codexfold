@@ -1410,29 +1410,29 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             return
         }
         do {
-            let before = try client.getattr(directory.entry.path)
-            if verifier != .initial, verifier.rawValue != before.contentGeneration {
-                throw POSIXError(.ESTALE)
-            }
-            let cached = directoryEnumerations.continuation(
-                node: before.nodeID, generation: before.contentGeneration, start: cookie.rawValue
-            )
-            let entries = try cached ?? client.readDir(directory.entry.path)
-            let after = try client.getattr(directory.entry.path)
-            guard before.contentGeneration == after.contentGeneration else {
-                throw POSIXError(.ESTALE)
-            }
-            if cached == nil {
-                directoryEnumerations.store(node: after.nodeID, generation: after.contentGeneration, entries: entries)
-            }
-            directory.update(after)
-            let currentVersion = after.contentGeneration
             let start = Int(cookie.rawValue)
-            guard start >= 0, start <= entries.count else {
-                throw POSIXError(.EINVAL)
+            let node = directory.entry.nodeID
+            var generation = verifier.rawValue
+            var entries = verifier == .initial ? nil : directoryEnumerations.continuation(
+                node: node, generation: generation, start: cookie.rawValue
+            )
+            if entries == nil {
+                let before = try client.getattr(directory.entry.path)
+                // The rest of a list that is no longer known here can only be
+                // read if nothing has changed since.
+                if verifier != .initial, start != 0, generation != before.contentGeneration {
+                    throw POSIXError(.ESTALE)
+                }
+                // The list is at least as new as this. If the folder changes
+                // now, its next generation tells the system to read it again.
+                generation = before.contentGeneration
+                let current = try client.readDir(directory.entry.path)
+                directoryEnumerations.store(node: node, generation: generation, entries: current)
+                directory.update(before)
+                entries = current
             }
-            if verifier != .initial, verifier.rawValue != currentVersion {
-                throw POSIXError(.ESTALE)
+            guard let entries, start >= 0, start <= entries.count else {
+                throw POSIXError(.EINVAL)
             }
             for index in start..<entries.count {
                 let entry = entries[index]
@@ -1445,7 +1445,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                 )
                 if !packed { break }
             }
-            replyHandler(FSEnumerateDirectoryResult(verifier: currentVersion), nil)
+            replyHandler(FSEnumerateDirectoryResult(verifier: FSDirectoryVerifier(rawValue: generation)), nil)
         } catch {
             replyHandler(nil, error)
         }
