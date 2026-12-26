@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/klauspost/compress/zstd"
 )
@@ -123,7 +124,7 @@ func Open(storeDir string, options OpenOptions) (*Resolver, error) {
 }
 
 func CurrentGeneration(storeDir string) (string, error) {
-	current, err := os.ReadFile(filepath.Join(storeDir, "packs", "CURRENT"))
+	current, err := replacefile.Read(filepath.Join(storeDir, "packs", "CURRENT"))
 	if err != nil {
 		return "", fmt.Errorf("read pack CURRENT: %w", err)
 	}
