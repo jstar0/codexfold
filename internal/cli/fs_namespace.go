@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/codexconfig"
 	"github.com/jstar0/codexfold/internal/sessionns"
 	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
@@ -134,6 +135,10 @@ func newFSNamespaceDeactivateCommand() *cobra.Command {
 			// keep enrollment paused forever.
 			if err := os.Remove(restoreMarkerPath(resolveFoldStore(options.Home, storeDir))); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
+			}
+			// The folders are ordinary again whether or not this works.
+			if _, err := codexconfig.RestoreCompression(options.Home, resolveFoldStore(options.Home, storeDir)); err != nil {
+				_, _ = fmt.Fprintf(command.ErrOrStderr(), "Codex's own compression is still off, turn it on in Codex if you want it: %v\n", err)
 			}
 			return writeNamespaceResult(command, FSNamespaceResult{Result: result}, jsonOutput)
 		},

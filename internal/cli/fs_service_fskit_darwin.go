@@ -621,15 +621,19 @@ func validateAndEnableFSKitApp(ctx context.Context, appPath string, manageReside
 	if err := waitForFSKitModulePath(ctx, targetModule, fsKitRegistrationWait); err != nil {
 		return "", FSKitResidencyOutcome{}, err
 	}
-	if _, err := ensureFSKitModuleEnabled(service.FSKitModuleIdentifier); err != nil {
-		return "", FSKitResidencyOutcome{}, err
-	}
-	if output, err := exec.CommandContext(ctx, "/usr/bin/pluginkit", "-e", "use", "-p", "com.apple.fskit.fsmodule", "-i", service.FSKitModuleIdentifier).CombinedOutput(); err != nil {
-		return "", FSKitResidencyOutcome{}, commandOutputError("enable FSKit extension election", output, err)
-	}
 	launcher, err := service.FSKitHostLauncherPath(appPath)
 	if err != nil {
 		return "", FSKitResidencyOutcome{}, err
+	}
+	// Looking into the settings themselves makes macOS ask the person whether
+	// CodexFold may read other Apps' data, so only do it for a reason.
+	if fsKitExtensionState(ctx, launcher) != "allowed" {
+		if _, err := ensureFSKitModuleEnabled(service.FSKitModuleIdentifier); err != nil {
+			return "", FSKitResidencyOutcome{}, err
+		}
+	}
+	if output, err := exec.CommandContext(ctx, "/usr/bin/pluginkit", "-e", "use", "-p", "com.apple.fskit.fsmodule", "-i", service.FSKitModuleIdentifier).CombinedOutput(); err != nil {
+		return "", FSKitResidencyOutcome{}, commandOutputError("enable FSKit extension election", output, err)
 	}
 	output, err := exec.CommandContext(ctx, launcher, "--app-group-path").CombinedOutput()
 	if err != nil {
@@ -778,7 +782,14 @@ func collapseFSKitMenuBarProcesses(ctx context.Context, launcher string) error {
 	}
 	sort.Ints(pids)
 	keep := pids[len(pids)-1]
-	for _, pid := range pids[:len(pids)-1] {
+	// The App may be waiting for this very command, with its window open.
+	if parent := os.Getppid(); slices.Contains(pids, parent) {
+		keep = parent
+	}
+	for _, pid := range pids {
+		if pid == keep {
+			continue
+		}
 		if err := signalFSKitProcess(pid, unix.SIGTERM); err != nil && !errors.Is(err, unix.ESRCH) {
 			return fmt.Errorf("stop extra CodexFold menu-bar process %d: %w", pid, err)
 		}
@@ -1088,6 +1099,30 @@ func parseFSKitBundleVersion(version string) ([]uint64, error) {
 		parsed[index] = value
 	}
 	return parsed, nil
+}
+
+// fsKitExtensionState asks the App, which alone sees its own extension:
+// allowed, missing or unknown.
+var fsKitExtensionState = func(ctx context.Context, launcher string) string {
+	output, err := exec.CommandContext(ctx, launcher, "--extension-state").Output()
+	if state := strings.TrimSpace(string(output)); err == nil && (state == "allowed" || state == "missing") {
+		return state
+	}
+	return "unknown" // an App before 125 does not know the question
+}
+
+// fsKitExtensionIsMissing is false when nobody can tell; the installation then
+// finds out.
+func fsKitExtensionIsMissing(ctx context.Context, app string) bool {
+	if app == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		app = service.DefaultFSKitAppPath(userHome)
+	}
+	launcher, err := service.FSKitHostLauncherPath(app)
+	return err == nil && fsKitExtensionState(ctx, launcher) == "missing"
 }
 
 func ensureFSKitModuleEnabled(moduleID string) (bool, error) {

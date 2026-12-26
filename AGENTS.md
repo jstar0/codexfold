@@ -17,7 +17,7 @@ If you take on a platform, these rules set the result, the limits and the proof.
 - Folding, file formats, default settings and the way numbers are calculated are the same on every system.
 - Every interface follows [DESIGN.md](DESIGN.md).
 - A file is only bytes. Never decide from its name, format or contents, or from Codex's database.
-- Leave Codex alone: never quit, restart or patch it.
+- Leave Codex alone: never quit, restart or patch it. The only setting of Codex that CodexFold may change is Codex's own compression, only when the person says so, and turning CodexFold off puts it back.
 - Everything stays on the person's computer. CodexFold makes no network calls and sends no usage data.
 
 ## The proof

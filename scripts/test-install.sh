@@ -78,12 +78,20 @@ model_provider = "local"
 check_for_update_on_startup = false
 [analytics]
 enabled = false
+[features]
+local_thread_store_compression = true
 [model_providers.local]
 name = "local"
 base_url = "http://$(cat "$work/address")/v1"
 wire_api = "responses"
 EOF
+  cp "$CODEX_HOME/config.toml" "$work/config.toml"
 fi
+# compresses STATE asks the real Codex whether it compresses sessions itself.
+compresses() {
+  [[ -n "$codex" ]] || return 0
+  [[ $("$codex" features list | awk '$1 == "local_thread_store_compression" { print $NF }') == "$1" ]]
+}
 session='' rollout='' said=()
 # codex_says TEXT continues the current session, or starts one if session is empty.
 codex_says() {
@@ -127,13 +135,14 @@ mkdir "$expected"
 cp -a "$CODEX_HOME/sessions" "$CODEX_HOME/archived_sessions" "$expected/"
 touch -d '2 hours ago' "$CODEX_HOME/$day/"* "$CODEX_HOME/archived_sessions/"*
 codex_says "said before CodexFold was installed"
+compresses true
 
-step "install and activate"
-"$codexfold" fs service install --apply --canonical-namespace \
-  --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4
-"$codexfold" fs namespace activate --apply
+step "set up"
+"$codexfold" setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s \
+  --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=4
 [[ -L "$CODEX_HOME/sessions" ]]
 same
+compresses false
 codex_says "said through the mount"
 
 step "wait for every file to fold"
@@ -186,6 +195,8 @@ step "uninstall"
 "$codexfold" fs namespace deactivate --apply
 [[ -d "$CODEX_HOME/sessions" && ! -L "$CODEX_HOME/sessions" ]]
 same
+[[ -z "$codex" ]] || cmp "$work/config.toml" "$CODEX_HOME/config.toml"
+compresses true
 codex_says "said after CodexFold was removed"
 # Codex may have saved paths inside the mount; they have to stay readable.
 cmp "$expected/$one" "$CODEX_HOME/fold-fs/$one"
