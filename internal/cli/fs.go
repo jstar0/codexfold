@@ -1383,7 +1383,16 @@ func newFSServeCommand() *cobra.Command {
 			// The periodic reload only runs a full pass when something it reads
 			// changed; see managedReloadGate.
 			periodicLoad := func() error {
+				lookedAt := time.Now()
+				glance, glanceErr := managedReloadGlanceOf(store, filesystem.NamespaceVersion())
+				if glanceErr == nil && reloadGate.glanced(glance) {
+					managedStatus.Unchanged()
+					return nil
+				}
 				if fingerprint, err := managedReloadFingerprintOf(store, filesystem.NamespaceVersion()); err == nil && reloadGate.skip(fingerprint) {
+					if glanceErr == nil {
+						reloadGate.looked(glance, lookedAt)
+					}
 					managedStatus.Unchanged()
 					return nil
 				}
@@ -1421,7 +1430,7 @@ func newFSServeCommand() *cobra.Command {
 				command.ErrOrStderr(),
 				store,
 				service.FSKitStatusPath(nativeFSKitResource, "storage"),
-				10*time.Minute,
+				storageStatusInterval,
 				storageMaintenanceDone,
 				storageStatusRefresh,
 				storageScan,
@@ -3549,6 +3558,11 @@ func storageStatusSnapshot(inventory storage.Inventory, scanErr error, observedA
 // storageStatusFirstLook is how soon a new installation looks for its files
 // again, and how soon a count that failed is repeated.
 var storageStatusFirstLook = 5 * time.Second
+
+// storageStatusInterval is how often the store is counted without a reason. It
+// is counted right away after files were folded or cleaned up; this only finds
+// what a conversation added to folded files, and counting reads the whole store.
+const storageStatusInterval = time.Hour
 
 func startStorageStatusReporter(
 	ctx context.Context,

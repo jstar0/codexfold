@@ -243,11 +243,11 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		nativeRoot = filepath.Join(home, "fold-native")
 	}
 	nativeRoot = filepath.Clean(nativeRoot)
-	states, err := vfs.DiscoverSessionStates(store)
+	states, err := enrollmentSessionStates(ctx, store, vfs.DiscoverSessionStates)
 	if err != nil {
 		return FSEnrollmentApplyResult{Plan: plan}, err
 	}
-	_, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	_, candidates, err := scanEnrollmentCandidates(ctx, home, nativeRoot, store)
 	if err != nil {
 		return FSEnrollmentApplyResult{Plan: plan}, err
 	}
@@ -401,7 +401,11 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	}
 	hooks.reportPhase(enroll.PhaseReclaiming)
 	baseDone := operationDone
-	maintenance, maintenanceErr := runEnrollmentMaintenanceWithProgress(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, func(done, total, managed int) {
+	maintain := runEnrollmentMaintenanceWithProgress
+	if isBackgroundWork(ctx) {
+		maintain = runGatedMaintenance
+	}
+	maintenance, maintenanceErr := maintain(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, func(done, total, managed int) {
 		operationDone, operationTotal = baseDone+done, baseDone+total
 		if hooks.onManagedCount != nil {
 			hooks.onManagedCount(managed)
@@ -418,7 +422,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 	if control.Enabled {
 		nextApply = time.Now()
 	}
-	progress := applyEnrollmentControl(newEnrollmentProgress(flags, control, enroll.PhaseDisabled), flags, control)
+	progress := applyEnrollmentControl(newEnrollmentProgress(withBackgroundWork(ctx), flags, control, enroll.PhaseDisabled), flags, control)
 	if control.Enabled {
 		progress.Phase = enroll.PhaseIdle
 		progress.NextCheckAt = nextApply
@@ -561,7 +565,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		progress = applyEnrollmentControl(progress, flags, control)
 		progress.WaitingCount = enrollmentRemainingWaiting(result)
 		progress.WaitingKnown = true
-		progress.ManagedCount = enrollmentManagedCount(cycleFlags)
+		progress.ManagedCount = enrollmentManagedCount(withBackgroundWork(ctx), cycleFlags)
 		if progress.CycleTotal > 0 && err == nil && !result.Maintenance.ReclaimDeferred {
 			progress.CycleDone = progress.CycleTotal
 		}
@@ -694,14 +698,14 @@ func flagsWithEnrollmentControl(flags enrollmentFlags, control enroll.Control) e
 	return flags
 }
 
-func newEnrollmentProgress(flags enrollmentFlags, control enroll.Control, phase string) enroll.Progress {
+func newEnrollmentProgress(ctx context.Context, flags enrollmentFlags, control enroll.Control, phase string) enroll.Progress {
 	progress := enroll.Progress{
 		Enabled:      control.Enabled,
 		Interval:     control.Interval,
 		StableFor:    control.StableFor,
 		ArchivedOnly: control.ArchivedOnly,
 		Phase:        phase,
-		ManagedCount: enrollmentManagedCount(flags),
+		ManagedCount: enrollmentManagedCount(ctx, flags),
 	}
 	if store := enrollmentStorePath(flags); store != "" {
 		progress.StorePath = store
@@ -744,12 +748,12 @@ func enrollmentStorePath(flags enrollmentFlags) string {
 	return resolveFoldStore(home, flags.storeDir)
 }
 
-func enrollmentManagedCount(flags enrollmentFlags) int {
+func enrollmentManagedCount(ctx context.Context, flags enrollmentFlags) int {
 	store := enrollmentStorePath(flags)
 	if store == "" {
 		return 0
 	}
-	states, err := vfs.DiscoverSessionStates(store)
+	states, err := enrollmentSessionStates(ctx, store, vfs.DiscoverSessionStates)
 	if err != nil {
 		return 0
 	}
@@ -864,7 +868,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	}
 	// Candidates are native files, not Codex threads: every unmanaged rollout
 	// file is considered on its own, and Codex's thread index is not read.
-	sessions, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	sessions, candidates, err := scanEnrollmentCandidates(ctx, home, nativeRoot, store)
 	if err != nil {
 		return enroll.Plan{}, "", err
 	}
@@ -1023,7 +1027,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		return FSEnrollmentMaintenanceResult{}, fmt.Errorf("load storage retention policy: %w", err)
 	}
 	result := FSEnrollmentMaintenanceResult{NativeRetention: retention.NativeSnapshots}
-	states, err := discoverEnrollmentSessionStates(store)
+	states, err := enrollmentSessionStates(ctx, store, discoverEnrollmentSessionStates)
 	if err != nil {
 		return result, err
 	}

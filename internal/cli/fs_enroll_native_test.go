@@ -64,7 +64,7 @@ func addNativeEnrollmentCandidate(t *testing.T, nativeRoot, name string, content
 // candidateKeys maps native paths to the planner keys a scan gives them.
 func candidateKeys(t *testing.T, home, nativeRoot, store string) map[string]string {
 	t.Helper()
-	_, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	_, candidates, err := scanEnrollmentCandidates(context.Background(), home, nativeRoot, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func candidateKeys(t *testing.T, home, nativeRoot, store string) map[string]stri
 // hour, so a plan selects it at once.
 func markCandidatesStable(t *testing.T, home, nativeRoot, store string) map[string]string {
 	t.Helper()
-	sessions, candidates, err := scanEnrollmentCandidates(home, nativeRoot, store)
+	sessions, candidates, err := scanEnrollmentCandidates(context.Background(), home, nativeRoot, store)
 	if err != nil {
 		t.Fatal(err)
 	}
