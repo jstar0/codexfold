@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func openDeletionStore(t *testing.T) (*sessionDeletionStoreRoot, string) {
@@ -105,5 +108,41 @@ func TestSessionDeletionRefusesNamedStreams(t *testing.T) {
 	}
 	if err := capture(); err == nil || !strings.Contains(err.Error(), "named streams") {
 		t.Fatalf("a named stream went unnoticed: %v", err)
+	}
+}
+
+// The same goes for an extended attribute, on a file and on a folder.
+func TestSessionDeletionRefusesExtendedAttributes(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "file")
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{path, root} {
+		name, err := windows.UTF16PtrFromString(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle, err := windows.CreateFile(name, windows.FILE_GENERIC_READ|windows.FILE_WRITE_EA, windows.FILE_SHARE_READ, nil,
+			windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := os.NewFile(uintptr(handle), path)
+		defer file.Close()
+		if _, err := captureSessionDeletionXattrs(file, nil, path); err != nil {
+			t.Fatal(err)
+		}
+		// FILE_FULL_EA_INFORMATION: no next entry, no flags, the lengths of the
+		// name and the value, the name with its end, the value.
+		attribute := append([]byte{0, 0, 0, 0, 0, 4, 5, 0}, "NOTE\x00value"...)
+		var status windows.IO_STATUS_BLOCK
+		if result, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("NtSetEaFile").Call(uintptr(handle),
+			uintptr(unsafe.Pointer(&status)), uintptr(unsafe.Pointer(&attribute[0])), uintptr(len(attribute))); result != 0 {
+			t.Fatal(windows.NTStatus(result))
+		}
+		if _, err := captureSessionDeletionXattrs(file, nil, path); err == nil || !strings.Contains(err.Error(), "extended attributes") {
+			t.Fatalf("an extended attribute went unnoticed: %v", err)
+		}
 	}
 }
