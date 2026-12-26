@@ -29,7 +29,6 @@ func (a *rollbackTestApp) Rollback(context.Context) error {
 }
 
 func TestRollbackFailedServiceInstallRestoresDefinitionAndAppBeforeRestart(t *testing.T) {
-	needsMount(t)
 	root := t.TempDir()
 	definition := filepath.Join(root, "com.codexfold.test.plist")
 	binary := filepath.Join(root, "codexfold")
@@ -117,7 +116,6 @@ func TestRollbackFailedServiceInstallRestoresDefinitionAndAppBeforeRestart(t *te
 }
 
 func TestRollbackFailedFirstInstallDoesNotStartAService(t *testing.T) {
-	needsMount(t)
 	root := t.TempDir()
 	definition := filepath.Join(root, "com.codexfold.test.plist")
 	update, err := service.StageDefinitionUpdate(definition, []byte("new-definition"))
@@ -178,7 +176,6 @@ func TestValidateLaunchdChildProcessRequiresLockOwnerToBelongToHost(t *testing.T
 }
 
 func TestNativeFSKitProcessLocksReportHeldOwners(t *testing.T) {
-	needsMount(t)
 	root := t.TempDir()
 	paths := nativeFSKitProcessLockPaths{
 		daemon:     filepath.Join(root, "service.lock"),

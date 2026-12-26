@@ -506,6 +506,12 @@ func newFSServiceInstallCommand() *cobra.Command {
 				result.SupervisorPath = supervisorPath
 				result.SupervisorBytes = len(supervisorDefinition)
 			}
+			if apply && hadExistingDefinition && binaryUpdate.NeedsStoppedService() {
+				restartPreviousService = true
+				if err := stopPlatformService(command.Context(), platform, plist); err != nil {
+					return fmt.Errorf("stop filesystem service before binary update: %w", err)
+				}
+			}
 			if apply {
 				for _, update := range definitionUpdates {
 					if err := update.Promote(); err != nil {

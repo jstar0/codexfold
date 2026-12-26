@@ -21,9 +21,39 @@ type BinaryUpdate struct {
 	stagedPath      string
 	backupPath      string
 	promoted        bool
+	replace         func(source string, target string) error
+	companions      []*BinaryUpdate
 }
 
+// StageBinaryUpdate prepares to replace target, and with it the programs that
+// have to be of the same version, see companionPrograms.
 func StageBinaryUpdate(candidate string, target string) (*BinaryUpdate, error) {
+	update, err := stageBinary(candidate, target)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range companionPrograms {
+		source, installed := filepath.Join(filepath.Dir(candidate), name), filepath.Join(filepath.Dir(target), name)
+		if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(installed); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, errors.Join(fmt.Errorf("%s has to be in the same folder as %s; the release archive has both", name, candidate), update.Commit())
+		}
+		companion, err := stageBinary(source, installed)
+		if err != nil {
+			return nil, errors.Join(err, update.Commit())
+		}
+		companion.replace = replaceStoppedBinary
+		update.companions = append(update.companions, companion)
+	}
+	return update, nil
+}
+
+// NeedsStoppedService reports that the service has to be stopped before Promote.
+func (u *BinaryUpdate) NeedsStoppedService() bool { return u != nil && len(u.companions) > 0 }
+
+func stageBinary(candidate string, target string) (*BinaryUpdate, error) {
 	if !filepath.IsAbs(candidate) || !filepath.IsAbs(target) {
 		return nil, errors.New("absolute candidate and target binary paths are required")
 	}
@@ -85,6 +115,7 @@ func StageBinaryUpdate(candidate string, target string) (*BinaryUpdate, error) {
 	return &BinaryUpdate{
 		Target: target, Candidate: candidate, CurrentSHA256: currentSHA256, CandidateSHA256: candidateSHA256,
 		HadTarget: hadTarget, stagedPath: stagedPath, backupPath: backupPath,
+		replace: replaceServiceBinary,
 	}, nil
 }
 
@@ -104,6 +135,11 @@ func (u *BinaryUpdate) Promote() error {
 	if u == nil || u.stagedPath == "" || u.Target == "" {
 		return errors.New("staged binary update is required")
 	}
+	for _, companion := range u.companions {
+		if err := companion.Promote(); err != nil {
+			return err
+		}
+	}
 	if !u.HadTarget {
 		if _, err := os.Lstat(u.Target); err == nil {
 			return errors.New("service binary target appeared during first install")
@@ -111,7 +147,7 @@ func (u *BinaryUpdate) Promote() error {
 			return err
 		}
 	}
-	if err := replaceServiceBinary(u.stagedPath, u.Target); err != nil {
+	if err := u.replace(u.stagedPath, u.Target); err != nil {
 		return err
 	}
 	u.stagedPath = ""
@@ -133,6 +169,14 @@ func (u *BinaryUpdate) Rollback() error {
 	if u == nil || u.Target == "" {
 		return errors.New("binary update is unavailable")
 	}
+	var result error
+	for _, companion := range u.companions {
+		result = errors.Join(result, companion.Rollback())
+	}
+	return errors.Join(result, u.rollback())
+}
+
+func (u *BinaryUpdate) rollback() error {
 	if !u.promoted {
 		return nil
 	}
@@ -140,7 +184,7 @@ func (u *BinaryUpdate) Rollback() error {
 		if u.backupPath == "" {
 			return errors.New("binary update backup is unavailable")
 		}
-		if err := replaceServiceBinary(u.backupPath, u.Target); err != nil {
+		if err := u.replace(u.backupPath, u.Target); err != nil {
 			return err
 		}
 		u.backupPath = ""
@@ -168,6 +212,9 @@ func (u *BinaryUpdate) Commit() error {
 		return nil
 	}
 	var result error
+	for _, companion := range u.companions {
+		result = errors.Join(result, companion.Commit())
+	}
 	for _, path := range []string{u.stagedPath, u.backupPath} {
 		if path == "" {
 			continue

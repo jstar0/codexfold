@@ -2,12 +2,9 @@ package cli
 
 import (
 	"context"
-	"errors"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -72,6 +69,7 @@ func detectCodexActivity(ctx context.Context, list codexProcessLister) codexActi
 // notHosts are between Codex and the program a person knows.
 var notHosts = []string{
 	"codex", "node", "sh", "bash", "zsh", "fish", "dash", "login", "su", "sudo", "sshd", "sshd-session", "systemd", "init", "launchd",
+	"cmd", "powershell", "pwsh", "conhost", "openconsole", "explorer", "services", "svchost",
 }
 
 // codexProcessHost names the program around Codex that a person would
@@ -124,26 +122,4 @@ func codexProcessKind(line string) string {
 		return "desktop"
 	}
 	return ""
-}
-
-func listHostProcesses(ctx context.Context) ([]hostProcess, error) {
-	command := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,args=")
-	output, err := command.Output()
-	if err != nil {
-		return nil, errors.Join(errors.New("list host processes"), err)
-	}
-	var processes []hostProcess
-	for line := range strings.Lines(string(output)) {
-		id, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
-		parent, text, _ := strings.Cut(strings.TrimSpace(rest), " ")
-		process := hostProcess{command: strings.TrimSpace(text)}
-		if process.id, err = strconv.Atoi(id); err == nil {
-			process.parent, err = strconv.Atoi(parent)
-		}
-		if err != nil {
-			return nil, errors.Join(errors.New("read the list of host processes"), err)
-		}
-		processes = append(processes, process)
-	}
-	return processes, nil
 }
