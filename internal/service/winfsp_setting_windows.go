@@ -1,0 +1,200 @@
+package service
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+// Windows only lets administrators register a mount, unless WinFsp is set to do
+// it for everybody. The setting belongs to the whole computer. CodexFold turns
+// it on when it is off, writes down what was there, and puts that back when it
+// is turned off itself. One that was on already is not CodexFold's to change.
+const (
+	winFspKey          = `SOFTWARE\WOW6432Node\WinFsp`
+	winFspSetting      = "MountUseMountmgrFromFSD"
+	winFspRecordKey    = `SOFTWARE\CodexFold`
+	winFspRecord       = "WinFsp " + winFspSetting + " before"
+	winFspWasAbsent    = "absent"
+	winFspAllowed      = 1
+	winFspCommand      = "fs service winfsp-setting "
+	winFspAskedTimeout = 30 * time.Second
+)
+
+// winFspRegistry is where the setting and the record are; tests use another one.
+type winFspRegistry struct {
+	root            registry.Key
+	setting, record string
+}
+
+var systemWinFsp = winFspRegistry{registry.LOCAL_MACHINE, winFspKey, winFspRecordKey}
+
+// value returns the setting, and false when there is none.
+func (r winFspRegistry) value() (uint64, bool, error) {
+	key, err := registry.OpenKey(r.root, r.setting, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return 0, false, errors.New("CodexFold needs WinFsp 2.1 or newer to mount its folder; install it from https://winfsp.dev/rel/")
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("look for WinFsp: %w", err)
+	}
+	defer key.Close()
+	value, _, err := key.GetIntegerValue(winFspSetting)
+	if errors.Is(err, registry.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read the setting %s of WinFsp: %w", winFspSetting, err)
+	}
+	return value, true, nil
+}
+
+// before returns what the setting was before CodexFold changed it, or "" when
+// CodexFold did not.
+func (r winFspRegistry) before() (string, error) {
+	key, err := registry.OpenKey(r.root, r.record, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	before, _, err := key.GetStringValue(winFspRecord)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
+	}
+	return before, err
+}
+
+// allow turns the setting on. It writes the record first, so that a crash in
+// between cannot leave a change that nobody knows of.
+func (r winFspRegistry) allow() error {
+	value, present, err := r.value()
+	if err != nil || present && value == winFspAllowed {
+		return err
+	}
+	before := winFspWasAbsent
+	if present {
+		before = strconv.FormatUint(value, 10)
+	}
+	record, _, err := registry.CreateKey(r.root, r.record, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer record.Close()
+	if err := record.SetStringValue(winFspRecord, before); err != nil {
+		return err
+	}
+	key, err := registry.OpenKey(r.root, r.setting, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.SetDWordValue(winFspSetting, winFspAllowed)
+}
+
+// restore undoes allow. A setting that somebody changed since then stays.
+func (r winFspRegistry) restore() error {
+	before, err := r.before()
+	if err != nil || before == "" {
+		return err
+	}
+	// Without WinFsp there is no setting either, only the record of it.
+	if value, present, err := r.value(); err == nil && present && value == winFspAllowed {
+		key, err := registry.OpenKey(r.root, r.setting, registry.SET_VALUE)
+		if err != nil {
+			return err
+		}
+		defer key.Close()
+		if before == winFspWasAbsent {
+			err = key.DeleteValue(winFspSetting)
+		} else {
+			var old uint64
+			if old, err = strconv.ParseUint(before, 10, 32); err == nil {
+				err = key.SetDWordValue(winFspSetting, uint32(old))
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("put the setting %s of WinFsp back to %s: %w", winFspSetting, before, err)
+		}
+	}
+	record, err := registry.OpenKey(r.root, r.record, registry.SET_VALUE|registry.QUERY_VALUE)
+	if err != nil {
+		return err
+	}
+	defer record.Close()
+	if err := record.DeleteValue(winFspRecord); err != nil {
+		return err
+	}
+	if info, err := record.Stat(); err != nil || info.ValueCount != 0 || info.SubKeyCount != 0 {
+		return err
+	}
+	return registry.DeleteKey(r.root, r.record)
+}
+
+// ChangeWinFspSetting is what the administrator's part of AllowMounts and
+// RestoreMountSetting runs.
+func ChangeWinFspSetting(allow bool) error {
+	if allow {
+		return systemWinFsp.allow()
+	}
+	return systemWinFsp.restore()
+}
+
+// AllowMounts makes sure that WinFsp is there and may register a mount. It says
+// on out what it is about to change and why before Windows asks for permission.
+func AllowMounts(out io.Writer) error {
+	value, present, err := systemWinFsp.value()
+	if err != nil || present && value == winFspAllowed {
+		return err
+	}
+	fmt.Fprintf(out, "CodexFold changes one setting of WinFsp, %s. It lets WinFsp register a mount with Windows for people who are not administrators; without it Codex cannot resume folded sessions. "+
+		"It applies to every program that uses WinFsp. Turning CodexFold off puts it back. Windows asks for permission now.\n", winFspSetting)
+	return asAdministrator("allow", func() bool {
+		value, present, err := systemWinFsp.value()
+		return err == nil && present && value == winFspAllowed
+	})
+}
+
+// RestoreMountSetting puts the setting back if CodexFold changed it.
+func RestoreMountSetting(out io.Writer) error {
+	before, err := systemWinFsp.before()
+	if err != nil || before == "" {
+		return err
+	}
+	fmt.Fprintf(out, "CodexFold puts the setting %s of WinFsp back as it was before. Windows asks for permission now.\n", winFspSetting)
+	return asAdministrator("restore", func() bool {
+		before, err := systemWinFsp.before()
+		return err == nil && before == ""
+	})
+}
+
+// asAdministrator runs the hidden command winfsp-setting with administrator
+// rights and waits until it is done.
+func asAdministrator(action string, done func() bool) error {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return ChangeWinFspSetting(action == "allow")
+	}
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	instead := fmt.Sprintf("; in a terminal opened as administrator, run: & \"%s\" %s%s", program, winFspCommand, action)
+	verb, file, arguments := windows.StringToUTF16Ptr("runas"), windows.StringToUTF16Ptr(program), windows.StringToUTF16Ptr(winFspCommand+action)
+	if err := windows.ShellExecute(0, verb, file, arguments, nil, windows.SW_HIDE); err != nil {
+		return fmt.Errorf("the setting of WinFsp was not changed: %w%s", err, instead)
+	}
+	for deadline := time.Now().Add(winFspAskedTimeout); !done(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return errors.New("the setting of WinFsp was not changed" + instead)
+		}
+	}
+	return nil
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,8 +18,8 @@ import (
 
 func TestNativeFSKitSupervisorStatusTrackerPreservesOutageAcrossPublisherReplacement(t *testing.T) {
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/private/tmp/codexfold-resource",
-		MountPoint:   "/private/tmp/codexfold-mount",
+		ResourcePath: absolute("/private/tmp/codexfold-resource"),
+		MountPoint:   absolute("/private/tmp/codexfold-mount"),
 	}
 	first := newNativeFSKitSupervisorStatusTracker(options)
 	failure := first.snapshot(options, "recovering", "File service is recovering", errors.New("test"))
@@ -46,8 +47,8 @@ func TestNativeFSKitSupervisorStatusTrackerPreservesOutageAcrossPublisherReplace
 
 func TestNativeFSKitSupervisorStatusExplainsDisabledModule(t *testing.T) {
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/private/tmp/codexfold-resource",
-		MountPoint:   "/private/tmp/codexfold-mount",
+		ResourcePath: absolute("/private/tmp/codexfold-resource"),
+		MountPoint:   absolute("/private/tmp/codexfold-mount"),
 	}
 	tracker := newNativeFSKitSupervisorStatusTracker(options)
 	snapshot := tracker.snapshot(
@@ -73,7 +74,7 @@ func TestNativeFSKitSupervisorMountsAndPreservesMountOnShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 			Interval: time.Millisecond, RecoveryTimeout: 100 * time.Millisecond,
 			Operations: operations,
 		})
@@ -106,7 +107,7 @@ func TestNativeFSKitSupervisorPreservesOwnedMountWhenLauncherParentDisappears(t 
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 			Interval: time.Millisecond, RecoveryTimeout: 100 * time.Millisecond,
 			Operations: operations,
 		})
@@ -143,7 +144,7 @@ func TestNativeFSKitSupervisorReAdoptsOwnedMountAfterRestart(t *testing.T) {
 		state:         NativeFSKitMountState{Mounted: true, Owned: true, Healthy: true},
 	}
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+		ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 		RecoveryTimeout: 100 * time.Millisecond, Operations: operations,
 	}
 	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}); err != nil {
@@ -170,7 +171,7 @@ func TestNativeFSKitSupervisorKeepsOwnedMountDuringBackendFailure(t *testing.T) 
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 			Interval: time.Millisecond, RecoveryTimeout: 100 * time.Millisecond,
 			Operations: operations,
 		})
@@ -210,7 +211,7 @@ func TestNativeFSKitSupervisorKeepsReportingForeignMountWithoutMutation(t *testi
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 			Interval: time.Millisecond, RecoveryTimeout: 100 * time.Millisecond,
 			Operations: operations,
 		})
@@ -241,8 +242,8 @@ func TestNativeFSKitSupervisorKeepsReportingForeignMountWithoutMutation(t *testi
 
 func TestNativeFSKitSupervisorStatusCarriesOrderedBackendIdentity(t *testing.T) {
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/tmp/resource",
-		MountPoint:   "/tmp/mount",
+		ResourcePath: absolute("/tmp/resource"),
+		MountPoint:   absolute("/tmp/mount"),
 	}
 	tracker := newNativeFSKitSupervisorStatusTracker(options)
 	first := tracker.snapshot(options, "recovering", "starting", nil)
@@ -268,7 +269,7 @@ func TestNativeFSKitSupervisorDoesNotMountWhenProbeStateIsUnknown(t *testing.T) 
 		mounted:       make(chan struct{}), forceUnmounted: make(chan struct{}),
 	}
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+		ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 		RecoveryTimeout: 100 * time.Millisecond, Operations: operations,
 	}
 	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}); err == nil {
@@ -288,7 +289,7 @@ func TestNativeFSKitSupervisorDoesNotPublishProbeSlotContentionAsRecovery(t *tes
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount", StatusPath: statusPath,
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"), StatusPath: statusPath,
 			Interval: 5 * time.Millisecond, ProbeTimeout: time.Millisecond, Operations: operations,
 		})
 	}()
@@ -334,7 +335,7 @@ func TestWaitForNativeFSKitMountDoesNotAcceptHealthyStateWithProbeError(t *testi
 		state:         NativeFSKitMountState{Mounted: true, Owned: true, Healthy: true},
 	}
 	options := NativeFSKitSupervisorOptions{
-		ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount",
+		ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 		RecoveryTimeout: 5 * time.Millisecond, Operations: operations,
 	}
 	err := waitForNativeFSKitMount(context.Background(), options, operations)
@@ -491,7 +492,7 @@ func TestNativeFSKitSupervisorKeepsPublishingWhileReconciliationStalls(t *testin
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount", StatusPath: statusPath,
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"), StatusPath: statusPath,
 			Interval: 5 * time.Millisecond, ProbeTimeout: time.Millisecond, Operations: operations,
 		})
 	}()
@@ -614,7 +615,7 @@ func TestNativeFSKitSupervisorDoesNotReportProbeDeadlineAsRecoveryWhileBackendAn
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount", StatusPath: statusPath,
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"), StatusPath: statusPath,
 			Interval: 5 * time.Millisecond, ProbeTimeout: time.Millisecond, Operations: operations,
 		})
 	}()
@@ -658,7 +659,7 @@ func TestNativeFSKitSupervisorReportsOnlySustainedSilence(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount", StatusPath: statusPath,
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"), StatusPath: statusPath,
 			Interval: 5 * time.Millisecond, ProbeTimeout: time.Millisecond, SilenceTimeout: time.Second,
 			Operations: operations, Event: func(string) { events.Add(1) },
 		})
@@ -720,7 +721,7 @@ func TestNativeFSKitSupervisorDoesNotRereadTheMountTableEveryInterval(t *testing
 	done := make(chan error, 1)
 	go func() {
 		done <- RunNativeFSKitSupervisor(ctx, NativeFSKitSupervisorOptions{
-			ResourcePath: "/tmp/resource", MountPoint: "/tmp/mount", StatusPath: statusPath,
+			ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"), StatusPath: statusPath,
 			Interval: 2 * time.Millisecond, MountObservationInterval: 200 * time.Millisecond,
 			ProbeTimeout: time.Millisecond, Operations: operations,
 		})
@@ -750,4 +751,12 @@ func TestNativeFSKitSupervisorDoesNotRereadTheMountTableEveryInterval(t *testing
 	// taken over by another filesystem.
 	operations.foreign.Store(true)
 	awaitNativeFSKitSupervisorState(t, statusPath, "unavailable")
+}
+
+// absolute gives a path the drive it needs on Windows to be absolute.
+func absolute(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
 }
