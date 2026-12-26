@@ -449,8 +449,8 @@ func validateOptions(options Options) error {
 		if !options.CanonicalNamespace {
 			return errors.New("periodic enrollment requires the canonical namespace")
 		}
-		if options.EnrollmentStableFor <= 0 || options.EnrollmentBatchSize <= 0 {
-			return errors.New("periodic enrollment requires a positive stable window and batch size")
+		if options.EnrollmentStableFor <= 0 {
+			return errors.New("periodic enrollment requires a positive stable window")
 		}
 	}
 	if options.EnrollmentCanary && options.EnrollmentInterval <= 0 {

@@ -637,8 +637,8 @@ func newFSServeCommand() *cobra.Command {
 				if !canonicalNamespace {
 					return errors.New("periodic enrollment requires the canonical namespace")
 				}
-				if enrollmentStableFor <= 0 || enrollmentBatchSize <= 0 {
-					return errors.New("periodic enrollment requires a positive stable window and batch size")
+				if enrollmentStableFor <= 0 {
+					return errors.New("periodic enrollment requires a positive stable window")
 				}
 			}
 			if enrollmentCanary && enrollmentInterval <= 0 {
@@ -1510,7 +1510,7 @@ func newFSServeCommand() *cobra.Command {
 	command.Flags().StringVar(&operationTracePath, "operation-trace", "", "Absolute path for sanitized FUSE operation names")
 	command.Flags().DurationVar(&enrollmentInterval, "enrollment-interval", 0, "Periodic stable-session enrollment interval; zero disables the loop")
 	command.Flags().DurationVar(&enrollmentStableFor, "enrollment-stable-for", time.Hour, "Required unchanged interval before periodic enrollment")
-	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 1, "Maximum sessions enrolled per periodic cycle")
+	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 0, "Maximum sessions enrolled per periodic cycle; 0 is automatic")
 	command.Flags().BoolVar(&enrollmentCanary, "enrollment-canary", false, "Enable additional isolated-home constraints for periodic validation")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output for dry-run")
 	return command

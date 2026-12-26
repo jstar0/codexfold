@@ -1,6 +1,10 @@
 package cli
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/spf13/cobra"
+)
 
 func TestFSServiceInstallEnablesBoundedAutomaticEnrollmentByDefault(t *testing.T) {
 	interval, err := resolveServiceEnrollmentInterval(true, false, 0)
@@ -24,8 +28,10 @@ func TestFSServiceInstallEnablesBoundedAutomaticEnrollmentByDefault(t *testing.T
 	if stable == nil || stable.DefValue != "1h0m0s" {
 		t.Fatalf("stable window default = %#v, want 1h0m0s", stable)
 	}
-	batch := command.Flags().Lookup("enrollment-batch-size")
-	if batch == nil || batch.DefValue != "1" {
-		t.Fatalf("batch size default = %#v, want 1", batch)
+	// The settings show "Automatic" until somebody chooses a number.
+	for _, command := range []*cobra.Command{command, newFSServeCommand()} {
+		if batch := command.Flags().Lookup("enrollment-batch-size"); batch == nil || batch.DefValue != "0" {
+			t.Fatalf("%s: batch size default = %#v, want 0", command.Name(), batch)
+		}
 	}
 }

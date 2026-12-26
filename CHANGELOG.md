@@ -33,6 +33,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- A new installation folds many sessions per round, as "Automatic" in the
+  settings says. Until somebody changed a setting it folded one every five
+  minutes, which takes days for a few thousand sessions. On macOS the update puts
+  this right. On Linux, change any setting of automatic folding once, for
+  example the time between checks and back again.
 - Reading a folded session right after changing it always shows the change. If
   the background work loaded the session again at that very moment, a program
   could read the content from before the change, until the next time it was
