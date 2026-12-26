@@ -172,6 +172,9 @@ func countSurvivalProofs(t *testing.T) *int {
 	t.Helper()
 	previousHook := survivalProofRuns
 	previousWindow := storage.SetMetadataSettleWindow(0)
+	// Nothing is reused in the clock step in which a file was written, and on
+	// Windows a step can take 16 ms.
+	time.Sleep(20 * time.Millisecond)
 	runs := 0
 	survivalProofRuns = func() { runs++ }
 	t.Cleanup(func() { storage.SetMetadataSettleWindow(previousWindow); survivalProofRuns = previousHook })
@@ -182,7 +185,6 @@ func countSurvivalProofs(t *testing.T) *int {
 // which old generation goes, so one pass proves it once, not once or twice per
 // generation.
 func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
-	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 4)
 	runs := countSurvivalProofs(t)
@@ -202,7 +204,6 @@ func TestPackGCSharesOneSurvivalProofAcrossGenerations(t *testing.T) {
 }
 
 func TestPackGCProvesAgainWhenAManifestChangesMidPass(t *testing.T) {
-	needsManifestCache(t)
 	root := t.TempDir()
 	buildGenerations(t, root, 3)
 	runs := countSurvivalProofs(t)

@@ -45,6 +45,9 @@ func TestFilesystemReadReloadsAStaleSessionOnceInsteadOfReportingEIO(t *testing.
 	filesystem.mu.RLock()
 	handle := filesystem.handles[handleID]
 	filesystem.mu.RUnlock()
+	if err := handle.read.Close(); err != nil {
+		t.Fatal(err)
+	}
 	handle.read = collectedGenerationReader(t, source)
 
 	destination := make([]byte, len(source))

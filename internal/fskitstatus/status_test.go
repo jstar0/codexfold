@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestWritePublishesCompleteRestrictedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("status mode = %o", info.Mode().Perm())
 	}
 	entries, err := os.ReadDir(filepath.Dir(path))
@@ -175,7 +176,7 @@ func TestPublisherContinuityChangesOnlyAfterDurableHealthyPublication(t *testing
 	path := filepath.Join(root, "status", "daemon.json")
 	base := Snapshot{
 		Component: "daemon", State: "recovering",
-		MountPoint: "/mount", ResourcePath: "/resource",
+		MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"),
 		PublisherInstanceID: "publisher-a", BackendID: "backend-a",
 		ObservationSequence: 1,
 	}
@@ -244,7 +245,7 @@ func TestPublisherReusesHealthyContinuityEpochForLaterHeartbeats(t *testing.T) {
 	path := filepath.Join(root, "status", "supervisor.json")
 	base := Snapshot{
 		Component: "supervisor", State: "healthy",
-		MountPoint: "/mount", ResourcePath: "/resource",
+		MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"),
 		PublisherInstanceID: "publisher-a", BackendID: "backend-a",
 		ObservationSequence: 10,
 	}
@@ -312,7 +313,7 @@ func TestContinuityPublicationFollowsSuccessfulMainStatusPublication(t *testing.
 	path := filepath.Join(t.TempDir(), "status", "daemon.json")
 	snapshot := Snapshot{
 		Component: "daemon", State: "healthy",
-		MountPoint: "/mount", ResourcePath: "/resource",
+		MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"),
 		PublisherInstanceID: "publisher-a", BackendID: "backend-a",
 		ObservationSequence: 1,
 	}
@@ -396,7 +397,7 @@ func TestManagedSchemaV2RequiresPublisherBackendAndSequence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "managed.json")
 	if err := Write(path, Snapshot{
 		Component: "managed", State: "healthy",
-		MountPoint: "/mount", ResourcePath: "/resource",
+		MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"),
 	}); err == nil {
 		t.Fatal("managed schema v2 without causal identity was accepted")
 	}
@@ -457,7 +458,7 @@ func TestReadWriteEnforceStatusSizeLimit(t *testing.T) {
 func validManagedSnapshot() Snapshot {
 	return Snapshot{
 		Component: "managed", State: "healthy",
-		MountPoint: "/mount", ResourcePath: "/resource",
+		MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"),
 		PublisherInstanceID: "managed-publisher-test",
 		BackendID:           "managed-backend-test",
 		ObservationSequence: 1,
@@ -526,7 +527,7 @@ func TestContinuityWriterSyncsOnlyWhenTheContentChanges(t *testing.T) {
 	heartbeat := func(state string, sequence uint64) Snapshot {
 		snapshot := Snapshot{
 			Component: "managed", State: state, BackendID: "backend", PublisherInstanceID: "publisher",
-			MountPoint: "/mount", ResourcePath: "/resource", ObservationSequence: sequence,
+			MountPoint: absolute("/mount"), ResourcePath: absolute("/resource"), ObservationSequence: sequence,
 			ElapsedMilliseconds: int64(sequence) * 1000,
 			UpdatedAt:           time.Unix(int64(sequence), 0).UTC().Format(time.RFC3339Nano),
 		}
@@ -578,4 +579,12 @@ func TestContinuityWriterSyncsOnlyWhenTheContentChanges(t *testing.T) {
 	if len(refreshed) != 0 || len(durable) == 0 {
 		t.Fatalf("a heartbeat after a failed durable write must be durable: durable=%v refreshed=%v", durable, refreshed)
 	}
+}
+
+// absolute gives a path the drive it needs on Windows to be absolute.
+func absolute(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
 }

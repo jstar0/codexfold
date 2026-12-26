@@ -1,13 +1,566 @@
+//go:build !cgo
+
 package mountfs
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
 
-// The Windows mount, still to be written. host_cgofuse.go is the finished one
-// for Linux: every operation goes to HostOptions.Filesystem, which decides.
+	"github.com/jstar0/codexfold/internal/buildid"
+	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/mountid"
+	"github.com/winfsp/cgofuse/fuse"
+	"golang.org/x/sys/windows"
+)
+
+// The Windows mount. WinFsp hands every file operation to windowsHost, which
+// passes it to HostOptions.Filesystem and returns the answer. Two things are
+// decided here because only Windows needs them: error numbers are translated,
+// and names are matched without regard to case.
+//
+// cgofuse loads WinFsp when a mount starts, so everything else works without
+// it. Its cgo variant needs WinFsp's C headers instead, which is why this file
+// is only built without cgo, as the release is.
 
 // Available reports whether this build can mount.
-func Available() bool { return false }
+func Available() bool { return true }
+
+type windowsHost struct {
+	fuse.FileSystemBase
+	core     *Filesystem
+	recorder func(string)
+	identity []byte
+	statRoot string
+	// ready is set once Windows knows the mount by its volume name. Until then
+	// the mount does not identify itself, so nothing takes it for usable.
+	ready atomic.Bool
+}
+
+// identityHandle stands for the open mount identity file.
+const identityHandle = ^uint64(0) - 1
+
+const noHandle = ^uint64(0)
 
 // mountHost serves options.Filesystem at options.MountPoint until ctx ends or
 // the mount is removed. Mount has already checked the options.
-func mountHost(context.Context, HostOptions) error { return ErrPrerequisite }
+func mountHost(ctx context.Context, options HostOptions) (result error) {
+	defer func() {
+		// cgofuse panics when it cannot load WinFsp.
+		if recovered := recover(); recovered != nil {
+			result = fmt.Errorf("the mount needs WinFsp, from https://winfsp.dev/rel/: %v", recovered)
+		}
+	}()
+	build := options.BuildSHA256
+	if build == "" {
+		var err error
+		if build, err = buildid.CurrentSHA256(); err != nil {
+			return fmt.Errorf("hash mounted executable: %w", err)
+		}
+	}
+	identity, err := mountid.New(build)
+	if err != nil {
+		return fmt.Errorf("generate mount identity: %w", err)
+	}
+	security, err := ownerOnlySecurity()
+	if err != nil {
+		return err
+	}
+	statRoot := options.StorageRoot
+	if statRoot == "" {
+		statRoot = options.MountPoint + `\..`
+	}
+	// WinFsp makes the mount point itself and takes it away again when this
+	// process ends, however it ends. Mount has made the folder read-only, which
+	// Windows does not remove. Remove only takes an empty one.
+	if err := errors.Join(os.Chmod(options.MountPoint, 0o700), os.Remove(options.MountPoint)); err != nil {
+		return fmt.Errorf("hand the mount point to WinFsp: %w", err)
+	}
+
+	filesystem := &windowsHost{
+		core: options.Filesystem, recorder: options.OperationRecorder,
+		identity: []byte(identity), statRoot: statRoot,
+	}
+	end, err := mountid.Serve(mountid.Own{
+		MountPoint: options.MountPoint, Identity: filesystem.ownIdentity, Lstat: filesystem.ownLstat,
+	})
+	if err != nil {
+		return err
+	}
+	defer end()
+	host := fuse.NewFileSystemHost(filesystem)
+	host.SetCapCaseInsensitive(true)
+	host.SetCapReaddirPlus(true)
+
+	done := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(done) })
+	defer finish()
+	named := make(chan error, 1)
+	failed := make(chan struct{})
+	go func() {
+		err := nameMount(options.MountPoint, done)
+		if err == nil {
+			filesystem.ready.Store(true)
+		} else {
+			close(failed)
+		}
+		named <- err
+	}()
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+		case <-failed:
+		}
+		// Unmount does nothing until the mount is up, so ask until it is gone.
+		for {
+			host.Unmount()
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+
+	// This spelling registers the mount with the Mount Manager of Windows. A
+	// folder mounted without it can be read, but Windows cannot tell a program
+	// the real path of a file in it, and Codex then refuses to resume a session.
+	// Windows lets only administrators register one, unless WinFsp is set to do
+	// it for them. There is no falling back to the other kind.
+	mounted := host.Mount(`\\.\`+options.MountPoint, []string{
+		"-o", "fstypename=" + windowsFilesystemName, "-o", "volname=CodexFold",
+		// Nothing may be answered from a cache: files change underneath the
+		// mount when they are folded.
+		"-o", "attr_timeout=0", "-o", "FileInfoTimeout=0", "-o", "DirInfoTimeout=0", "-o", "VolumeInfoTimeout=0",
+		"-o", "FileSecurity=" + security,
+	})
+	finish()
+	nameErr := <-named
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !mounted {
+		return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
+	}
+	return nameErr
+}
+
+const windowsFilesystemName = "CodexFold"
+
+// ownerOnlySecurity gives the mount the access a user profile has: the user,
+// the system and administrators. WinFsp would otherwise derive it from the
+// file mode, which on Windows says that everyone may read.
+func ownerOnlySecurity() (string, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("read the current user: %w", err)
+	}
+	sid := user.User.Sid.String()
+	return "O:" + sid + "G:" + sid + "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")", nil
+}
+
+func (h *windowsHost) Getattr(name string, stat *fuse.Stat_t, _ uint64) int {
+	answerAtFullSpeed()
+	if h.isIdentity(name) {
+		if !h.ready.Load() {
+			return -fuse.ENOENT
+		}
+		stat.Mode, stat.Size, stat.Nlink = fuse.S_IFREG|0o400, int64(len(h.identity)), 1
+		return 0
+	}
+	attribute, errno := h.core.Getattr(h.realName(name))
+	if errno == 0 {
+		fillStat(attribute, stat)
+	}
+	return h.answer("getattr", errno)
+}
+
+// ownIdentity and ownLstat answer this process, which must not go through its
+// own mount; see mountid.Own.
+func (h *windowsHost) ownIdentity() ([]byte, error) {
+	if !h.ready.Load() {
+		return nil, os.ErrNotExist
+	}
+	return h.identity, nil
+}
+
+func (h *windowsHost) ownLstat(relative string) (os.FileInfo, error) {
+	name := path.Join("/", strings.ReplaceAll(relative, `\`, "/"))
+	if !h.ready.Load() {
+		return nil, &os.PathError{Op: "lstat", Path: name, Err: os.ErrNotExist}
+	}
+	attribute, errno := h.core.Getattr(h.realName(name))
+	if errno != 0 {
+		return nil, &os.PathError{Op: "lstat", Path: name, Err: errno}
+	}
+	return ownInfo{name: path.Base(name), Attr: attribute}, nil
+}
+
+type ownInfo struct {
+	name string
+	Attr
+}
+
+func (i ownInfo) Name() string       { return i.name }
+func (i ownInfo) Size() int64        { return i.Attr.Size }
+func (i ownInfo) ModTime() time.Time { return i.Attr.ModTime }
+func (i ownInfo) IsDir() bool        { return i.Mode().IsDir() }
+func (i ownInfo) Sys() any           { return nil }
+func (i ownInfo) Mode() os.FileMode {
+	mode := os.FileMode(i.Attr.Mode & 0o777)
+	switch i.Attr.Mode & syscall.S_IFMT {
+	case syscall.S_IFREG:
+		return mode
+	case syscall.S_IFDIR:
+		return mode | os.ModeDir
+	default:
+		return mode | os.ModeIrregular
+	}
+}
+
+func fillStat(attribute Attr, stat *fuse.Stat_t) {
+	stat.Mode = attribute.Mode
+	stat.Size = attribute.Size
+	stat.Nlink = 1
+	stat.Blksize = 4096
+	stat.Blocks = (attribute.Size + 511) / 512
+	stat.Mtim = fuse.NewTimespec(attribute.ModTime)
+	stat.Atim, stat.Ctim, stat.Birthtim = stat.Mtim, stat.Mtim, stat.Mtim
+}
+
+func (h *windowsHost) Statfs(_ string, stat *fuse.Statfs_t) int {
+	root, err := windows.UTF16PtrFromString(h.statRoot)
+	if err != nil {
+		return h.answer("statfs", errnoFor(err))
+	}
+	var available, total, free uint64
+	if err := windows.GetDiskFreeSpaceEx(root, &available, &total, &free); err != nil {
+		return h.answer("statfs", errnoFor(err))
+	}
+	const block = 4096
+	stat.Bsize, stat.Frsize, stat.Namemax = block, block, 255
+	stat.Blocks, stat.Bfree, stat.Bavail = total/block, free/block, available/block
+	return h.answer("statfs", 0)
+}
+
+func (h *windowsHost) Opendir(name string) (int, uint64) {
+	answerAtFullSpeed()
+	_, errno := h.core.ReadDir(h.realName(name))
+	return h.answer("opendir", errno), 0
+}
+
+func (h *windowsHost) Readdir(name string, fill func(string, *fuse.Stat_t, int64) bool, _ int64, _ uint64) int {
+	answerAtFullSpeed()
+	directory := h.realName(name)
+	entries, errno := h.core.ReadDirEntries(directory)
+	if errno != 0 {
+		return h.answer("readdir", errno)
+	}
+	fill(".", nil, 0)
+	fill("..", nil, 0)
+	for _, entry := range entries {
+		var stat fuse.Stat_t
+		attribute, errno := h.core.Getattr(path.Join(directory, entry.Name))
+		if errno == syscall.ENOENT {
+			// Gone since the listing was made.
+			continue
+		}
+		if errno != 0 {
+			// It is there but cannot be read now, for example until the disk has
+			// room again. Left out, it would look deleted. Windows wants a size
+			// and a time in the listing, so they are empty; opening the file
+			// reports the error.
+			attribute = Attr{Mode: entry.Mode | 0o600, ModTime: time.Unix(0, 0)}
+		}
+		fillStat(attribute, &stat)
+		if !fill(entry.Name, &stat, 0) {
+			break
+		}
+	}
+	return h.answer("readdir", 0)
+}
+
+func (h *windowsHost) Open(name string, flags int) (int, uint64) {
+	if h.isIdentity(name) {
+		if flags&fuse.O_ACCMODE != fuse.O_RDONLY {
+			return -fuse.EACCES, noHandle
+		}
+		if !h.ready.Load() {
+			return -fuse.ENOENT, noHandle
+		}
+		return 0, identityHandle
+	}
+	return h.open("open", name, openFlags(flags))
+}
+
+func (h *windowsHost) Create(name string, flags int, _ uint32) (int, uint64) {
+	if h.isIdentity(name) {
+		return -fuse.EACCES, noHandle
+	}
+	return h.open("create", name, openFlags(flags)|os.O_CREATE)
+}
+
+func (h *windowsHost) open(operation, name string, flags int) (int, uint64) {
+	answerAtFullSpeed()
+	real := h.realName(name)
+	handle, errno := h.core.Open(real, flags)
+	// Windows reports a closed file to its program before it tells the
+	// filesystem, so a program that reopens a file can meet its own writer.
+	for deadline := time.Now().Add(250 * time.Millisecond); errno == syscall.EBUSY && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+		handle, errno = h.core.Open(real, flags)
+	}
+	if errno != 0 {
+		return h.answer(operation, errno), noHandle
+	}
+	return h.answer(operation, 0), handle
+}
+
+// openFlags translates the flags of an open. WinFsp may read through a handle
+// that was opened only for writing, so that one can do both.
+func openFlags(flags int) int {
+	result := os.O_RDONLY
+	if flags&fuse.O_ACCMODE != fuse.O_RDONLY {
+		result = os.O_RDWR
+	}
+	for from, to := range map[int]int{fuse.O_APPEND: os.O_APPEND, fuse.O_TRUNC: os.O_TRUNC, fuse.O_CREAT: os.O_CREATE, fuse.O_EXCL: os.O_EXCL} {
+		if flags&from != 0 {
+			result |= to
+		}
+	}
+	return result
+}
+
+func (h *windowsHost) Read(_ string, destination []byte, offset int64, handle uint64) int {
+	answerAtFullSpeed()
+	if handle == identityHandle {
+		if offset < 0 || offset >= int64(len(h.identity)) {
+			return 0
+		}
+		return copy(destination, h.identity[offset:])
+	}
+	n, errno := h.core.Read(handle, destination, offset)
+	if errno != 0 {
+		return h.answer("read", errno)
+	}
+	h.answer("read", 0)
+	return n
+}
+
+func (h *windowsHost) Write(_ string, data []byte, offset int64, handle uint64) int {
+	answerAtFullSpeed()
+	n, errno := h.core.Write(handle, data, offset)
+	if errno != 0 {
+		return h.answer("write", errno)
+	}
+	h.answer("write", 0)
+	return n
+}
+
+func (h *windowsHost) Truncate(name string, size int64, handle uint64) int {
+	if handle == noHandle {
+		return h.answer("truncate", h.core.TruncatePath(h.realName(name), size))
+	}
+	return h.answer("truncate", h.core.Truncate(handle, size))
+}
+
+func (h *windowsHost) Flush(_ string, handle uint64) int {
+	if handle == identityHandle {
+		return 0
+	}
+	return h.answer("flush", h.core.Flush(handle))
+}
+
+func (h *windowsHost) Fsync(_ string, _ bool, handle uint64) int {
+	if handle == identityHandle {
+		return 0
+	}
+	return h.answer("fsync", h.core.Fsync(handle))
+}
+
+func (h *windowsHost) Release(_ string, handle uint64) int {
+	if handle == identityHandle {
+		return 0
+	}
+	return h.answer("release", h.core.Release(handle))
+}
+
+func (h *windowsHost) Mkdir(name string, mode uint32) int {
+	return h.answer("mkdir", h.core.Mkdir(h.realName(name), mode))
+}
+
+func (h *windowsHost) Rmdir(name string) int {
+	return h.answer("rmdir", h.core.Rmdir(h.realName(name)))
+}
+
+func (h *windowsHost) Unlink(name string) int {
+	return h.answer("unlink", h.core.Unlink(h.realName(name)))
+}
+
+func (h *windowsHost) Rename(oldName string, newName string) int {
+	from, to := h.realName(oldName), h.realName(newName)
+	if from == to {
+		// Only the case changes. Keep the name the file has.
+		_, errno := h.core.Getattr(from)
+		return h.answer("rename", errno)
+	}
+	return h.answer("rename", h.core.Rename(from, to))
+}
+
+func (h *windowsHost) Utimens(name string, times []fuse.Timespec) int {
+	if len(times) != 2 {
+		return -fuse.EINVAL
+	}
+	return h.answer("utimens", h.core.SetAttributes(h.realName(name), SetAttrRequest{
+		Valid:      fskitproto.SetAttrAccessTime | fskitproto.SetAttrModifyTime,
+		AccessTime: times[0].Time(), ModTime: times[1].Time(),
+	}))
+}
+
+// Getpath tells Windows how a name is really spelled.
+func (h *windowsHost) Getpath(name string, _ uint64) (int, string) {
+	if h.isIdentity(name) {
+		return 0, "/" + mountid.Path
+	}
+	return 0, h.realName(name)
+}
+
+func (h *windowsHost) isIdentity(name string) bool {
+	return strings.EqualFold(cleanPath(name), "/"+mountid.Path)
+}
+
+// realName returns name in the spelling its file has. Programs on Windows may
+// spell a path in any case, but the filesystem knows a folded file by its exact
+// name. Taken literally, another spelling would miss the folded file and reach
+// the original underneath it, which is out of date after the first write.
+func (h *windowsHost) realName(name string) string {
+	cleaned := cleanPath(name)
+	if cleaned == "" || cleaned == "/" {
+		return cleaned
+	}
+	h.core.mu.RLock()
+	_, managed := h.core.paths[cleaned]
+	_, directory := h.core.directories[cleaned]
+	root := h.core.nativeRoot
+	h.core.mu.RUnlock()
+	if managed || directory {
+		return cleaned
+	}
+	if root != "" {
+		if real, ok := spellingOnDisk(nativePathFromRoot(root, cleaned), strings.Count(cleaned, "/")); ok {
+			return real
+		}
+	}
+	real := path.Join(h.realName(path.Dir(cleaned)), path.Base(cleaned))
+	h.core.mu.RLock()
+	defer h.core.mu.RUnlock()
+	for candidate := range h.core.paths {
+		if strings.EqualFold(candidate, real) {
+			return candidate
+		}
+	}
+	for candidate := range h.core.directories {
+		if strings.EqualFold(candidate, real) {
+			return candidate
+		}
+	}
+	return real
+}
+
+// spellingOnDisk returns the last depth elements of nativePath as they are
+// spelled on disk, or false when there is no such file.
+func spellingOnDisk(nativePath string, depth int) (string, bool) {
+	pointer, err := windows.UTF16PtrFromString(nativePath)
+	if err != nil {
+		return "", false
+	}
+	handle, err := windows.CreateFile(pointer, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return "", false
+	}
+	defer windows.CloseHandle(handle)
+	buffer := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(handle, unsafe.SliceData(buffer), uint32(len(buffer)), 0)
+		if err != nil {
+			return "", false
+		}
+		if int(n) < len(buffer) {
+			break
+		}
+		buffer = make([]uint16, n+1)
+	}
+	elements := strings.Split(windows.UTF16ToString(buffer), `\`)
+	if len(elements) <= depth {
+		return "", false
+	}
+	return "/" + strings.Join(elements[len(elements)-depth:], "/"), true
+}
+
+func (h *windowsHost) answer(operation string, errno syscall.Errno) int {
+	result := fuseResult(errno)
+	if h.recorder != nil {
+		h.recorder(fmt.Sprintf("%s result=%d", operation, result))
+	}
+	return result
+}
+
+// fuseResult translates an error number. The filesystem returns Go's numbers
+// and those of Windows calls; WinFsp expects the ones of a C library.
+func fuseResult(errno syscall.Errno) int {
+	switch errno {
+	case 0:
+		return 0
+	case syscall.EPERM:
+		return -fuse.EPERM
+	case syscall.ENOENT, windows.ERROR_PATH_NOT_FOUND, windows.ERROR_INVALID_NAME, windows.ERROR_DELETE_PENDING:
+		return -fuse.ENOENT
+	case syscall.EACCES, windows.ERROR_ACCESS_DENIED, windows.ERROR_PRIVILEGE_NOT_HELD:
+		return -fuse.EACCES
+	case syscall.EBUSY, windows.ERROR_SHARING_VIOLATION, windows.ERROR_LOCK_VIOLATION:
+		return -fuse.EBUSY
+	case syscall.EEXIST, windows.ERROR_FILE_EXISTS, windows.ERROR_ALREADY_EXISTS:
+		return -fuse.EEXIST
+	case syscall.EINVAL, windows.ERROR_INVALID_PARAMETER, windows.ERROR_NEGATIVE_SEEK:
+		return -fuse.EINVAL
+	case windows.ERROR_DIRECTORY:
+		return -fuse.ENOTDIR
+	case syscall.EISDIR:
+		return -fuse.EISDIR
+	case syscall.ENOTEMPTY, windows.ERROR_DIR_NOT_EMPTY:
+		return -fuse.ENOTEMPTY
+	case syscall.ENOSPC, windows.ERROR_DISK_FULL, windows.ERROR_HANDLE_DISK_FULL, windows.ERROR_DISK_QUOTA_EXCEEDED:
+		return -fuse.ENOSPC
+	case syscall.EBADF, windows.ERROR_INVALID_HANDLE:
+		return -fuse.EBADF
+	case syscall.EROFS, windows.ERROR_WRITE_PROTECT:
+		return -fuse.EROFS
+	case syscall.ENOSYS, windows.ERROR_CALL_NOT_IMPLEMENTED:
+		return -fuse.ENOSYS
+	case syscall.ENOTSUP, syscall.EOPNOTSUPP, windows.ERROR_NOT_SUPPORTED:
+		return -fuse.ENOTSUP
+	case syscall.EINTR:
+		return -fuse.EINTR
+	case syscall.EAGAIN:
+		return -fuse.EAGAIN
+	case syscall.EFBIG:
+		return -fuse.EFBIG
+	case syscall.ENAMETOOLONG, windows.ERROR_FILENAME_EXCED_RANGE:
+		return -fuse.ENAMETOOLONG
+	case syscall.EMFILE, windows.ERROR_TOO_MANY_OPEN_FILES:
+		return -fuse.EMFILE
+	default:
+		return -fuse.EIO
+	}
+}

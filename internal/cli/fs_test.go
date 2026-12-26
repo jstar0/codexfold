@@ -26,6 +26,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fskitstatus"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -305,9 +306,8 @@ func TestFSNamespaceDeactivateRejectsManagedSessions(t *testing.T) {
 }
 
 func TestCanonicalMountRouteMirrorsCodexSessionNamespace(t *testing.T) {
-	needsMount(t)
-	home := filepath.Join(string(filepath.Separator), "tmp", "codex-home")
-	mount := filepath.Join(string(filepath.Separator), "tmp", "codex-fold")
+	root := t.TempDir()
+	home, mount := filepath.Join(root, "codex-home"), filepath.Join(root, "codex-fold")
 	route := filepath.Join(home, "archived_sessions", "rollout-session.jsonl")
 	got, err := canonicalMountRoute(home, mount, route)
 	if err != nil || got != filepath.Join(mount, "archived_sessions", "rollout-session.jsonl") {
@@ -433,7 +433,6 @@ func TestManagedReloadDelayStaysFastUntilRecoveryDeadline(t *testing.T) {
 }
 
 func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *testing.T) {
-	needsMount(t)
 	_, store, nativePath := fsFixture(t, true)
 	manifest, err := fold.LoadManifestPath(fold.ManifestPath(store, "session"))
 	if err != nil {
@@ -805,7 +804,6 @@ func TestFSServiceInstallCustomLabelUsesCustomDefinitionPath(t *testing.T) {
 }
 
 func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
-	needsMount(t)
 	home := t.TempDir()
 	definition := filepath.Join(home, "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -826,7 +824,6 @@ func TestFSServiceRestartIsExposedAsDryRun(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingManagedRoute(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -2117,7 +2114,6 @@ func TestFSStatusDoesNotClaimTransparentReadiness(t *testing.T) {
 }
 
 func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
-	needsMount(t)
 	_, storeDir, _ := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
 	root := NewRootCommand()
@@ -2135,7 +2131,6 @@ func TestFSCompatibilityApprovesOnlyExactInstalledClientContract(t *testing.T) {
 }
 
 func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -2169,7 +2164,6 @@ func TestFSMigrateApplyInitializesManagedStateAndRoutesVerifiedTarget(t *testing
 }
 
 func TestFSMigrateCanonicalKeepsCodexRouteAndHidesRetainedSnapshot(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2650,7 +2644,6 @@ func interruptedCanonicalMigrationFixture(t *testing.T) interruptedCanonicalFixt
 }
 
 func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	home := t.TempDir()
 	storeDir := filepath.Join(home, "fold-store")
@@ -2749,7 +2742,6 @@ func TestFSMigrateCanonicalReservesWriterDuringCutover(t *testing.T) {
 }
 
 func TestFSRollbackUsesLatestVisibleBytesAfterVirtualAppend(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	home, storeDir, nativePath := fsFixture(t, true)
 	cliPath := approvedCLIContract(t, storeDir, "1.2.3")
@@ -2848,6 +2840,21 @@ func TestFSRollbackRejectsActiveWriter(t *testing.T) {
 }
 
 func TestFSRollbackCanonicalRetiresManagedStateAndKeepsRoute(t *testing.T) {
+	testFSRollbackCanonical(t, nil)
+}
+
+func TestFSRollbackCanonicalResumesAfterItWasCutOff(t *testing.T) {
+	testFSRollbackCanonical(t, func(original, tail []byte) []byte { return append(bytes.Clone(original), tail...) })
+}
+
+func TestFSRollbackCanonicalResumesAfterTheSessionGrew(t *testing.T) {
+	testFSRollbackCanonical(t, func(original, _ []byte) []byte { return original })
+}
+
+// testFSRollbackCanonical rolls a session back. With left, an earlier rollback
+// was cut off and left a native file with what it returns.
+func testFSRollbackCanonical(t *testing.T, left func(original, tail []byte) []byte) {
+	t.Helper()
 	allowFixtureMount(t)
 	home, storeDir, originalPath := fsFixture(t, true)
 	original, err := os.ReadFile(originalPath)
@@ -2917,6 +2924,14 @@ func TestFSRollbackCanonicalRetiresManagedStateAndKeepsRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateDirectory := filepath.Join(storeDir, "fs", "sessions", "session")
+	if left != nil {
+		if err := os.MkdirAll(filepath.Dir(targetNativePath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(targetNativePath, left(original, tail), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	copyDone := emulateCanonicalRetirement(storeDir, "session", mountedTarget, targetNativePath)
 	executeFS(t, []string{
 		"fs", "rollback", "session", "--apply", "--canonical-namespace",
@@ -3608,7 +3623,7 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 				restored <- fmt.Errorf("managed state moved before retirement request: %w", err)
 				return
 			}
-			request, err := os.ReadFile(retirementRequest)
+			request, err := replacefile.Read(retirementRequest)
 			if err == nil {
 				var rejection retirementControl
 				if err := json.Unmarshal(request, &rejection); err != nil {
@@ -3635,11 +3650,8 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 			}
 			if _, err := os.Stat(retirementRequest); errors.Is(err, os.ErrNotExist) {
 				state, stateErr := managedState(storeDir, "session")
-				if stateErr != nil {
-					restored <- stateErr
-					return
-				}
-				if state.Generation < 2 {
+				// It may be in the middle of being published.
+				if stateErr != nil || state.Generation < 2 {
 					time.Sleep(5 * time.Millisecond)
 					continue
 				}
@@ -3667,7 +3679,7 @@ func TestFSRollbackCanonicalFailureWaitsForManagedRouteRestoration(t *testing.T)
 	root.SetArgs([]string{
 		"fs", "rollback", "session", "--apply", "--canonical-namespace",
 		"--codex-home", home, "--store", storeDir, "--mount", mount, "--native-root", nativeRoot,
-		"--mount-wait", "200ms",
+		"--mount-wait", "2s",
 	})
 	err = root.Execute()
 	if !errors.Is(err, errRetirementRejected) {
@@ -3811,7 +3823,6 @@ func TestFSRollbackCanonicalRetiresHiddenSnapshot(t *testing.T) {
 }
 
 func TestFSUpdatePreflightReportsUnknownClientWithoutChangingNativeFallback(t *testing.T) {
-	needsMount(t)
 	allowFixtureMount(t)
 	withCodexClosed(t)
 	home, storeDir, nativePath := fsFixture(t, true)
@@ -4886,6 +4897,9 @@ func fakeCLI(t *testing.T, version string) string {
 	t.Helper()
 	cliPath := filepath.Join(t.TempDir(), "codex")
 	script := "#!/bin/sh\necho 'codex-cli " + version + "'\n"
+	if runtime.GOOS == "windows" {
+		cliPath, script = cliPath+".cmd", "@echo codex-cli "+version+"\r\n"
+	}
 	if err := os.WriteFile(cliPath, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -4914,7 +4928,7 @@ func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget
 				done <- fmt.Errorf("managed state moved before retirement request: %w", err)
 				return
 			}
-			requestData, err := os.ReadFile(requestPath)
+			requestData, err := replacefile.Read(requestPath)
 			if err == nil {
 				var request retirementControl
 				if err := json.Unmarshal(requestData, &request); err != nil {
@@ -4942,10 +4956,7 @@ func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget
 				done <- readErr
 				return
 			}
-			if !errors.Is(err, os.ErrNotExist) {
-				done <- err
-				return
-			}
+			// Not there yet, or being written at this moment.
 			time.Sleep(5 * time.Millisecond)
 		}
 		done <- errors.New("retirement request was not created")
@@ -4961,7 +4972,7 @@ func emulateCanonicalRetirementGeneration(t *testing.T, storeDir string, session
 		requestPath := filepath.Join(stateDirectory, retirementRequestFilename)
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			data, err := os.ReadFile(requestPath)
+			data, err := replacefile.Read(requestPath)
 			if err == nil {
 				var request retirementControl
 				if err := json.Unmarshal(data, &request); err != nil {

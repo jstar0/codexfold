@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -362,8 +363,8 @@ func TestReplacementFoldPausedForRestoreReleasesWhatItPrepared(t *testing.T) {
 // A native path that cannot be inspected for a moment is not a conflict: the
 // backfill leaves the state for a later reload and does not claim completion.
 func TestPublishRouteBackfillDefersAnUninspectablePath(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root ignores directory permissions, and Windows has none of them")
 	}
 	f, store, native, _, _ := namespaceFixture(t)
 	route := "/sessions/2026/11/16/rollout-legacy.jsonl"

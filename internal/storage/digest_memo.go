@@ -51,7 +51,7 @@ func CheckOnce(ctx context.Context, path string, label string, check func() (str
 		}
 	}
 	readAt := time.Now()
-	before, err := os.Lstat(path)
+	before, err := Lstat(path)
 	if err != nil {
 		return "", err
 	}
@@ -70,7 +70,7 @@ func CheckOnce(ctx context.Context, path string, label string, check func() (str
 	}
 	// Remember it only if the file did not move around the read and its last
 	// change is old enough that a later one would show in its times.
-	after, err := os.Lstat(path)
+	after, err := Lstat(path)
 	if err == nil && keyed && FileMetadataUnchanged(before, after) && MetadataSettled(readAt, after) {
 		memo.mu.Lock()
 		memo.results[key] = result

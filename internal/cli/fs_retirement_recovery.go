@@ -21,6 +21,7 @@ import (
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -1367,7 +1368,7 @@ func restoreCanonicalRetirement(ctx context.Context, store string, nativeRoot st
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Rename(plan.Pending.Directory, activeDirectory); err != nil {
+		if err := replacefile.Move(plan.Pending.Directory, activeDirectory); err != nil {
 			return fmt.Errorf("restore retired session state: %w", err)
 		}
 		if err := syncRetirementDirectories(filepath.Dir(plan.Pending.Directory), filepath.Dir(activeDirectory)); err != nil {
@@ -1521,7 +1522,7 @@ func retireManagedStateForRecovery(store string, sessionID string, activeDirecto
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-		if err := os.Rename(activeDirectory, target); err != nil {
+		if err := replacefile.Move(activeDirectory, target); err != nil {
 			return "", err
 		}
 		if err := syncRetirementDirectories(filepath.Dir(activeDirectory), retiredRoot); err != nil {
@@ -1936,7 +1937,7 @@ func readStableRetirementFile(path string) ([]byte, retirementFileIdentity, erro
 	if !before.Mode().IsRegular() {
 		return nil, retirementFileIdentity{}, errors.New("retirement proof path is not a regular file")
 	}
-	file, err := os.Open(path)
+	file, err := replacefile.Open(path)
 	if err != nil {
 		return nil, retirementFileIdentity{}, err
 	}
@@ -1976,7 +1977,7 @@ func hashStableRetirementFile(path string) (retirementFileIdentity, error) {
 	if !before.Mode().IsRegular() {
 		return retirementFileIdentity{}, errors.New("retirement proof path is not a regular file")
 	}
-	file, err := os.Open(path)
+	file, err := replacefile.Open(path)
 	if err != nil {
 		return retirementFileIdentity{}, err
 	}

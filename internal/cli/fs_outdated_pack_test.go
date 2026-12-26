@@ -10,7 +10,6 @@ import (
 // are packed. When the loose objects go after that, a program can still read and
 // change the file before the daemon has noticed the new pack.
 func TestAFileLoadedBeforeItsPackStaysReadableAndWritable(t *testing.T) {
-	needsMount(t)
 	content := madeUpRecords(1, 400<<10)
 	filesystem, home, store, route, native := daemonEnrollmentFixture(t, content)
 	id := writeEnrollmentRequestForTest(t, store, route, native)
