@@ -121,3 +121,56 @@ func TestSharedInventoryGuardCancelledWaiterReturns(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestKnownBytesCountsWhatWasAddedSinceTheInventory(t *testing.T) {
+	guard, store := sharedTestGuard(t)
+	var scans atomic.Int32
+	stubScan(t, func(_ context.Context, options Options) (Inventory, error) {
+		return Inventory{StoreDir: options.StoreDir, TotalPhysicalBytes: 1000 * int64(scans.Add(1))}, nil
+	})
+	known := func(want int64) {
+		t.Helper()
+		if bytes, err := guard.KnownBytes(context.Background()); err != nil || bytes != want {
+			t.Fatalf("known bytes = %d, %v, want %d", bytes, err, want)
+		}
+	}
+	known(1000)
+	NoteAdded(store, 30)
+	NoteAdded(store, 7)
+	known(1037)
+	if scans.Load() != 1 {
+		t.Fatalf("scans = %d, want 1", scans.Load())
+	}
+	// The next inventory holds what was added, so nothing counts twice for long.
+	guard.MaxAge = time.Nanosecond
+	time.Sleep(time.Millisecond)
+	known(1037)
+	guard.MaxAge = time.Hour
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if bytes, err := guard.KnownBytes(context.Background()); err == nil && bytes == 2000 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("known bytes stayed at %d, %v", bytes, err)
+		}
+	}
+}
+
+func TestKnownBytesGuardKeepsEveryLimit(t *testing.T) {
+	store := t.TempDir()
+	available := int64(1 << 40)
+	guard := Guard{StoreDir: store, Limits: Limits{MaxPhysicalBytes: 100, MaxTemporaryBytes: 50, FreeSpaceReserveBytes: 10}, Probe: func(string) (int64, error) { return available, nil }}
+	check := func(physical, added int64) error {
+		_, err := KnownBytesGuard{Guard: guard, PhysicalBytes: physical}.Check(context.Background(), Projection{Operation: "fold", AdditionalPersistentBytes: added})
+		return err
+	}
+	if err := check(60, 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(61, 40); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("a store over its limit was accepted: %v", err)
+	}
+	available = 49
+	if err := check(0, 40); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("a full disk was accepted: %v", err)
+	}
+}

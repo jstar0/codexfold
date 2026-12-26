@@ -51,7 +51,10 @@ type FoldOptions struct {
 	// same store, so a fold whose content the store already holds can run
 	// on a nearly full disk.
 	NewBytesEstimate int64
-	beforeCommit     func() error
+	// StoreBytes, when positive, is what the store holds on disk. The fold then
+	// does not measure it, before or after.
+	StoreBytes   int64
+	beforeCommit func() error
 }
 
 type Session struct {
@@ -163,6 +166,9 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 				return FoldResult{}, err
 			}
 			budget = guard
+			if options.StoreBytes > 0 {
+				budget = storage.KnownBytesGuard{Guard: guard, PhysicalBytes: options.StoreBytes}
+			}
 		}
 		persistentBytes, err := estimateFoldStorageBytes(contentBytes)
 		if options.NewBytesEstimate > 0 {
@@ -454,7 +460,9 @@ complete:
 		}
 		result.RemovedSource = true
 	}
-	result.Storage = storage.CompleteAccounting(ctx, storageAssessment, options.StoreDir)
+	if options.StoreBytes == 0 {
+		result.Storage = storage.CompleteAccounting(ctx, storageAssessment, options.StoreDir)
+	}
 	return result, nil
 }
 

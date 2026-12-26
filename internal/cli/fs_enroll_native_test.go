@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // nativeEnrollmentFixture is fsFixture with the rollout moved where enrollment
@@ -398,5 +400,50 @@ func TestRefreshingReaderFallsBackToTheCurrentPack(t *testing.T) {
 	n, err := reader.ReadAt(context.Background(), ref, buffer, 0)
 	if err != nil && !errors.Is(err, io.EOF) || int64(n) != ref.RawBytes {
 		t.Fatalf("fallback read n=%d err=%v", n, err)
+	}
+}
+
+// Measuring the store again for every file would make each fold slower than the
+// one before. The service passes on what it knows, and that is never too little.
+func TestAFoldIsToldTheSizeOfTheStore(t *testing.T) {
+	filesystem, home, store, route, native := daemonEnrollmentFixture(t, []byte(strings.Repeat("{\"text\":\"made up\"}\n", 5000)))
+	guard, err := storage.DefaultGuard(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := func() int64 {
+		t.Helper()
+		measured, err := storage.Scan(context.Background(), storage.Options{StoreDir: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return measured.TotalPhysicalBytes
+	}
+	before := inventory()
+	run, told := runEnrollmentCommand, int64(0)
+	runEnrollmentCommand = func(ctx context.Context, args []string) error {
+		for i, arg := range args {
+			if arg == "--store-bytes" {
+				told, _ = strconv.ParseInt(args[i+1], 10, 64)
+			}
+		}
+		return run(ctx, args)
+	}
+	id := writeEnrollmentRequestForTest(t, store, route, native)
+	if err := processEnrollmentRequests(context.Background(), filesystem, home, store); err != nil {
+		t.Fatal(err)
+	}
+	if result := readEnrollmentResultForTest(t, store, id); !result.Committed {
+		t.Fatalf("not folded: %+v", result)
+	}
+	if told < before {
+		t.Fatalf("the fold was told the store holds %d bytes, it held %d", told, before)
+	}
+	known, err := storage.SharedInventoryGuard{Guard: guard}.KnownBytes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest, err := fold.LoadManifest(store, id); err != nil || known < told+manifest.Source.Bytes {
+		t.Fatalf("known bytes went from %d to %d, which leaves out the kept original (%v)", told, known, err)
 	}
 }
