@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -248,8 +249,8 @@ func TestSetupStatusAndCount(t *testing.T) {
 
 // A folder nobody may read must not look like one without sessions.
 func TestSetupCountDoesNotCallAnUnreadableFolderEmpty(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root may read everything")
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("taking the permission away stops nobody here")
 	}
 	home := setupHome(t)
 	closed := filepath.Join(home, "sessions", "2026")
