@@ -26,6 +26,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   as the number that this round has folded.
 - A session whose folding was given up on a full disk is folded once there is
   room again, not only after the next start of the service.
+- The sizes no longer go missing for up to 15 minutes when they are counted at
+  the moment a file is being folded. Files that come and go meanwhile are not
+  counted, and a count that fails is repeated within seconds.
 
 ## [0.6.0-beta.2] - 2026-12-26
 

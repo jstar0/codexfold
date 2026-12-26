@@ -3498,7 +3498,8 @@ func storageStatusSnapshot(inventory storage.Inventory, scanErr error, observedA
 	return snapshot
 }
 
-// storageStatusFirstLook is how often a new installation looks for its files.
+// storageStatusFirstLook is how soon a new installation looks for its files
+// again, and how soon a count that failed is repeated.
 var storageStatusFirstLook = 5 * time.Second
 
 func startStorageStatusReporter(
@@ -3521,50 +3522,54 @@ func startStorageStatusReporter(
 		// The reporter only reads, so it may reuse what earlier scans read from
 		// unchanged manifests; decoding all of them took seconds each time.
 		manifests := storage.SharedManifestCache(store)
-		publishCurrent := func() (empty bool) {
+		// Until the maintenance after a start is over, a store that was counted
+		// before keeps its numbers, and nothing is counted without a reason.
+		settled := after == nil
+		_, statErr := os.Stat(statusPath)
+		fresh := errors.Is(statErr, os.ErrNotExist)
+		var next <-chan time.Time
+		pause := storageStatusFirstLook
+		look := func() {
 			inventory, err := scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: manifests})
 			if errors.Is(err, context.Canceled) {
-				return false
+				return
 			}
 			if publishErr := publish(statusPath, storageStatusSnapshot(inventory, err, time.Now())); publishErr != nil {
 				_, _ = fmt.Fprintf(diagnostics, "write storage status: %v\n", publishErr)
 			}
-			return err == nil && inventory.LogicalSessionBytes == 0
-		}
-		// A new installation has no earlier numbers to show while it waits. It
-		// gets its files only when Codex's folders are linked to the mount,
-		// after the service has started, so look again until there are some.
-		var again <-chan time.Time
-		if _, err := os.Stat(statusPath); errors.Is(err, os.ErrNotExist) && publishCurrent() {
-			ticker := time.NewTicker(storageStatusFirstLook)
-			defer ticker.Stop()
-			again = ticker.C
-		}
-		for waiting := after != nil; waiting; {
-			select {
-			case <-ctx.Done():
+			switch {
+			case err != nil:
+				// Something moved while it was counted, or it is really broken:
+				// soon again, but not forever at that pace.
+				next = time.After(pause)
+				pause = min(2*pause, interval)
 				return
-			case <-after:
-				waiting = false
-			case <-refresh:
-				publishCurrent()
-			case <-again:
-				if !publishCurrent() {
-					again = nil
-				}
+			case fresh && !settled && inventory.LogicalSessionBytes == 0:
+				// A new installation gets its files only when Codex's folders
+				// are linked to the mount, after the service has started.
+				next = time.After(storageStatusFirstLook)
+			case settled:
+				next = time.After(interval)
+			default:
+				fresh, next = false, nil
 			}
+			pause = storageStatusFirstLook
 		}
-		publishCurrent()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		// A new installation has no earlier numbers to show while it waits.
+		if fresh || settled {
+			look()
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
-				publishCurrent()
+			case <-after:
+				after, settled = nil, true
+				look()
 			case <-refresh:
-				publishCurrent()
+				look()
+			case <-next:
+				look()
 			}
 		}
 	}()
