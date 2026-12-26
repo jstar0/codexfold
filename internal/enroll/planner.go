@@ -139,6 +139,12 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 			plan.Decisions = append(plan.Decisions, decision)
 			continue
 		}
+		// What is known about the session stays known when nobody can look at it
+		// now, as in the first round after every start. The next round compares
+		// the file with it again.
+		if previous, observed := input.Previous[session.ID]; observed {
+			plan.Observations[session.ID] = previous
+		}
 		// A freshly restarted filesystem can report a healthy mount before its
 		// native namespace has republished every unmanaged path. Do not turn that
 		// transient state into a per-session invalid-path verdict.
