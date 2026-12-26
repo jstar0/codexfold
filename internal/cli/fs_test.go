@@ -4701,6 +4701,61 @@ func TestStorageStatusReporterFindsTheFilesOfANewInstallation(t *testing.T) {
 	<-done
 }
 
+// Counting can meet a file that goes away at that moment. The next count was up
+// to 15 minutes later, and until then there were no numbers at all.
+func TestStorageStatusReporterCountsAgainSoonAfterAFailure(t *testing.T) {
+	pause := storageStatusFirstLook
+	storageStatusFirstLook = 5 * time.Millisecond
+	defer func() { storageStatusFirstLook = pause }()
+	for name, known := range map[string]bool{"new installation": false, "numbers from before": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			published := make(chan fskitstatus.Snapshot, 100)
+			startup, refresh := make(chan struct{}), make(chan struct{})
+			statusPath := filepath.Join(t.TempDir(), "storage.json")
+			if known {
+				if err := os.WriteFile(statusPath, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var scans int
+			done := startStorageStatusReporter(
+				ctx, io.Discard, "store", statusPath, time.Hour, startup, refresh,
+				func(context.Context, storage.Options) (storage.Inventory, error) {
+					if scans++; scans <= 3 {
+						return storage.Inventory{}, fmt.Errorf("count: %w", os.ErrNotExist)
+					}
+					return storage.Inventory{LogicalSessionBytes: 100}, nil
+				},
+				func(_ string, snapshot fskitstatus.Snapshot) error {
+					published <- snapshot
+					return nil
+				},
+			)
+			if known {
+				refresh <- struct{}{} // a round of folding
+			}
+			for _, want := range []string{"recovering", "recovering", "recovering", "healthy"} {
+				select {
+				case got := <-published:
+					if got.State != want {
+						t.Fatalf("published %q, want %q", got.State, want)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("a count that failed was not repeated")
+				}
+			}
+			select {
+			case <-published:
+				t.Fatal("kept counting after it had worked")
+			case <-time.After(60 * time.Millisecond):
+			}
+			cancel()
+			<-done
+		})
+	}
+}
+
 func TestStartStorageMaintenanceReportsCandidatesWithoutExactDeletionProof(t *testing.T) {
 	var diagnostics bytes.Buffer
 	done := startStorageMaintenance(context.Background(), &diagnostics, "store", func(context.Context, string) (storage.StorageGCResult, bool, error) {

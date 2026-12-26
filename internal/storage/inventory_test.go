@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,6 +92,46 @@ func TestScanClassifiesManagedStorageAndDeduplicatesHardLinks(t *testing.T) {
 	}
 	if inventory.HardlinkAliases != 0 {
 		t.Fatalf("hard-link aliases = %d, want 0", inventory.HardlinkAliases)
+	}
+}
+
+// Folding and packing create and remove files in the store while it is counted.
+func TestScanCountsAStoreThatIsInUse(t *testing.T) {
+	store := t.TempDir()
+	objects := filepath.Join(store, "objects", "aa")
+	writeSizedFile(t, filepath.Join(objects, "aaaaaaaa.zst"), 3)
+	// A session on its way to being published has no state yet.
+	writeSizedFile(t, filepath.Join(store, "fs", "sessions", ".codexfold-initial-7-session-123", "delta.jsonl"), 0)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			directory := filepath.Join(objects, fmt.Sprint(i))
+			_ = os.Mkdir(directory, 0o700)
+			_ = os.WriteFile(filepath.Join(directory, "tmp"), nil, 0o600)
+			_ = os.RemoveAll(directory)
+		}
+	}()
+	defer func() { close(stop); <-stopped }()
+	for range 500 {
+		inventory, err := Scan(context.Background(), Options{StoreDir: store})
+		if err != nil {
+			t.Fatalf("a temporary file that went away stopped the count: %v", err)
+		}
+		assertUsage(t, "loose objects", inventory.UniqueLooseObjects, 1, 3)
+	}
+}
+
+func TestScanRejectsAPublishedSessionWithoutState(t *testing.T) {
+	store := t.TempDir()
+	writeSizedFile(t, filepath.Join(store, "fs", "sessions", "session", "delta.jsonl"), 5)
+	if _, err := Scan(context.Background(), Options{StoreDir: store, AllowMetadataIssues: true}); err == nil {
+		t.Fatal("a session that lost its state was counted as if nothing had happened")
 	}
 }
 

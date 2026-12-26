@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type FileUsage struct {
@@ -241,6 +242,10 @@ func (s *scanner) loadManifests() error {
 	return err
 }
 
+// initialSessionStagingPrefix is the one internal/vfs uses, which imports this
+// package.
+const initialSessionStagingPrefix = ".codexfold-initial-"
+
 func (s *scanner) loadStatesAndJournals() error {
 	root := filepath.Join(s.store, "fs", "sessions")
 	entries, err := os.ReadDir(root)
@@ -254,7 +259,8 @@ func (s *scanner) loadStatesAndJournals() error {
 		if err := s.ctx.Err(); err != nil {
 			return err
 		}
-		if !entry.IsDir() {
+		// A session that is not published yet is prepared under such a name.
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
 			continue
 		}
 		directory := filepath.Join(root, entry.Name())
@@ -421,7 +427,23 @@ func (s *scanner) metadataIssue(err error) error {
 
 func (s *scanner) walkStore() error {
 	return filepath.WalkDir(s.store, func(path string, entry os.DirEntry, walkErr error) error {
+		// Folding and packing put temporary files here all the time. One that
+		// went away after its folder was listed takes no room.
+		gone := func(err error) bool {
+			if path == s.store {
+				return false
+			}
+			// Windows says that one is in use for the moment it takes to go.
+			for wait := 0; wait < 10 && !errors.Is(err, os.ErrNotExist); wait++ {
+				time.Sleep(10 * time.Millisecond)
+				_, err = os.Lstat(path)
+			}
+			return errors.Is(err, os.ErrNotExist)
+		}
 		if walkErr != nil {
+			if gone(walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if err := s.ctx.Err(); err != nil {
@@ -435,13 +457,19 @@ func (s *scanner) walkStore() error {
 		}
 		info, err := entry.Info()
 		if err != nil {
+			if gone(err) {
+				return nil
+			}
 			return err
 		}
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		usage := s.classifyStorePath(path)
-		return s.addFile(usage, path, info)
+		// Windows opens the file once more here to learn which one it is.
+		if err := s.addFile(s.classifyStorePath(path), path, info); err != nil && !gone(err) {
+			return err
+		}
+		return nil
 	})
 }
 
