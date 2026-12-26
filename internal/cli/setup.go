@@ -229,7 +229,7 @@ func setupPlatform() service.Platform {
 // missingPackage is a variable for tests.
 var missingPackage = func() string {
 	if setupPlatform() != service.PlatformSystemd {
-		return ""
+		return service.MissingDriver()
 	}
 	for _, name := range []string{"fusermount3", "fusermount"} {
 		if _, err := exec.LookPath(name); err == nil {
@@ -408,7 +408,7 @@ func installSetupService(ctx context.Context, options setupOptions) (func() erro
 		}
 		// An App can be replaced or moved while its service runs.
 		binary = filepath.Join(userHome, "Library", "Application Support", "CodexFold", "codexfold")
-	} else if folder := filepath.Dir(program); !slices.Contains(filepath.SplitList(os.Getenv("PATH")), folder) {
+	} else if folder := filepath.Dir(program); platform == service.PlatformSystemd && !slices.Contains(filepath.SplitList(os.Getenv("PATH")), folder) {
 		// Nobody expects a program they ran from Downloads to be needed there.
 		userHome, err := os.UserHomeDir()
 		if err != nil {

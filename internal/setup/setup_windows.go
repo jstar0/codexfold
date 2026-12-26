@@ -184,6 +184,11 @@ func (s *Setup) install(ctx context.Context, fresh bool) (result error) {
 	if err := s.run(ctx, commandProgram, "fs", "namespace", "activate", "--apply"); err != nil {
 		return err
 	}
+	if fresh {
+		// It is no reason to undo everything: the log says it, and the window
+		// has the switch. Removing CodexFold puts back what was there.
+		_ = s.run(ctx, commandProgram, "codex-compression", "off")
+	}
 	return s.run(ctx, appProgram, "install")
 }
 

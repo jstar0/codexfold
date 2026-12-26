@@ -69,7 +69,7 @@ func detectCodexActivity(ctx context.Context, list codexProcessLister) codexActi
 // notHosts are between Codex and the program a person knows.
 var notHosts = []string{
 	"codex", "node", "sh", "bash", "zsh", "fish", "dash", "login", "su", "sudo", "sshd", "sshd-session", "systemd", "init", "launchd",
-	"cmd", "powershell", "pwsh", "conhost", "openconsole", "explorer", "services", "svchost",
+	"cmd", "powershell", "pwsh", "conhost", "openconsole", "explorer", "sihost", "services", "svchost",
 }
 
 // codexProcessHost names the program around Codex that a person would
@@ -79,7 +79,7 @@ func codexProcessHost(process hostProcess, all map[int]hostProcess) string {
 	for range 32 {
 		if before, _, found := strings.Cut(process.command, ".app/Contents/"); found {
 			name = filepath.Base(before) // one App may have started another
-		} else if fields := strings.Fields(process.command); runtime.GOOS != "darwin" && len(fields) != 0 {
+		} else if fields := strings.Fields(process.command); runtime.GOOS != "darwin" && name == "" && len(fields) != 0 {
 			own := strings.Trim(filepath.Base(fields[0]), "-:")
 			own = strings.TrimSuffix(strings.TrimSuffix(own, "-server"), "-agent") // of a terminal
 			if !slices.Contains(notHosts, own) && !strings.HasPrefix(own, "codex") {
