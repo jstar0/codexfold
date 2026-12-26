@@ -6,6 +6,16 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Deleting a session while CodexFold is folding no longer fails with an
+  input/output error. The file is gone at once, and its data is removed when the
+  background work is done.
+- Creating a file with the name of a deleted session no longer fails with "no
+  such file" if the background work runs at that very moment.
+- The data of a session that was renamed or archived just before it was deleted
+  is removed from the disk. It used to stay there for good.
+
 ## [0.6.0-beta.2] - 2026-12-26
 
 ### Added

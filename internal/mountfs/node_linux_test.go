@@ -70,6 +70,10 @@ func (m mountedCanonical) tryFold(t *testing.T, id, name string, patience time.D
 	t.Helper()
 	info, err := os.Stat(filepath.Join(m.native, name))
 	if err != nil {
+		// FoldNativeReplacements folds whatever waits for it, also for others.
+		if _, _, errno := m.filesystem.sessionForPath(name); errno == 0 {
+			return nil
+		}
 		t.Fatal(err)
 	}
 	prepare := func(_ context.Context, source, id string) (*vfs.Session, io.Closer, error) {

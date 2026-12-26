@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"syscall"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fold"
@@ -18,10 +19,20 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(10 * time.Second)
+		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		previous, previousCleanup := "", ""
-		for {
+		for second := 0; ; second++ {
+			if second != 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+			if second%10 != 0 && !filesystem.DeletionsWaiting() {
+				continue
+			}
 			// A cleanup that cannot run yet (a file that changed and is
 			// preserved) must not hold up the rest.
 			if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
@@ -43,11 +54,6 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 			}
 			if err == nil {
 				previous = ""
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
 			}
 		}
 	}()
@@ -90,4 +96,17 @@ func prepareNamespaceReplacement(ctx context.Context, store, source, id string) 
 		return nil, nil, err
 	}
 	return session, reader, nil
+}
+
+// publishClientDeletion records that a program deleted a folded file. If that has
+// to wait because the file is being unfolded, the program waits too: a moment
+// later there is an ordinary file to delete.
+func publishClientDeletion(store string, state vfs.SessionState, route string) error {
+	_, err := vfs.PublishSessionDeletion(store, state, route)
+	if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
+		if _, unfolding, requestErr := readRetirementRequest(store, state.SessionID); requestErr != nil || unfolding {
+			return errors.Join(syscall.EAGAIN, requestErr, err)
+		}
+	}
+	return err
 }

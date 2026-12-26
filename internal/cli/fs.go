@@ -752,8 +752,7 @@ func newFSServeCommand() *cobra.Command {
 				filesystem.SetFoldPaused(func() bool { return restoreAllInProgress(store) })
 				filesystem.SetPreparedDiscard(func(id string) error { return discardEnrollmentArtifacts(store, id) })
 				filesystem.SetSessionDeletionPublisher(func(state vfs.SessionState, route string) error {
-					_, err := vfs.PublishSessionDeletion(store, state, route)
-					return err
+					return publishClientDeletion(store, state, route)
 				})
 				for _, deletion := range deletions {
 					if err := filesystem.HideDeletedSessionAt(deletion.SessionID, deletion.Route); err != nil {

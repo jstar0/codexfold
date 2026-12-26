@@ -29,7 +29,7 @@ const (
 	maximumSessionDeletionBytes   = 1 << 20
 )
 
-var ErrSessionDeletionBusy = errors.New("managed session deletion is waiting for active leases")
+var ErrSessionDeletionBusy = errors.New("managed session deletion has to wait")
 
 var sessionDeletionPublicationHook func(string) error
 
@@ -127,7 +127,7 @@ func PublishSessionDeletion(root string, state SessionState, route string) (Sess
 		return SessionDeletion{}, fmt.Errorf("validate persisted deletion state: %w", err)
 	}
 	if persisted != state {
-		return SessionDeletion{}, errors.New("managed session state changed before deletion publication")
+		return SessionDeletion{}, fmt.Errorf("%w: managed session state changed before deletion publication", ErrSessionDeletionBusy)
 	}
 	stateSHA256 := digestDeletionBytes(stateData)
 	checkpointChain, err := verifyDeletionCheckpointHead(sessionPath, persisted, stateSHA256)

@@ -35,6 +35,10 @@ type managedName struct {
 	// Last is the final non-empty Path of a hidden entry. Deletion authority is
 	// published for that path; Origin may name where the file was first seen.
 	Last string `json:"last,omitempty"`
+	// Removed says that a program deleted the file at Last and the store may not
+	// have a record of it yet. Until it has, this keeps an original that is still
+	// at Last out of sight.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // RouteConflict records a legacy managed state whose route could not be
@@ -339,7 +343,10 @@ func (f *Filesystem) SetManagedStore(store string) error {
 		n.Names[id] = entry
 	}
 	f.managedNamespace = n
-	for _, entry := range n.Names {
+	for id, entry := range n.Names {
+		if entry.Removed && entry.Path == "" {
+			f.retained[entry.hiddenRoute()] = id
+		}
 		if entry.Path != "" {
 			f.ensureDirectoryChainLocked(path.Dir(entry.Path))
 		}
@@ -953,6 +960,49 @@ func (f *Filesystem) reuseDeletedName(name string) syscall.Errno {
 	n := f.cloneManagedNamespaceLocked()
 	n.Native[name] = true
 	return errnoFor(f.publishManagedNamespaceLocked(n))
+}
+
+// unlinkPatience is how long a deletion waits for a file that is being unfolded.
+// The macOS extension gives up on an answer after two seconds.
+const unlinkPatience = time.Second
+
+// DeletionsWaiting reports whether a file was deleted while the store was busy,
+// so that RetireReplacedFiles still has to publish the record.
+func (f *Filesystem) DeletionsWaiting() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	for id, entry := range f.managedNamespace.Names {
+		if _, published := f.deletedManagedSessions[id]; entry.Removed && !published {
+			return true
+		}
+	}
+	return false
+}
+
+// recordDeletionLocked makes the deletion of the folded file id at name final,
+// given what came of publishing its deletion record. The record needs the store
+// for a moment, and background work may have it. The list of names is enough by
+// then: it keeps the name gone, also after a restart, and RetireReplacedFiles
+// publishes the record later.
+func (f *Filesystem) recordDeletionLocked(id, name string, published error) error {
+	waits := !errors.Is(published, syscall.EAGAIN) && (errors.Is(published, storage.ErrOperationLockHeld) || errors.Is(published, vfs.ErrSessionDeletionBusy))
+	switch {
+	case published == nil:
+		f.deletedManagedSessions[id] = struct{}{}
+	case !waits || f.namespaceStore == "":
+		return published
+	default:
+		n := f.cloneManagedNamespaceLocked()
+		hideManagedName(&n, id, name)
+		entry := n.Names[id]
+		entry.Removed = true
+		n.Names[id] = entry
+		if err := f.publishManagedNamespaceLocked(n); err != nil && !f.managedNamespace.Names[id].Removed {
+			return err
+		}
+	}
+	f.retained[name] = id
+	return nil
 }
 
 // foldedNameLocked notes that name is a folded session now. A name that was

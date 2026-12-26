@@ -1272,19 +1272,29 @@ func attrFromFileInfo(info os.FileInfo, size int64) Attr {
 	}
 }
 
+// For tests: called once a deleted name is free, before a file is created there.
+var nameReused func()
+
 func (f *Filesystem) Open(name string, flags int) (uint64, syscall.Errno) {
-	if cleaned := cleanPath(name); flags&os.O_CREATE != 0 && f.nameDeleted(cleaned) {
-		if errno := f.reuseDeletedName(cleaned); errno != 0 {
-			return 0, errno
-		}
-	}
+	cleaned := cleanPath(name)
 	// Serialize namespace cutover against native descriptor creation, while
 	// allowing unrelated foreground opens to proceed in parallel.
 	f.renameMu.RLock()
+	for flags&os.O_CREATE != 0 && f.nameDeleted(cleaned) {
+		f.renameMu.RUnlock()
+		if errno := f.reuseDeletedName(cleaned); errno != 0 {
+			return 0, errno
+		}
+		if nameReused != nil {
+			nameReused()
+		}
+		// Until this lock is held again, the background work may take the name
+		// back, because there is no file yet.
+		f.renameMu.RLock()
+	}
 	defer f.renameMu.RUnlock()
 	endIO := f.beginIO()
 	defer endIO()
-	cleaned := cleanPath(name)
 	for range 4 {
 		session, owner, errno := f.acquireSessionForPath(name)
 		if errno != 0 {
@@ -2002,14 +2012,12 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 			f.mu.Unlock()
 			return errnoFor(errors.Join(errors.New("managed session changed during deletion publication"), rollbackErr))
 		}
-		if publishErr != nil {
+		if err := f.recordDeletionLocked(sessionID, oldPath, publishErr); err != nil {
 			rollbackErr := moveManagedXattrCarrier(f.nativeRoot, newPath, oldPath)
 			f.mu.Unlock()
-			return errnoFor(errors.Join(publishErr, rollbackErr))
+			return errnoFor(errors.Join(err, rollbackErr))
 		}
 		f.pendingManagedUnlinks[newPath] = sessionID
-		f.deletedManagedSessions[sessionID] = struct{}{}
-		f.retained[oldPath] = sessionID
 		if f.namespaceStore != "" {
 			// Deletion authority names oldPath; the temporary open-unlink name
 			// must never become the route a restart or purge compares against.
@@ -2040,7 +2048,21 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 	return 0
 }
 
+// Unlink deletes a file. If CodexFold is turning it back into an ordinary one
+// at this moment, that is waited for.
 func (f *Filesystem) Unlink(name string) syscall.Errno {
+	for deadline := time.Now().Add(unlinkPatience); ; time.Sleep(10 * time.Millisecond) {
+		errno := f.unlink(name)
+		if errno != syscall.EAGAIN {
+			return errno
+		}
+		if time.Now().After(deadline) {
+			return syscall.EBUSY
+		}
+	}
+}
+
+func (f *Filesystem) unlink(name string) syscall.Errno {
 	f.renameMu.Lock()
 	defer f.renameMu.Unlock()
 	if !f.canonical {
@@ -2078,13 +2100,11 @@ func (f *Filesystem) Unlink(name string) syscall.Errno {
 				f.mu.Unlock()
 				return syscall.EAGAIN
 			}
-			if publishErr != nil {
+			if err := f.recordDeletionLocked(sessionID, cleaned, publishErr); err != nil {
 				f.mu.Unlock()
-				return errnoFor(publishErr)
+				return errnoFor(err)
 			}
 			owner = f.owners[sessionID]
-			f.deletedManagedSessions[sessionID] = struct{}{}
-			f.retained[cleaned] = sessionID
 		}
 		delete(f.sessions, sessionID)
 		delete(f.owners, sessionID)
