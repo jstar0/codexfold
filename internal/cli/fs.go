@@ -2084,8 +2084,49 @@ func syncCanonicalRetirementWithFinalFenceHook(
 	return true, nil
 }
 
+// rollbackLockWait is how long a rollback waits for the service, which holds the
+// deletion lock for a moment whenever it looks through the sessions.
+const rollbackLockWait = 15 * time.Second
+
+// discardRollbackCopy removes the file a failed rollback wrote, which would make
+// every later one refuse. The session is still managed, so nobody has used it.
+// It stays when a request still refers to it or when it is not the file written.
+func discardRollbackCopy(store, sessionID, nativeRoot string, target vfs.NativeFile) error {
+	if _, pending, err := readRetirementRequest(store, sessionID); err != nil || pending {
+		return err
+	}
+	if !canonicalNativeFileStillMatches(nativeRoot, target.Path, target) {
+		return nil
+	}
+	return os.Remove(target.Path)
+}
+
+// isRollbackCopy reports whether replacing the file at path loses nothing, as
+// after a rollback that was cut off right after writing it: the session still
+// begins with all that the file holds, and may have grown since.
+func isRollbackCopy(ctx context.Context, store, nativeRoot, path string, state vfs.SessionState) (bool, error) {
+	left, err := hashStableCanonicalNativeFile(nativeRoot, path)
+	if err != nil {
+		return false, nil
+	}
+	managed, resolver, err := openManagedSession(ctx, store, state)
+	if err != nil {
+		return false, err
+	}
+	defer resolver.Close()
+	visible, err := managed.VisibleInfo()
+	if err != nil {
+		return false, err
+	}
+	if left.Bytes > visible.Size || left.Bytes == 0 && visible.Size != 0 {
+		return false, nil
+	}
+	start, err := hashManagedSessionStart(ctx, managed, left.Bytes)
+	return start.SHA256 == left.SHA256, err
+}
+
 func createCanonicalRetirementRequestWithDeletionFence(store string, sessionID string, generation uint64, route string, target vfs.NativeFile) (request retirementControl, resultErr error) {
-	deletionLock, err := storage.AcquireOperationLock(store, "session-deletions")
+	deletionLock, err := storage.AcquireOperationLockWithin(store, "session-deletions", rollbackLockWait)
 	if err != nil {
 		return retirementControl{}, fmt.Errorf("serialize retirement request with explicit deletion: %w", err)
 	}
@@ -2382,7 +2423,11 @@ func newFSRollbackCommand() *cobra.Command {
 					return errors.New("a rollback of this session is already pending; the running daemon completes it (check `fs status`), nothing needs to be redone")
 				}
 				if _, err := os.Lstat(canonicalTarget); err == nil {
-					return fmt.Errorf("a native file already exists at %s; refusing to overwrite it (if a cleanup is pending, retry in a moment)", canonicalTarget)
+					if same, err := isRollbackCopy(command.Context(), store, nativeRoot, canonicalTarget, state); err != nil {
+						return err
+					} else if !same {
+						return fmt.Errorf("a native file already exists at %s; refusing to overwrite it (if a cleanup is pending, retry in a moment)", canonicalTarget)
+					}
 				} else if !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
@@ -2467,7 +2512,7 @@ func newFSRollbackCommand() *cobra.Command {
 					}
 					retirement, err := createCanonicalRetirementRequestWithDeletionFence(store, state.SessionID, managed.State().Generation, canonicalRoute, target)
 					if err != nil {
-						return err
+						return errors.Join(err, discardRollbackCopy(store, state.SessionID, nativeRoot, target))
 					}
 					// The durable request binds the exact checkpoint. Release the
 					// initiator lease before waiting so the daemon can acquire the same
@@ -2493,7 +2538,7 @@ func newFSRollbackCommand() *cobra.Command {
 								restoreErrors = append(restoreErrors, joined)
 							}
 						}
-						deletionLock, lockErr := storage.AcquireOperationLock(store, "session-deletions")
+						deletionLock, lockErr := storage.AcquireOperationLockWithin(store, "session-deletions", rollbackLockWait)
 						if lockErr != nil {
 							return errors.Join(cause, fmt.Errorf("serialize retirement compensation with explicit deletion: %w", lockErr))
 						}
@@ -2582,6 +2627,8 @@ func newFSRollbackCommand() *cobra.Command {
 								restoreErrors = append(restoreErrors, fmt.Errorf("wait for restored managed route: %w", err))
 							} else if _, err := waitForTargetPrefix(command.Context(), freshMountedTarget, restoredVisible, recoveryWait); err != nil {
 								restoreErrors = append(restoreErrors, fmt.Errorf("verify restored managed route: %w", err))
+							} else {
+								recordRestoreError(discardRollbackCopy(store, state.SessionID, nativeRoot, target))
 							}
 						}
 						return errors.Join(append([]error{cause}, restoreErrors...)...)
@@ -3882,6 +3929,11 @@ func hashPathPrefix(path string, expectedBytes int64, expectedSHA256 string) (vf
 }
 
 func hashManagedSessionVisible(ctx context.Context, session *vfs.Session) (vfs.NativeFile, error) {
+	return hashManagedSessionStart(ctx, session, math.MaxInt64)
+}
+
+// hashManagedSessionStart hashes the first limit bytes of what a session shows.
+func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit int64) (vfs.NativeFile, error) {
 	if session == nil {
 		return vfs.NativeFile{}, errors.New("managed session is required")
 	}
@@ -3889,7 +3941,7 @@ func hashManagedSessionVisible(ctx context.Context, session *vfs.Session) (vfs.N
 	if err != nil {
 		return vfs.NativeFile{}, err
 	}
-	size := reader.Size()
+	size := min(reader.Size(), limit)
 	hasher := sha256.New()
 	buffer := make([]byte, 64<<10)
 	var offset int64
