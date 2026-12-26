@@ -2,7 +2,7 @@
 
 [English](turn-off.md) · [全部文档](README.zh-CN.md)
 
-三条命令把每个文件完整写回，会话文件夹变回普通文件夹，里面的文件一个不少。只想暂停折叠，看[设置](settings.zh-CN.md#暂停折叠)。
+Windows 上在**设置 > 应用**里卸载 CodexFold 就行，它会写回每个文件并删掉其余的一切，可以直接看[最后](#windows)。其他系统用三条命令把每个文件完整写回，会话文件夹变回普通文件夹，里面的文件一个不少。只想暂停折叠，看[设置](settings.zh-CN.md#暂停折叠)。
 
 ## 停用
 
@@ -52,9 +52,11 @@ rm -r ~/.codex/fold-store ~/.codex/fold-native
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` 和 `~/.codex/fold-native`
 
-**Windows**
+### Windows
 
-在 PowerShell 里运行：
+**用安装程序装的**：关掉 Codex，在**设置 > 应用**里找到 CodexFold，点**卸载**。它会先把每个会话完整写回，需要的空闲空间和这些会话的原始大小一样多。只要有一个写不回来，就什么都不删。然后删掉 CodexFold 加的所有东西，WinFsp 的设置和 Codex 自带的压缩都改回原样。WinFsp 本身只有在是安装程序装的、又没有别的程序在用时才会卸载。要改 WinFsp 或它的设置时，Windows 会请你授权。
+
+**不是用安装程序装的**，先按上面的步骤停用，再在 PowerShell 里运行：
 
 ```powershell
 schtasks /Delete /F /TN com.codexfold.fs

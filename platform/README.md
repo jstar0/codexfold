@@ -48,7 +48,7 @@ The archive carries the program with the mount, so nobody has to build it. The L
 
 [DESIGN.md](../DESIGN.md) says what people see. An interface shows what the service has written and changes one file. It computes nothing. All paths are inside `<Codex home>/fold-store`.
 
-Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app). It works as soon as the service writes these files and `service.DefinitionBinary` and `service.DefinitionArguments` can read its definition. To ship it on Windows, add it to the archive with `-ldflags -H=windowsgui`.
+Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app). It works as soon as the service writes these files and `service.DefinitionBinary` and `service.DefinitionArguments` can read its definition. The setup for Windows brings it along.
 
 | Shows | Read |
 |---|---|
@@ -61,10 +61,10 @@ Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app)
 
 ## What is open on Windows
 
-- The tray icon and window in the release archive.
+- A signature, so that Windows does not warn. [The steps](../docs/dev/windows.md#signing) are written down.
 - Power loss, and everyday use over a long time.
 - Windows 10, and Windows on arm64.
-- The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.
+- The Codex desktop app and the IDE extensions. So far the Codex CLI and the app server that both use are tested.
 
 ## What is open on Linux
 

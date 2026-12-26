@@ -2,7 +2,7 @@
 
 [English](troubleshooting.md) · [全部文档](README.zh-CN.md)
 
-先看服务在不在运行。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把 `codexfold` 写成 `./codexfold`。
+先看服务在不在运行，CodexFold 的窗口里也有。Windows 先运行 `cd "$env:LOCALAPPDATA\Programs\CodexFold"`，再把 `codexfold` 写成 `.\codexfold`；macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把 `codexfold` 写成 `./codexfold`。
 
 ```bash
 codexfold fs service status
@@ -21,7 +21,7 @@ codexfold fs service start --apply
 还是空的话：
 
 - **macOS**：系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
-- **Linux**：看日志 `~/.codex/fold-store/service/logs/stderr.log`。
+- **Linux 和 Windows**：看日志 `~/.codex/fold-store/service/logs/stderr.log`。
 
 ## 一直没在折
 

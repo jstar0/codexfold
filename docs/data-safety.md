@@ -24,7 +24,7 @@ The old copy goes last. First CodexFold rebuilds the whole file from what it has
 | An update fails | The old version is put back, and folded sessions stay readable |
 | CodexFold finds conflicting data | It stops, keeps both copies and tells you. It does not guess |
 
-A power cut, a restart, a full disk, an update and a removal have all been done on Linux, comparing whole files every time. [Platform status](platform-status.md) says what has been tested on each system.
+A power cut, a restart, a full disk, an update and a removal have all been done on Linux, comparing whole files every time, and all but the power cut on Windows. [Platform status](platform-status.md) says what has been tested on each system.
 
 ## You still need backups
 

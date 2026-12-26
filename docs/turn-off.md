@@ -2,7 +2,7 @@
 
 [简体中文](turn-off.zh-CN.md) · [All documentation](README.md)
 
-Three commands write every file back in full. Your session folders become ordinary folders again, with every file in them. To only pause folding, see [Settings](settings.md#pause-folding).
+On Windows, remove CodexFold under **Settings > Apps**: it writes every file back and takes everything away, and you can skip [to the end](#windows). Elsewhere, three commands write every file back in full. Your session folders become ordinary folders again, with every file in them. To only pause folding, see [Settings](settings.md#pause-folding).
 
 ## Turn it off
 
@@ -52,9 +52,11 @@ Quit CodexFold in the menu bar, then delete:
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` and `~/.codex/fold-native`
 
-**Windows**
+### Windows
 
-In PowerShell:
+**With the setup**: close Codex, then open **Settings > Apps**, choose CodexFold and **Uninstall**. It first writes every session back, for which you need as much free space as they take at their original size. If one cannot be written back, nothing is removed. Then everything CodexFold added goes, and the setting of WinFsp and Codex's own compression are as before. WinFsp itself goes only if the setup installed it and no other program uses it. Windows asks for permission if WinFsp or its setting has to be changed.
+
+**Without the setup**, turn it off as above, then run in PowerShell:
 
 ```powershell
 schtasks /Delete /F /TN com.codexfold.fs

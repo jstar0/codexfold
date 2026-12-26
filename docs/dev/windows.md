@@ -21,3 +21,24 @@ WinFsp then writes a device name into the mount point. Windows drops such a moun
 - Windows 11 runs programs without a window on slow processor cores to save power. That made opening a folded file four times slower (1.9 instead of 0.5 ms), so the threads that answer file operations ask for full speed. Folding does not, and keeps giving way.
 - Codex's folders are linked with junctions, which need no special rights.
 - Go does not report the change time of a file on Windows. `storage.Lstat` asks for it, so the caches that depend on it work as on the other systems. Any code that compares file times has to use it instead of `os.Lstat`.
+
+## The setup
+
+`scripts/build-windows-setup.sh` builds one file with the three programs and the unmodified installer of WinFsp. `cmd/codexfold-setup` unpacks them for the person who runs it and calls the ordinary commands. Only installing WinFsp, changing its setting and undoing both run with administrator rights. What was changed is written to `HKLM\SOFTWARE\CodexFold` first.
+
+The license of WinFsp allows this for open source programs that name it and its author and link to it, in the interface and in the documentation for users. Keep both when you change the setup window or [Install](../install.md#windows).
+
+## Signing
+
+Nothing is signed yet. Windows then says "Windows protected your PC", and every new version starts without a reputation. Smart App Control, where it is on, blocks such a file without a choice. [A signature helps because its reputation carries over to the next version](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), but a new certificate starts with a warning too.
+
+[SignPath Foundation](https://signpath.org/) signs open source projects for free, with a certificate in its own name. The maintainer has to apply:
+
+1. Turn on multi-factor authentication on GitHub for everyone who can push, which [its terms](https://signpath.org/terms) require.
+2. Publish a release with the unsigned setup. The project has to be released already in the form that is to be signed.
+3. Add a page about the signing policy to the documentation, with the wording from the terms, who may commit, who reviews and who approves a signature, and that CodexFold sends no data anywhere.
+4. Apply on [signpath.org](https://signpath.org/), with the repository, the license and that page.
+5. After it is accepted, connect the repository as its guide for GitHub Actions describes, and add the token it gives to the secrets of the repository.
+6. Let the release workflow sign twice: first `codexfold.exe`, `codexfold-service.exe` and `codexfold-app.exe`, then the setup built from them. `build-windows-setup.sh` takes a folder with signed programs as its last argument for this. Somebody approves every signature by hand.
+
+The paid way is [Azure Artifact Signing](https://azure.microsoft.com/pricing/details/artifact-signing/), with a certificate in the name of the maintainer.

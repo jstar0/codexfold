@@ -25,9 +25,22 @@ pre-1.0, so a minor version may contain compatibility changes.
   it at sign-in and keeps it running. Folding, formats, settings and numbers are
   those of the other systems. It is a preview: `docs/platform-status.md` lists
   what is untested.
+- One file installs CodexFold on Windows, with WinFsp, the tray icon and the
+  window. Windows asks for permission once. Opening a newer file updates it, and
+  removing it under Settings > Apps writes every session back first and takes
+  everything away. The file is not signed yet, so Windows warns about it.
 
 ### Changed
 
+- The service does almost nothing while nothing changes. With 1,000 sessions on
+  Windows it takes 0.6% of one core on average instead of about 10%. A full look
+  at every session without a visible change comes every 30 instead of 5 minutes.
+  Reading a file still checks its bytes every time.
+- After login, 3,000 folded sessions can be read after 5 to 7 seconds. Before, it
+  took 13 to 15, and 31 while originals were being removed.
+- Folding a file takes the same time however much is already folded.
+- Removing many originals after a large round of folding keeps less than one core
+  busy instead of 4 to 5, and takes a little longer.
 - Before anything has been folded, the App says when folding begins instead of
   showing that 0 KB were saved.
 - `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
@@ -37,6 +50,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- A crash at one moment of folding a file for the first time no longer stops all
+  folding and restoring until somebody removes what was left of it.
+- `fs restore-all` goes on while files still come back, instead of giving up when
+  a program writes to one of them.
 - The hour that a session has to be idle before it is folded goes on counting
   when the service starts again. With more than a few sessions it began anew at
   every login, so on a computer that is never on for much longer than an hour
