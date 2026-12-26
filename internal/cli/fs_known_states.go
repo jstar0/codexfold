@@ -56,3 +56,34 @@ func enrollmentSessionStates(ctx context.Context, store string, read func(string
 	known.states = slices.Clone(states)
 	return states, err
 }
+
+// sessionStatesRead is one reading of all sessions, with what the store looked
+// like right before it.
+type sessionStatesRead struct {
+	states []vfs.SessionState
+	issues []vfs.SessionStateIssue
+	gate   *managedReloadGate
+}
+
+func readSessionStates(store string) (sessionStatesRead, error) {
+	read := sessionStatesRead{gate: newManagedReloadGate(managedReloadLookInterval)}
+	startedAt := read.gate.now()
+	fingerprint, fingerprintErr := managedReloadFingerprintOf(store, 0)
+	var err error
+	read.states, read.issues, err = vfs.DiscoverSessionStatesDetailedReadOnly(store)
+	read.gate.finish(fingerprint, startedAt, fingerprintErr == nil && err == nil && len(read.issues) == 0)
+	return read, err
+}
+
+// again returns the same reading if the store still looks the same, and reads
+// everything once more if not. It serves once: the next pass needs its own.
+func (r *sessionStatesRead) again(store string) ([]vfs.SessionState, []vfs.SessionStateIssue, error) {
+	gate := r.gate
+	r.gate = nil
+	if gate != nil {
+		if fingerprint, err := managedReloadFingerprintOf(store, 0); err == nil && gate.skip(fingerprint) {
+			return slices.Clone(r.states), nil, nil
+		}
+	}
+	return vfs.DiscoverSessionStatesDetailedReadOnly(store)
+}

@@ -647,6 +647,19 @@ func (r *Resolver) releaseDecoder(decoder *zstd.Decoder) {
 	}
 }
 
+// Share returns another resolver of the same generation, to be closed on its
+// own. r must still be open. Opening the generation again would check its
+// folders once more for every session.
+func (r *Resolver) Share() (*Resolver, error) {
+	resolverRegistry.Lock()
+	defer resolverRegistry.Unlock()
+	if r.shared == nil || resolverRegistry.resources[r.shared.key] != r.shared || r.shared.references <= 0 {
+		return nil, errors.New("pack resolver is closed")
+	}
+	r.shared.references++
+	return resolverFromResources(r.shared), nil
+}
+
 func (r *Resolver) Close() error {
 	r.closeOnce.Do(func() {
 		r.closeErr = releaseResolverResources(r.shared)

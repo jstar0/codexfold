@@ -388,6 +388,24 @@ func missingManagedManifestIDs(store string, states []vfs.SessionState) ([]strin
 	defer root.Close()
 	manifestRoot := filepath.Join(store, "manifests")
 	missing := make([]string, 0)
+	// Almost all manifests are ordinary files in one folder, which listing it
+	// shows at once. Whatever the listing does not settle is looked at itself.
+	listed := make(map[string]map[string]bool)
+	present := func(directory, name string) bool {
+		files, known := listed[directory]
+		if !known {
+			files = make(map[string]bool)
+			if folder, err := root.Open(directory); err == nil {
+				entries, _ := folder.ReadDir(-1)
+				_ = folder.Close()
+				for _, entry := range entries {
+					files[entry.Name()] = entry.Type().IsRegular()
+				}
+			}
+			listed[directory] = files
+		}
+		return files[name]
+	}
 	for _, state := range states {
 		target := filepath.Clean(state.ManifestPath)
 		manifestRelative, err := filepath.Rel(manifestRoot, target)
@@ -397,6 +415,9 @@ func missingManagedManifestIDs(store string, states []vfs.SessionState) ([]strin
 		storeRelative, err := filepath.Rel(store, target)
 		if err != nil {
 			return nil, err
+		}
+		if present(filepath.Dir(storeRelative), filepath.Base(storeRelative)) {
+			continue
 		}
 		info, err := root.Lstat(storeRelative)
 		if errors.Is(err, os.ErrNotExist) {
