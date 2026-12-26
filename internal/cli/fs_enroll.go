@@ -37,7 +37,6 @@ type enrollmentFlags struct {
 	jsonOutput         bool
 	statusPaths        []string
 	reclaimWorkers     int
-	backgroundIdle     func() bool
 }
 
 type enrollmentApplyHooks struct {
@@ -221,9 +220,6 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		return FSEnrollmentApplyResult{}, errors.New("reclaim workers must be between 0 and 16")
 	}
 	ctx = context.WithValue(ctx, nativeRetirementWorkersKey{}, flags.reclaimWorkers)
-	if flags.backgroundIdle != nil {
-		ctx = context.WithValue(ctx, nativeRetirementIdleKey{}, flags.backgroundIdle)
-	}
 	home, err := codex.ResolveHome(flags.codexHome)
 	if err != nil {
 		return FSEnrollmentApplyResult{}, err
@@ -1135,8 +1131,8 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 			return result, errors.Join(append(maintenanceErrors, err)...)
 		}
 		args := []string{"pack", "retire-loose", "--codex-home", home, "--store", store, "--apply"}
-		if idle, ok := ctx.Value(nativeRetirementIdleKey{}).(func() bool); ok && !idle() {
-			args = append(args, "--workers", "1")
+		if isBackgroundWork(ctx) {
+			args = append(args, "--workers", "1", "--paced")
 		}
 		retireErr := runEnrollmentCommand(ctx, args)
 		if retireErr != nil {
