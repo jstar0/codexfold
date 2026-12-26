@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1447,6 +1448,16 @@ func TestSessionDeletionPhysicalPurgeRejectsNoncanonicalNativeSnapshot(t *testin
 
 func sessionDeletionFixture(t *testing.T) (string, *Session, SessionDeletion) {
 	t.Helper()
+	root, session := deletableSessionFixture(t)
+	tombstone, err := PublishSessionDeletion(root, session.State(), "/sessions/2026/07/25/session.jsonl")
+	if err != nil {
+		t.Fatalf("PublishSessionDeletion: %v", err)
+	}
+	return root, session, tombstone
+}
+
+func deletableSessionFixture(t *testing.T) (string, *Session) {
+	t.Helper()
 	root := t.TempDir()
 	manifest, reader, _ := sessionFixture(t, root)
 	hiddenSnapshot := filepath.Join(root, "fs", "snapshots", manifest.Session.ID, "native.jsonl")
@@ -1466,11 +1477,7 @@ func sessionDeletionFixture(t *testing.T) (string, *Session, SessionDeletion) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tombstone, err := PublishSessionDeletion(root, session.State(), "/sessions/2026/07/25/session.jsonl")
-	if err != nil {
-		t.Fatalf("PublishSessionDeletion: %v", err)
-	}
-	return root, session, tombstone
+	return root, session
 }
 
 func stageSessionDeletionQuarantine(t *testing.T, tombstone SessionDeletion) {
@@ -1526,4 +1533,23 @@ func assertSessionDeletionPurged(t *testing.T, root string, tombstone SessionDel
 	if _, err := LoadSessionDeletion(root, tombstone.SessionID); err != nil {
 		t.Fatalf("durable deletion tombstone disappeared after purge: %v", err)
 	}
+}
+
+// A file that was renamed just before it was deleted has records that name the
+// place it was at before. They must not keep its data on the disk for good.
+func TestSessionDeletionPurgesAFileThatWasRenamedBefore(t *testing.T) {
+	root, session := deletableSessionFixture(t)
+	state := session.State()
+	record := fmt.Sprintf("{\"generation\":%d,\"route\":\"/sessions/2026/01/02/before.jsonl\"}\n", state.Generation)
+	if err := os.WriteFile(filepath.Join(root, "fs", "sessions", state.SessionID, "mounted.json"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tombstone, err := PublishSessionDeletion(root, state, "/archived_sessions/after.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed, err := AdvanceSessionDeletion(root, tombstone); err != nil || !completed {
+		t.Fatalf("completed=%t err=%v", completed, err)
+	}
+	assertSessionDeletionPurged(t, root, tombstone)
 }

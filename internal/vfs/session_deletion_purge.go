@@ -572,8 +572,10 @@ func validateDeletionMountAcknowledgement(path string, tombstone SessionDeletion
 	if err := decodeStrictJSON(data, &acknowledgement); err != nil {
 		return err
 	}
-	if acknowledgement.Route != tombstone.Route {
-		return errors.New("mount acknowledgement does not match the deleted session route")
+	// The file may have been renamed since. The digest in the tombstone is what
+	// ties this record to the session.
+	if _, err := cleanSessionDeletionRoute(acknowledgement.Route); err != nil {
+		return fmt.Errorf("mount acknowledgement route: %w", err)
 	}
 	for _, checkpoint := range chain.lineage {
 		if checkpoint.State.Generation == acknowledgement.Generation {
@@ -602,7 +604,8 @@ func validateDeletionRetirementControl(path string, tombstone SessionDeletion, c
 	}
 	token, tokenErr := hex.DecodeString(control.Token)
 	checkpoint, exists := chain.lineage[control.CheckpointSHA256]
-	if tokenErr != nil || len(token) != 16 || control.Generation == 0 || !validStateSHA256(control.StateSHA256) || control.CheckpointSequence == 0 || !validStateSHA256(control.CheckpointSHA256) || control.Route != tombstone.Route || control.Bytes < 0 || !validStateSHA256(control.SHA256) || !exists || checkpoint.State.Generation != control.Generation || checkpoint.Sequence != control.CheckpointSequence || checkpoint.StateSHA256 != control.StateSHA256 {
+	_, routeErr := cleanSessionDeletionRoute(control.Route)
+	if tokenErr != nil || len(token) != 16 || control.Generation == 0 || !validStateSHA256(control.StateSHA256) || control.CheckpointSequence == 0 || !validStateSHA256(control.CheckpointSHA256) || routeErr != nil || control.Bytes < 0 || !validStateSHA256(control.SHA256) || !exists || checkpoint.State.Generation != control.Generation || checkpoint.Sequence != control.CheckpointSequence || checkpoint.StateSHA256 != control.StateSHA256 {
 		return errors.New("retirement control is not bound to the deleted session checkpoint lineage")
 	}
 	if filepath.Base(path) == "retire.request.json" && control.Error != "" {
