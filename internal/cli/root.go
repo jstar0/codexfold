@@ -34,6 +34,8 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(newGCCommand())
 	root.AddCommand(newPackCommand())
 	root.AddCommand(newFSCommand())
+	root.AddCommand(newCodexCompressionCommand())
+	root.AddCommand(newSetupCommand())
 	return root
 }
 

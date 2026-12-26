@@ -8,6 +8,13 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- `codexfold setup start --apply` sets CodexFold up in one step: it checks what is
+  missing, installs the service and takes over the session folders. If something
+  goes wrong, it undoes what it did. `setup status` and `setup count` say what is
+  missing and how much space your sessions take.
+- Codex's own compression can be turned off with `codexfold codex-compression off`,
+  because the two together take up more space than CodexFold alone. Turning
+  CodexFold off puts the setting back.
 - What is written to a folded session is folded too. Until now it stayed as it
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
@@ -22,6 +29,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- An installation that was killed halfway no longer leaves a hidden copy of the
+  program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an
   input/output error. The file is gone at once, and its data is removed when the
   background work is done.

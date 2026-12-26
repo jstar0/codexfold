@@ -34,3 +34,5 @@ func reapIdleCodexFoldFSKitModuleProcesses(context.Context, string, []int) error
 func requireLaunchableServiceBinary(context.Context, string, string) error {
 	return nil
 }
+
+func fsKitExtensionIsMissing(context.Context, string) bool { return false }
