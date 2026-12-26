@@ -6,6 +6,13 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Added
+
+- What is written to a folded session is folded too. Until now it stayed as it
+  was for good, and a session changed further up stayed a whole ordinary file.
+  Once at least 1 MB and a sixteenth of the file is new and the session has been
+  idle for the usual time, the file is folded again.
+
 ### Fixed
 
 - Deleting a session while CodexFold is folding no longer fails with an
@@ -15,6 +22,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   such file" if the background work runs at that very moment.
 - The data of a session that was renamed or archived just before it was deleted
   is removed from the disk. It used to stay there for good.
+- After each round of folding, the number of folded sessions is no longer shown
+  as the number that this round has folded.
+- A session whose folding was given up on a full disk is folded once there is
+  room again, not only after the next start of the service.
 
 ## [0.6.0-beta.2] - 2026-12-26
 

@@ -309,8 +309,11 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 			continue
 		}
 		info, err := os.Lstat(candidate.Native)
-		if err != nil || mountfs.NativeFileIdentity(info) != candidate.Identity ||
-			info.Size() != decision.Fingerprint.Size || info.ModTime().UnixNano() != decision.Fingerprint.ModTimeUnixNano {
+		changed := err != nil || mountfs.NativeFileIdentity(info) != candidate.Identity
+		if !changed && !candidate.Again {
+			changed = info.Size() != decision.Fingerprint.Size || info.ModTime().UnixNano() != decision.Fingerprint.ModTimeUnixNano
+		}
+		if changed {
 			// Changed since it was planned; a later cycle observes it again.
 			continue
 		}
@@ -339,6 +342,9 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		}
 		decision.SessionID = id
 		folded = append(folded, decision)
+		if candidate.Again {
+			result.Apply.Again++
+		}
 		operationDone++
 		hooks.reportProgress(operationDone, operationTotal)
 	}
@@ -555,7 +561,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		progress = applyEnrollmentControl(progress, flags, control)
 		progress.WaitingCount = enrollmentRemainingWaiting(result)
 		progress.WaitingKnown = true
-		progress.ManagedCount = enrollmentManagedCount(cycleFlags, result)
+		progress.ManagedCount = enrollmentManagedCount(cycleFlags)
 		if progress.CycleTotal > 0 && err == nil && !result.Maintenance.ReclaimDeferred {
 			progress.CycleDone = progress.CycleTotal
 		}
@@ -601,7 +607,7 @@ func enrollmentFailureKind(err error) string {
 // The plan describes the start of the cycle; successfully migrated sessions
 // must not remain in the displayed queue until the next scheduled scan.
 func enrollmentRemainingWaiting(result FSEnrollmentApplyResult) int {
-	return max(0, enroll.WaitingCount(result.Plan)-result.Apply.Applied)
+	return max(0, enroll.WaitingCount(result.Plan)-(result.Apply.Applied-result.Apply.Again))
 }
 
 func resolveEnrollmentControl(flags enrollmentFlags, flagInterval time.Duration) enroll.Control {
@@ -695,7 +701,7 @@ func newEnrollmentProgress(flags enrollmentFlags, control enroll.Control, phase 
 		StableFor:    control.StableFor,
 		ArchivedOnly: control.ArchivedOnly,
 		Phase:        phase,
-		ManagedCount: enrollmentManagedCount(flags, FSEnrollmentApplyResult{}),
+		ManagedCount: enrollmentManagedCount(flags),
 	}
 	if store := enrollmentStorePath(flags); store != "" {
 		progress.StorePath = store
@@ -738,24 +744,7 @@ func enrollmentStorePath(flags enrollmentFlags) string {
 	return resolveFoldStore(home, flags.storeDir)
 }
 
-func enrollmentManagedCount(flags enrollmentFlags, result FSEnrollmentApplyResult) int {
-	if result.Apply.Applied > 0 || len(result.Plan.Decisions) > 0 {
-		count := 0
-		for _, decision := range result.Plan.Decisions {
-			for _, reason := range decision.Reasons {
-				if reason == enroll.ReasonAlreadyManaged {
-					count++
-					break
-				}
-			}
-		}
-		if result.Apply.Applied > 0 {
-			return count + result.Apply.Applied
-		}
-		if count > 0 {
-			return count
-		}
-	}
+func enrollmentManagedCount(flags enrollmentFlags) int {
 	store := enrollmentStorePath(flags)
 	if store == "" {
 		return 0
@@ -764,7 +753,23 @@ func enrollmentManagedCount(flags enrollmentFlags, result FSEnrollmentApplyResul
 	if err != nil {
 		return 0
 	}
-	return len(states)
+	return countFolded(store, states)
+}
+
+// countFolded counts the files people see folded. One that was replaced or
+// folded again also has its old state for a while, under no name.
+func countFolded(store string, states []vfs.SessionState) int {
+	routes, err := mountfs.ManagedNamespaceRoutes(store)
+	if err != nil {
+		return len(states)
+	}
+	count := 0
+	for _, state := range states {
+		if route, named := routes[state.SessionID]; !named || route != "" {
+			count++
+		}
+	}
+	return count
 }
 
 func publishEnrollmentProgress(flags enrollmentFlags, progress enroll.Progress) {
@@ -871,7 +876,12 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	if err != nil {
 		return enroll.Plan{}, "", fmt.Errorf("probe native session writers: %w", err)
 	}
-	managed := make(map[string]struct{})
+	again := make(map[string]struct{})
+	for key, candidate := range candidates {
+		if candidate.Again {
+			again[key] = struct{}{}
+		}
+	}
 	observations, err := enroll.LoadObservations(enrollmentObservationPath(store))
 	if err != nil {
 		return enroll.Plan{}, "", err
@@ -893,7 +903,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 		batchSize = enroll.AutoBatchSize(enroll.LoadTuning(enrollmentTuningPath(store)), enroll.DefaultAutoBatchLimits)
 	}
 	input := enroll.Input{
-		Sessions: sessions, Managed: managed, Previous: observations, Now: now,
+		Sessions: sessions, Again: again, Previous: observations, Now: now,
 		Policy: enroll.Policy{StableFor: flags.stableFor, BatchSize: batchSize, ArchivedOnly: flags.archivedOnly},
 		Gates: enroll.Gates{
 			DoctorHealthy: true, MountHealthy: mountHealthy,
@@ -1041,9 +1051,10 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 			total++
 		}
 	}
+	managed := countFolded(store, states)
 	report := func() {
 		if progress != nil {
-			progress(done, total, len(states))
+			progress(done, total, managed)
 		}
 	}
 	report()

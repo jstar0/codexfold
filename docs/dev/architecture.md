@@ -101,7 +101,13 @@ A folded file is an immutable base (a manifest over packed pieces), followed by 
 | Extended attributes, times, mode | Kept as on an ordinary file |
 | Full disk | The write fails with `ENOSPC`, and what was half written is taken back |
 
-Content added after folding is not folded a second time by itself. `fs compact` does it for one file.
+## Folding again
+
+What was written to a folded file is folded with the rest of it once it is worth it: a whole writable copy of 1 MB or more, or added content of at least 1 MB and a sixteenth of the file. The usual idle time applies.
+
+CodexFold treats the file as a new one that replaces the old, as when a program renames another file over it. The present content is folded under a new id, compared with what the old id still reads as, and in one write of `fs/namespace.json` the new id takes the name. If anybody has opened or changed the file by then, the attempt is dropped and the file stays as it was. The old id goes through the ordinary deletion, whose record (some 16 KB) names a path that nobody uses, so it can never hide the file. A writable copy is only linked, not copied, and is kept until a pack is proven to hold the new content. Added content needs room for the whole file for that long.
+
+Changing the old id in place was rejected: its manifest and its data would both have to change while readers use them, and restoring needs the first manifest where it was.
 
 ## After a crash
 
