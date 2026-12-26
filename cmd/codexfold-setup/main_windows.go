@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/jstar0/codexfold/internal/desktop"
@@ -140,9 +141,16 @@ func converse(s *setup.Setup, removing bool, logPath string) error {
 // person has to do something.
 type silent struct{}
 
-func (silent) Busy(text string)                  { fmt.Println(text) }
-func (silent) Ask(setup.Page) bool               { return false }
-func (silent) Wait(setup.Page, func() bool) bool { return false }
+func (silent) Busy(text string)    { fmt.Println(text) }
+func (silent) Ask(setup.Page) bool { return false }
+func (silent) Wait(page setup.Page, done func() bool) bool {
+	for end := time.Now().Add(page.Patience); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if done() {
+			return true
+		}
+	}
+	return false
+}
 
 // startedAsAdministrator reports that Windows gave this process more rights than
 // the person's other programs have. What it installs would belong to those.
