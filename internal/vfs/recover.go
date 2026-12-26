@@ -200,6 +200,43 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 	return nil
 }
 
+// nothingToRecover reports, from reading alone, that recovery would find
+// nothing to do: no operation was cut off, the published state is the one that was opened, its checkpoint belongs
+// to it, and the file with its changes is the one the checkpoint recorded.
+// Almost every session is like this when the service starts, and taking the
+// writer's lock for each is most of what opening them costs.
+func (s *Session) nothingToRecover() bool {
+	if records, err := readJournal(s.directory); err != nil || len(records) != 0 {
+		return false
+	}
+	// A deletion or a retirement that is under way keeps the checkpoint it
+	// started from. Recovery knows how to go around that.
+	storeRoot := filepath.Dir(filepath.Dir(filepath.Dir(s.directory)))
+	for _, path := range []string{SessionDeletionPath(storeRoot, s.state.SessionID), filepath.Join(s.directory, "retire.request.json")} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	state, data, err := readSessionState(s.statePath)
+	if err != nil || state != s.state {
+		return false
+	}
+	chain, err := loadCatalogStateCheckpoint(s.directory, state.SessionID)
+	if err != nil {
+		return false
+	}
+	stateSHA256 := digestStateBytes(data)
+	if chain.catalog.StateSHA256 != stateSHA256 || chain.checkpoint.State != state {
+		return false
+	}
+	var active *sessionStateFileIdentity
+	if recorded, unchanged := activeFileUnchangedSinceCheckpoint(s.directory, state, chain); unchanged {
+		active = &recorded
+	}
+	refreshed, err := buildRefreshedStateCheckpoint(state, stateSHA256, chain.checkpoint.PreviousCheckpointSHA256, chain.catalog.Sequence+1, s.directory, chain.checkpoint, active)
+	return err == nil && sameStateCheckpointArtifacts(refreshed, chain.checkpoint)
+}
+
 func (s *Session) loadJournalReplayState(writerLeaseHeld bool) (SessionState, error) {
 	if !writerLeaseHeld {
 		return LoadSessionState(s.statePath)

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/jstar0/codexfold/internal/replacefile"
 )
@@ -197,6 +199,10 @@ func DiscoverSessionStatesDetailedReadOnly(root string) ([]SessionState, []Sessi
 	return discoverSessionStatesDetailed(root, InspectSessionState)
 }
 
+// discoveryWorkers is how many sessions are read at once. More of them wait for
+// each other in the file system: twice the processor time, and no sooner done.
+const discoveryWorkers = 4
+
 func discoverSessionStatesDetailed(root string, load func(string) (SessionState, error)) ([]SessionState, []SessionStateIssue, error) {
 	root = filepath.Clean(root)
 	storeRoot, err := os.OpenRoot(root)
@@ -234,75 +240,72 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 	if err != nil {
 		return nil, nil, fmt.Errorf("read managed session states: %w", err)
 	}
-	states := make([]SessionState, 0, len(entries))
-	issues := make([]SessionStateIssue, 0)
-	for _, entry := range entries {
+	// Reading a session takes a few file operations, and at the start of the
+	// service everybody waits for all of them. Each entry is looked at on its
+	// own, so they are read side by side and kept in the order of the directory.
+	found := make([]SessionState, len(entries))
+	problems := make([]*SessionStateIssue, len(entries))
+	inspect := func(entry os.DirEntry) (SessionState, *SessionStateIssue) {
 		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
 			// An initial publication's lock file stays after the publication;
 			// it is never session state.
-			continue
+			return SessionState{}, nil
 		}
 		entryRelative := entry.Name()
 		entryInfo, entryErr := sessionsRoot.Lstat(entryRelative)
 		if entryErr != nil {
 			if errors.Is(entryErr, os.ErrNotExist) && strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
-				continue
+				return SessionState{}, nil
 			}
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: filepath.Join(directory, entry.Name()), Kind: SessionStateIssueInvalidState,
 				Err: fmt.Errorf("inspect managed session entry: %w", entryErr),
-			})
-			continue
+			}
 		}
 		if !entry.IsDir() {
 			if safeSessionID(entry.Name()) && !strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
-				issues = append(issues, SessionStateIssue{
+				return SessionState{}, &SessionStateIssue{
 					SessionID: entry.Name(), Path: filepath.Join(directory, entry.Name()), Kind: SessionStateIssueInvalidState,
 					Err: errors.New("managed session entry is not a directory"),
-				})
+				}
 			}
-			continue
+			return SessionState{}, nil
 		}
 		entryPath := filepath.Join(directory, entry.Name())
 		if entryInfo.Mode()&os.ModeSymlink != 0 || !entryInfo.IsDir() {
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: entryPath, Kind: SessionStateIssueInvalidState,
 				Err: errors.New("managed session entry is not a real directory"),
-			})
-			continue
+			}
 		}
 		if sessionID, ok := initialSessionStagingID(entry.Name()); ok {
 			if initialSessionPublicationActive(directory, sessionID) {
-				continue
+				return SessionState{}, nil
 			}
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: sessionID, Path: entryPath, Kind: SessionStateIssueStaging,
 				Err: errors.New("initial session publication did not complete"),
-			})
-			continue
+			}
 		}
 		statePath := filepath.Join(entryPath, "state.json")
 		stateInfo, stateInfoErr := sessionsRoot.Lstat(filepath.Join(entryRelative, "state.json"))
 		if errors.Is(stateInfoErr, os.ErrNotExist) {
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: statePath, Kind: SessionStateIssueMissingState,
 				Err: fmt.Errorf("load managed session %s: %w", entry.Name(), stateInfoErr),
-			})
-			continue
+			}
 		}
 		if stateInfoErr != nil {
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: statePath, Kind: SessionStateIssueInvalidState,
 				Err: fmt.Errorf("inspect managed session state %s: %w", entry.Name(), stateInfoErr),
-			})
-			continue
+			}
 		}
 		if stateInfo.Mode()&os.ModeSymlink != 0 || !stateInfo.Mode().IsRegular() {
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: statePath, Kind: SessionStateIssueInvalidState,
 				Err: errors.New("managed session state is not a regular file"),
-			})
-			continue
+			}
 		}
 		state, err := load(statePath)
 		if err != nil {
@@ -310,13 +313,31 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 			if errors.Is(err, os.ErrNotExist) {
 				kind = SessionStateIssueMissingState
 			}
-			issues = append(issues, SessionStateIssue{
+			return SessionState{}, &SessionStateIssue{
 				SessionID: entry.Name(), Path: statePath, Kind: kind,
 				Err: fmt.Errorf("load managed session %s: %w", entry.Name(), err),
-			})
-			continue
+			}
 		}
-		states = append(states, state)
+		return state, nil
+	}
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(len(entries), discoveryWorkers) {
+		group.Go(func() {
+			for index := int(next.Add(1)) - 1; index < len(entries); index = int(next.Add(1)) - 1 {
+				found[index], problems[index] = inspect(entries[index])
+			}
+		})
+	}
+	group.Wait()
+	states := make([]SessionState, 0, len(entries))
+	issues := make([]SessionStateIssue, 0)
+	for index := range entries {
+		if problems[index] != nil {
+			issues = append(issues, *problems[index])
+		} else if found[index].SessionID != "" {
+			states = append(states, found[index])
+		}
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].SessionID < states[j].SessionID })
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Path < issues[j].Path })

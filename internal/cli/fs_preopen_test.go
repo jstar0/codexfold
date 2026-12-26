@@ -29,10 +29,13 @@ func TestPrepareManagedOpensRunsIndependentSessionsConcurrently(t *testing.T) {
 	}
 	prepared := prepareManagedOpens(context.Background(), states, func(state vfs.SessionState) bool {
 		return state.SessionID != "session-00"
-	}, open, 4)
+	}, open, func(id string) mountAcknowledgement { return mountAcknowledgement{Generation: 1, Route: id} }, 4)
 	defer closePreparedManagedOpens(prepared)
 	if peak.Load() < 2 || peak.Load() > 4 || opened.Load() != 23 {
 		t.Fatalf("peak=%d opened=%d", peak.Load(), opened.Load())
+	}
+	if prepared[0].written != (mountAcknowledgement{}) || prepared[1].written.Route != "session-01" {
+		t.Fatalf("written = %+v, %+v", prepared[0].written, prepared[1].written)
 	}
 	if _, _, err := prepared[0].take(states[0], open); err == nil {
 		t.Fatal("unprepared session did not use the fallback opener")

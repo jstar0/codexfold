@@ -1491,17 +1491,28 @@ func writeMountAcknowledgement(store string, sessionID string, generation uint64
 	path := filepath.Join(directory, "mounted.json")
 	// Acknowledgements are durable once published. A daemon restart must not
 	// fsync thousands of identical records before it can serve the mount.
-	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 4096 {
-		if data, err := replacefile.Read(path); err == nil {
-			var current mountAcknowledgement
-			if json.Unmarshal(data, &current) == nil && current.Generation == generation && current.Route == route {
-				return nil
-			}
-		}
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return writeSessionControlFile(directory, "mounted.json", mountAcknowledgement{Generation: generation, Route: route})
+	written := mountAcknowledgement{Generation: generation, Route: route}
+	if writtenMountAcknowledgement(store, sessionID) == written {
+		return nil
+	}
+	return writeSessionControlFile(directory, "mounted.json", written)
+}
+
+// writtenMountAcknowledgement returns what is written down for a session, or
+// nothing when that is missing or cannot be used.
+func writtenMountAcknowledgement(store string, sessionID string) mountAcknowledgement {
+	path := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID, "mounted.json")
+	var written mountAcknowledgement
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return mountAcknowledgement{}
+	}
+	if data, err := replacefile.Read(path); err != nil || json.Unmarshal(data, &written) != nil {
+		return mountAcknowledgement{}
+	}
+	return written
 }
 
 func writeSessionControlFile(directory string, name string, value any) error {
