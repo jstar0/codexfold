@@ -21,6 +21,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
   idle for the usual time, the file is folded again.
+- The mount works on Windows 11 with WinFsp. A task in the Task Scheduler starts
+  it at sign-in and keeps it running. Folding, formats, settings and numbers are
+  those of the other systems. It is a preview: `docs/platform-status.md` lists
+  what is untested.
 
 ### Changed
 

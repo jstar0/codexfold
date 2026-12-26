@@ -1,17 +1,17 @@
 # What is ready for your platform
 
-Everything CodexFold decides is shared code: folding, writing, recovery, numbers and commands already work and are tested. A platform connects that code to one system. The six parts below are what macOS and Linux needed; for Windows the empty places are ready to fill in.
+Everything CodexFold decides is shared code: folding, writing, recovery, numbers and commands already work and are tested. A platform connects that code to one system. The six parts below are what macOS, Linux and Windows needed.
 
 This is a head start, not a plan. If you have a better way or another order, take it. What counts is in [AGENTS.md](../AGENTS.md).
 
 | Part | macOS | Linux | Windows |
 |---|---|---|---|
-| 1. Mount | done | done | to write: [`host_windows.go`](../internal/mountfs/host_windows.go), [`mount_probe_windows.go`](../internal/service/mount_probe_windows.go) |
-| 2. System calls | done | done | to write: the four listed below |
-| 3. Service | done | done | to write: [`windows.go`](../internal/service/windows.go) |
-| 4. Install test | on the maintainer's Mac | done | to write: [`windows.sh`](../scripts/test-install/windows.sh) |
-| 5. Release archive | the App, built from source | done | to write: the mount build in [`.goreleaser.yaml`](../.goreleaser.yaml) |
-| 6. Interface | done | done: [`cmd/codexfold-app`](../cmd/codexfold-app) | the same program, ready; it needs the service of part 3 |
+| 1. Mount | done | done | done |
+| 2. System calls | done | done | done |
+| 3. Service | done | done | done |
+| 4. Install test | on the maintainer's Mac | done | done |
+| 5. Release archive | the App, built from source | done | done |
+| 6. Interface | done | done: [`cmd/codexfold-app`](../cmd/codexfold-app) | the same program, not in the archive yet |
 
 A part that is not written fails with a clear message instead of guessing.
 
@@ -30,7 +30,7 @@ Folding needs these to be exact. Until a system has its own version, they refuse
 - Which files someone is writing to: `detectEnrollmentWriters` in [`internal/cli`](../internal/cli/fs_enroll_writer_linux.go).
 - Renaming without ever replacing: `sessionDeletionRenameNoReplace` in [`internal/vfs`](../internal/vfs/session_deletion_rename_linux.go).
 - Proving that a file is still the same file: `sessionDeletionObjectFromFile` in [`internal/vfs`](../internal/vfs/session_deletion_object_linux.go).
-- Linking Codex's folders to the mount: [`internal/sessionns`](../internal/sessionns/activation.go) uses symbolic links, which Windows allows only with special rights.
+- Linking Codex's folders to the mount: [`internal/sessionns`](../internal/sessionns/activation.go) uses symbolic links. Windows allows those only with special rights, so there it uses junctions.
 
 ## 3. Service
 
@@ -39,8 +39,6 @@ Implement `Format` and `Adapter` from [`platform.go`](../internal/service/platfo
 ## 4. Install test
 
 [`scripts/test-install.sh`](../scripts/test-install.sh) installs, folds, writes, kills the service and uninstalls, and compares whole files after each step. Given Codex as a second argument, it also uses the real Codex the whole way and checks that it remembers everything; no account is needed. It is the same on every system. Write the few functions in `scripts/test-install/<system>.sh`; CI already calls it and runs it in full once there is a service.
-
-On Windows, also take `mountfs`, `service` and `vfs` off the list of packages that [CI](../.github/workflows/ci.yml) leaves out.
 
 ## 5. Release archive
 
@@ -60,6 +58,13 @@ Linux and Windows share one program, [`cmd/codexfold-app`](../cmd/codexfold-app)
 | What folding is doing | `enrollment/status.json` |
 | Whether everything works | `codexfold fs service status --json` |
 | The settings, and the only file it writes | `enrollment/policy.json` |
+
+## What is open on Windows
+
+- The tray icon and window in the release archive.
+- Power loss, and everyday use over a long time.
+- Windows 10, and Windows on arm64.
+- The Codex desktop app and the IDE extensions. So far only the Codex CLI is tested.
 
 ## What is open on Linux
 

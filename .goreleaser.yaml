@@ -8,7 +8,7 @@ before:
 
 builds:
   # The mount on macOS is the signed App, which scripts/build-macos.sh builds.
-  # Windows has no mount.
+  # WinFsp is loaded when a mount starts, so the one for Windows needs no cgo.
   - id: commands
     main: ./cmd/codexfold
     binary: codexfold
@@ -20,6 +20,18 @@ builds:
       - -trimpath
     ldflags: &ldflags
       - -s -w -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
+
+  # Keeps the mount running on Windows. It opens no window.
+  - id: windows-service
+    main: ./cmd/codexfold-service
+    binary: codexfold-service
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags: *flags
+    ldflags:
+      - -s -w -H=windowsgui
 
   # Only the bundled zstd needs a C compiler. The mount is written in Go.
   - id: linux
@@ -49,7 +61,7 @@ builds:
 
 archives:
   - id: codexfold
-    # Only the Linux archive has codexfold-app until Windows has a mount.
+    # Linux gets codexfold-app, and Windows codexfold-service.
     allow_different_binary_count: true
     formats: [tar.gz]
     format_overrides:

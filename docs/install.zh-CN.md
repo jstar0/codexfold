@@ -66,11 +66,35 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 ## Windows
 
-Codex 还不能直接读折好的会话，现在只有[命令行](command-line.zh-CN.md)可用。用 v0.5.0-beta.1 或更早的版本挂载过会话文件夹的话，先按[旧版说明](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)用旧版变回普通文件夹，再装新版。
+在 Windows 11 的 NTFS 磁盘上测过。需要 [WinFsp](https://winfsp.dev/rel/) 2.1 或更新的版本（挂载用的驱动），还要打开它的一项设置。这两步各需要一次管理员权限，CodexFold 平时运行不需要。
+
+用 v0.5.0-beta.1 或更早的版本挂载过会话文件夹的话，先按[旧版说明](https://github.com/jstar0/codexfold/blob/v0.5.0-beta.1/docs/windows-preview.md)用旧版变回普通文件夹，再装新版。
+
+1. 安装 WinFsp。
+
+2. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Windows 压缩包，把 `codexfold.exe` 和 `codexfold-service.exe` 一起放进一个固定的、已加入 `PATH` 的文件夹。
+
+3. 关掉 Codex，然后运行：
+
+   ```powershell
+   codexfold fs service install --apply --canonical-namespace
+   codexfold fs namespace activate --apply
+   ```
+
+   第一条命令会改 WinFsp 的一项设置 `MountUseMountmgrFromFSD`，这时 Windows 会请你授权。它让 WinFsp 可以替非管理员用户向 Windows 登记挂载。没有登记，Windows 就没法告诉 Codex 会话文件的真实路径，Codex 会拒绝继续这段会话。这项设置对电脑上所有用 WinFsp 的程序都有效，WinFsp 默认是关着的。停用 CodexFold 时会改回原样；本来就开着的话，CodexFold 不会动它。
+
+现在就能重新打开 Codex。服务随登录启动。
+
+也可以自己编译：
+
+```powershell
+go install github.com/jstar0/codexfold/cmd/codexfold@main
+go install -ldflags=-H=windowsgui github.com/jstar0/codexfold/cmd/codexfold-service@main
+```
 
 ## 看看装好没有
 
-Linux 和 macOS 上运行：
+运行：
 
 ```bash
 codexfold fs service status
@@ -84,17 +108,19 @@ codexfold fs service status
 
 - **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，用新的替换 `~/.local/bin/codexfold-app`，再运行 `codexfold-app install`。
 - **macOS**：在源码文件夹里运行 `git pull && ./scripts/build-macos.sh`，再运行它打印的安装命令。
+- **Windows**：把新版解压到另一个文件夹，在那里运行 `.\codexfold.exe fs service update-binary .\codexfold.exe --apply`。它会把 `codexfold-service.exe` 一起换掉，所以两个程序要放在一起。
 
 ## 它往系统里加了什么
 
-| | Linux | macOS |
-|---|---|---|
-| 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` |
-| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 |
-| 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 |
-| Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 |
-| 折好的内容 | `~/.codex/fold-store` | 同左 |
-| 还没折的文件 | `~/.codex/fold-native` | 同左 |
-| 挂载点 | `~/.codex/fold-fs` | 同左 |
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` | 你放的 `codexfold.exe` 和 `codexfold-service.exe` |
+| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs`，以及 `%USERPROFILE%\.codexfold` |
+| 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 | 还没有 |
+| Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 | 同左 |
+| 折好的内容 | `~/.codex/fold-store` | 同左 | 同左 |
+| 还没折的文件 | `~/.codex/fold-native` | 同左 | 同左 |
+| 挂载点 | `~/.codex/fold-fs` | 同左 | 同左 |
+| 系统设置 | 没有 | 没有 | WinFsp 的 `MountUseMountmgrFromFSD`（原来关着才改），以及记着原值的 `HKLM\SOFTWARE\CodexFold` |
 
-CodexFold 以你自己的身份运行，不需要管理员权限。上面的 `sudo` 只用来装系统软件包，或者让服务在你退出登录后继续运行。想撤掉这一切，看[停用和删除](turn-off.zh-CN.md)。
+CodexFold 以你自己的身份运行，不需要管理员权限；Windows 上只有 WinFsp 和它的设置需要。上面的 `sudo` 只用来装系统软件包，或者让服务在你退出登录后继续运行。想撤掉这一切，看[停用和删除](turn-off.zh-CN.md)。
