@@ -18,6 +18,8 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "$build_dir/codexfold-window
 CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -o "$build_dir/codexfold-windows-arm64.exe" ./cmd/codexfold
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$build_dir/codexfold-app-linux-amd64" ./cmd/codexfold-app
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$build_dir/codexfold-app-windows-amd64.exe" ./cmd/codexfold-app
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$build_dir/codexfold-service-windows-amd64.exe" ./cmd/codexfold-service
+CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags=-H=windowsgui -o "$build_dir/codexfold-service-windows-arm64.exe" ./cmd/codexfold-service
 CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o "$build_dir/codexfold-darwin-amd64" ./cmd/codexfold
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o "$build_dir/codexfold-darwin-arm64" ./cmd/codexfold
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$build_dir/codexfold-testfs-linux.test" ./internal/testfs

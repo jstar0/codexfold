@@ -120,7 +120,19 @@ func newFSServiceCommand() *cobra.Command {
 	command.AddCommand(newFSServiceUpdateBinaryCommand())
 	addLiveDaemonUpdateCommand(command)
 	command.AddCommand(newFSServiceUpdatePreflightCommand())
+	command.AddCommand(newFSServiceWinFspSettingCommand())
 	return command
+}
+
+// newFSServiceWinFspSettingCommand is what Windows runs as administrator while
+// CodexFold is installed or turned off.
+func newFSServiceWinFspSettingCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "winfsp-setting <allow|restore>", Hidden: true, ValidArgs: []string{"allow", "restore"},
+		Short: "Let WinFsp register mounts, or put its setting back as it was",
+		Args:  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		RunE:  func(_ *cobra.Command, args []string) error { return service.ChangeWinFspSetting(args[0] == "allow") },
+	}
 }
 
 func newFSServiceUpdateBinaryCommand() *cobra.Command {
@@ -438,6 +450,11 @@ func newFSServiceInstallCommand() *cobra.Command {
 			}
 			if apply && frontend == "fuse" && !mountfs.Available() {
 				return errors.New("service installation requires a platform FUSE build and an authorized host prerequisite")
+			}
+			if apply && frontend == "fuse" {
+				if err := service.AllowMounts(command.ErrOrStderr()); err != nil {
+					return err
+				}
 			}
 			if apply {
 				if err := os.MkdirAll(logs, 0o700); err != nil {
