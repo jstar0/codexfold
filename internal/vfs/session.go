@@ -33,7 +33,7 @@ type Session struct {
 	state            SessionState
 	statePath        string
 	directory        string
-	view             *View
+	source           *source
 	readerLeases     map[uint64]int
 	readerLeaseFiles map[uint64]*storage.Lease
 	writerOpen       bool
@@ -177,7 +177,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		}
 	}
 	session := &Session{
-		state: state, statePath: statePath, directory: directory, view: view,
+		state: state, statePath: statePath, directory: directory, source: &source{view: view},
 		readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease),
 		recoveryDeferred: options.DeferRecovery, budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
 	}
@@ -280,7 +280,11 @@ func (s *Session) prepareReading(generation uint64) {
 func (s *Session) OpenReader() (*ReadHandle, error) {
 	s.mu.Lock()
 	state := s.state
-	view := s.view
+	source := s.source
+	if err := source.hold(); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("read a session that is closed: %w", err)
+	}
 	if s.readerLeases[state.Generation] == 0 {
 		leaseDirectory, err := s.readLeaseDirectory(state.Generation)
 		var lease *storage.Lease
@@ -289,6 +293,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 		}
 		if err != nil {
 			s.mu.Unlock()
+			_ = source.release()
 			return nil, fmt.Errorf("acquire reader generation lease: %w", err)
 		}
 		s.readerLeaseFiles[state.Generation] = lease
@@ -296,7 +301,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	s.readerLeases[state.Generation]++
 	s.mu.Unlock()
 
-	handle := &ReadHandle{session: s, generation: state.Generation, base: view, baseBytes: state.BaseBytes}
+	handle := &ReadHandle{session: s, generation: state.Generation, source: source, baseBytes: state.BaseBytes}
 	var path string
 	if state.BackingPath != "" {
 		path = state.BackingPath
@@ -306,13 +311,13 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		_ = s.releaseReader(state.Generation)
+		_ = s.releaseReader(state.Generation, source)
 		return nil, fmt.Errorf("open session reader file: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		_ = s.releaseReader(state.Generation)
+		_ = s.releaseReader(state.Generation, source)
 		return nil, fmt.Errorf("stat session reader file: %w", err)
 	}
 	handle.file = file
@@ -325,7 +330,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	return handle, nil
 }
 
-func (s *Session) releaseReader(generation uint64) error {
+func (s *Session) releaseReader(generation uint64, source *source) error {
 	s.mu.Lock()
 	var lease *storage.Lease
 	if s.readerLeases[generation] <= 1 {
@@ -336,7 +341,7 @@ func (s *Session) releaseReader(generation uint64) error {
 		s.readerLeases[generation]--
 	}
 	s.mu.Unlock()
-	return lease.Close()
+	return errors.Join(lease.Close(), source.release())
 }
 
 func (s *Session) OpenWriter() (*WriteHandle, error) {

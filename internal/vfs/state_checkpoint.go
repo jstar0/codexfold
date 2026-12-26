@@ -1134,6 +1134,12 @@ func loadPublishedSessionState(path string) (SessionState, error) {
 		return state, stateErr
 	}
 	chain, chainErr := loadCatalogStateCheckpoint(metadataDirectory, filepath.Base(metadataDirectory))
+	if errors.Is(chainErr, os.ErrNotExist) {
+		// A writer has replaced the checkpoint since the catalog was read. With
+		// the lease the answer is certain; a state that is there must not be
+		// taken for one that was never written.
+		return recoverSessionStateFromCheckpoint(path)
+	}
 	if chainErr != nil {
 		return SessionState{}, fmt.Errorf("load session state checkpoint metadata: %w", chainErr)
 	}

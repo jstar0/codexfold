@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"strings"
 
 	"github.com/jstar0/codexfold/internal/fold"
-	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -21,17 +19,15 @@ func openManagedSessionDeferred(ctx context.Context, store string, state vfs.Ses
 	if err != nil {
 		return nil, nil, err
 	}
-	var reader vfs.ObjectReader = resolver
-	if strings.HasPrefix(state.SessionID, "file-") {
-		reader = mountfs.NamespaceReader(store, resolver)
-	}
+	reader, closer := managedObjectReader(store, state.SessionID, resolver)
 	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{
 		Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader,
 		NativeSnapshot: state.NativeSnapshot, DeferRecovery: true,
 	})
 	if err != nil {
-		_ = resolver.Close()
+		_ = closer.Close()
 		return nil, nil, err
 	}
+	managed.Own(closer)
 	return managed, resolver, nil
 }
