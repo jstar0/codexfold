@@ -7,6 +7,8 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var dashboardController: NSWindowController?
+    private var setupWindow: NSWindow?
+    private let setup = SetupModel()
     private var statusStore: StatusStore?
     private var incidentCoordinator: IncidentPresentationCoordinator?
 
@@ -49,7 +51,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let panel = NSHostingController(
             rootView: StatusPopoverView(
                 store: store,
-                openDashboard: { [weak self] in self?.openDashboard() },
+                openDashboard: { [weak self] in self?.openMainWindow() },
                 openLoginItems: { [weak self] in self?.openLoginItems() },
                 exportDiagnostics: { [weak self] in self?.exportDiagnostics() },
                 copyDiagnostics: { [weak self] in self?.copyDiagnostics() },
@@ -63,6 +65,8 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         self.popover = popover
         store.start()
         store.reportHostNotice(residency.userNotice)
+        // Nobody asked for a window when macOS starts the App at login.
+        if !CodexFoldFSKitHost.isLoginItem { Task { if await setup.isNeeded() { openSetup() } } }
 
 #if DEBUG
         if ProcessInfo.processInfo.environment["CODEXFOLD_UI_SHOW_POPOVER_ON_LAUNCH"] == "1" {
@@ -79,7 +83,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     /// Opening the App again is the way in when macOS has no room for the menu bar item.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        openDashboard()
+        openMainWindow()
         return false
     }
 
@@ -91,6 +95,11 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     func windowWillClose(_ notification: Notification) {
         if notification.object as AnyObject? === dashboardController?.window {
             dashboardController = nil
+        }
+        if notification.object as AnyObject? === setupWindow {
+            setupWindow = nil
+            setup.end()
+            NSApp.setActivationPolicy(.accessory)
         }
     }
 
@@ -126,7 +135,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    @objc private func openDashboardAction() { openDashboard() }
+    @objc private func openDashboardAction() { openMainWindow() }
     @objc private func checkStatusAction() { statusStore?.refresh() }
     @objc private func exportDiagnosticsAction() { exportDiagnostics() }
     @objc private func copyDiagnosticsAction() { copyDiagnostics() }
@@ -159,6 +168,41 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         } ?? store.summary
         button.setAccessibilityLabel(L10n.text(.productName))
         button.setAccessibilityValue(button.toolTip ?? store.summary)
+    }
+
+    private func openMainWindow() {
+        guard let store = statusStore, store.isRuntimeUnconnected else { return openDashboard() }
+        Task { if await setup.isNeeded() { openSetup() } else { openDashboard() } }
+    }
+
+    private func openSetup() {
+        popover?.performClose(nil)
+        // The person goes to System Settings and to Codex and has to find the way back.
+        NSApp.setActivationPolicy(.regular)
+        defer { NSApp.activate(ignoringOtherApps: true) }
+        if let setupWindow { return setupWindow.makeKeyAndOrderFront(nil) }
+        guard FileSystemExtension.canStay else {
+            let alert = NSAlert()
+            alert.messageText = L10n.text(.setupMoveApp)
+            alert.runModal()
+            return NSApp.terminate(nil)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: SetupState.height(setup.state.phase)),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false
+        )
+        window.title = L10n.text(.productName)
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let content = NSHostingView(rootView: SetupPage(model: setup, resize: { [weak window] in window?.shorten(to: $0) }, close: { [weak window] in window?.close() }))
+        content.sizingOptions = []
+        window.contentView = content
+        window.setContentSize(NSSize(width: 540, height: SetupState.height(setup.state.phase)))
+        window.center()
+        setupWindow = window
+        setup.begin()
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func openDashboard() {
@@ -239,4 +283,14 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         return formatter
     }()
+}
+
+private extension NSWindow {
+    /// Keeps the upper edge where it is, because the strip there does not move.
+    func shorten(to height: CGFloat) {
+        var next = frame
+        next.origin.y += next.height - height
+        next.size.height = height
+        setFrame(next, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
 }

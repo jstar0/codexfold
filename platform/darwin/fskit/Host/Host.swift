@@ -39,12 +39,22 @@ struct CodexFoldFSKitHost {
                 exit(1)
             }
         }
+        // macOS starts the App at login and as soon as it is installed. The person may have it open already.
+        if isLoginItem, isOpenAlready { exit(0) }
         let application = NSApplication.shared
         let delegate = CodexFoldAppDelegate()
         application.setActivationPolicy(.accessory)
         application.delegate = delegate
         withExtendedLifetime(delegate) {
             application.run()
+        }
+    }
+
+    static let isLoginItem = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]?.hasSuffix(".menu-bar") ?? false
+
+    private static var isOpenAlready: Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains {
+            $0.processIdentifier != Darwin.getpid() && $0.executableURL?.resolvingSymlinksInPath() == Bundle.main.executableURL?.resolvingSymlinksInPath()
         }
     }
 
@@ -57,6 +67,14 @@ struct CodexFoldFSKitHost {
         switch arguments.first {
         case "--app-group-path", "--print-app-group":
             print(root.path)
+            return 0
+        case "--extension-state":
+            let finished = DispatchSemaphore(value: 0)
+            Task.detached {
+                print(await FileSystemExtension.isAllowed().map { $0 ? "allowed" : "missing" } ?? "unknown")
+                finished.signal()
+            }
+            guard finished.wait(timeout: .now() + 5) == .success else { throw POSIXError(.ETIMEDOUT) }
             return 0
         case "--app-group-write-probe":
             let probe = root.appendingPathComponent("host-write-probe", isDirectory: false)

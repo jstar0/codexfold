@@ -8,10 +8,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
-- A first window sets CodexFold up on Linux. Unpack the download, open
-  `codexfold-app`, quit Codex and click one button. The window shows how much
-  space your sessions take and what is still missing. If something goes wrong, it
-  undoes what it did. Without a desktop, `codexfold setup start --apply` does the
+- A first window sets CodexFold up on Linux and macOS. Open the App
+  (`codexfold-app` on Linux), quit Codex and click one button. The window shows how
+  much space your sessions take and what is still missing. If something goes wrong,
+  it undoes what it did. Without a desktop, `codexfold setup start --apply` does the
   same.
 - Codex's own compression can be turned off, because the two together take up more
   space than CodexFold alone. The first window offers it, the App has a switch, and

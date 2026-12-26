@@ -52,13 +52,9 @@ It needs macOS 27, Xcode 27 and Go 1.26. Apple lets only paid developers sign a 
    ./scripts/build-macos.sh
    ```
 
-2. Run the install command that the script prints at the end. If macOS asks, turn on CodexFold in **System Settings > General > Login Items & Extensions**.
+2. Run the command that the script prints at the end. It puts the App into `~/Applications` and opens it.
 
-3. Close Codex, then run:
-
-   ```bash
-   "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
-   ```
+3. Allow the extension, quit Codex and click **Enable CodexFold**. The window opens the right page of System Settings for you, and says when you can open Codex again.
 
 The menu bar shows how much space you have saved and has the switch for automatic folding.
 

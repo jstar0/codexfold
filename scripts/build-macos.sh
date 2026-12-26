@@ -150,6 +150,11 @@ module="$app/Contents/Extensions/CodexFoldFSKitModule.appex"
 wait "$helper_build" || die "the helper did not build"
 codesign --force --timestamp=none --sign "$identity" --identifier "$app_id.helper" "$build/codexfold" 2>/dev/null ||
   die "the helper could not be signed"
+# The first window of the App sets everything up with this copy.
+mkdir -p "$app/Contents/Helpers"
+ditto "$build/codexfold" "$app/Contents/Helpers/codexfold"
+codesign --force --timestamp=none --sign "$identity" --preserve-metadata=identifier,entitlements,flags "$app" 2>/dev/null ||
+  die "the App could not be signed"
 codesign --verify --deep --strict "$app" || die "the App signature is not valid"
 entitlements=$(codesign -d --entitlements - --xml "$module" 2>/dev/null)
 [[ "$entitlements" == *com.apple.developer.fskit.fsmodule* ]] ||
@@ -164,10 +169,21 @@ cat <<EOF
 Built:
   $output/codexfold
   $output/CodexFoldFSKit.app
+EOF
 
-Install and start it with:
+if [[ -e "$HOME/Library/LaunchAgents/com.codexfold.fs.plist" ]]; then
+  cat <<EOF
+
+CodexFold is already set up on this Mac. Quit Codex, then update it with:
   "$output/codexfold" fs service install --apply --frontend native-fskit --canonical-namespace \\
     --binary "\$HOME/Library/Application Support/CodexFold/codexfold" \\
     --binary-source "$output/codexfold" \\
     --fskit-app-source "$output/CodexFoldFSKit.app"
 EOF
+else
+  cat <<EOF
+
+Put the App where it can stay and open it. Its window does the rest:
+  ditto "$output/CodexFoldFSKit.app" "\$HOME/Applications/CodexFoldFSKit.app" && open "\$HOME/Applications/CodexFoldFSKit.app"
+EOF
+fi
