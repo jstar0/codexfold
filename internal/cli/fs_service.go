@@ -566,7 +566,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 	command.Flags().StringVar(&operationTracePath, "operation-trace", "", "Absolute path for sanitized filesystem operation names")
 	command.Flags().DurationVar(&enrollmentInterval, "enrollment-interval", 0, "Explicit periodic enrollment interval; canonical services default to 5m, and an explicit zero disables the loop")
 	command.Flags().DurationVar(&enrollmentStableFor, "enrollment-stable-for", time.Hour, "Required unchanged interval before periodic enrollment")
-	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 1, "Maximum sessions enrolled per periodic cycle")
+	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 0, "Maximum sessions enrolled per periodic cycle; 0 is automatic")
 	command.Flags().BoolVar(&enrollmentCanary, "enrollment-canary", false, "Enable additional isolated-home constraints for periodic validation")
 	command.Flags().BoolVar(&apply, "apply", false, "Write, install, and start the native platform service")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
