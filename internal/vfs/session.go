@@ -38,8 +38,11 @@ type Session struct {
 	readerLeaseFiles map[uint64]*storage.Lease
 	writerOpen       bool
 	recoveryDeferred bool
-	budget           storage.Checker
-	beforeCOWPhase   func(string) error
+	// unfinishedCOW is the last journal record of a finished copy-on-write
+	// while it could not be written yet, on a full disk for example.
+	unfinishedCOW  *JournalRecord
+	budget         storage.Checker
+	beforeCOWPhase func(string) error
 }
 
 type VisibleInfo struct {
@@ -455,9 +458,8 @@ func (g *WriterLeaseGuard) Close() error {
 func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	if s.state.BackingPath != "" {
-		path := s.state.BackingPath
-		s.mu.Unlock()
-		return path, nil
+		defer s.mu.Unlock()
+		return s.state.BackingPath, s.finishCOWLocked()
 	}
 	currentGeneration := s.state.Generation
 	baseBytes, baseSHA256 := s.state.BaseBytes, s.state.BaseSHA256
@@ -589,14 +591,26 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		return "", err
 	}
 	s.state = next
+	s.unfinishedCOW = &JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "complete", Candidate: next, FinalPath: backingPath, Native: verified}
 	s.prepareReading(next.Generation)
 	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "state-published", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
 		return "", err
 	}
-	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "complete", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
-		return "", err
+	return backingPath, s.finishCOWLocked()
+}
+
+// finishCOWLocked records that the backing is complete, before anything changes
+// it. Recovery compares the backing of an unfinished copy-on-write with the
+// journal and would refuse one that has been written to since.
+func (s *Session) finishCOWLocked() error {
+	if s.unfinishedCOW == nil {
+		return nil
 	}
-	return backingPath, nil
+	if err := appendJournal(s.directory, *s.unfinishedCOW); err != nil {
+		return err
+	}
+	s.unfinishedCOW = nil
+	return nil
 }
 func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwrite bool) (NativeFile, error) {
 	if target == "" {

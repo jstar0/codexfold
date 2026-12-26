@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -308,18 +309,24 @@ func (s *scanner) loadStatesAndJournals() error {
 	return nil
 }
 
+// WholeLines is data without a last line that has no end. In a journal that is a
+// record that is just being written, or that a crash or a full disk cut short.
+// It never took effect.
+func WholeLines(data []byte) []byte {
+	return data[:bytes.LastIndexByte(data, '\n')+1]
+}
+
 func (s *scanner) loadJournal(directory string) error {
 	path := filepath.Join(directory, "journal.jsonl")
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("open session journal: %w", err)
+		return fmt.Errorf("read session journal: %w", err)
 	}
-	defer file.Close()
 	latest := make(map[string]journalRecord)
-	lines := bufio.NewScanner(file)
+	lines := bufio.NewScanner(bytes.NewReader(WholeLines(data)))
 	lines.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for lines.Scan() {
 		var record journalRecord
