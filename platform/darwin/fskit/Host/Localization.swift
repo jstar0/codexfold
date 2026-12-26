@@ -41,6 +41,8 @@ enum L10nKey: String {
     case updated
     case neverUpdated
     case noComponents
+    case nothingFolded
+    case nothingFoldedDetail
     case unconnectedTitle
     case unconnectedDetail
     case loginItemNotConfigured
@@ -119,6 +121,39 @@ enum L10nKey: String {
     case supervisor
     case daemon
     case storage
+    case setupSessions
+    case setupFiles
+    case setupNoSessions
+    case setupCounting
+    case setupTitle
+    case setupDetail
+    case setupExtension
+    case setupExtensionHelp
+    case setupOpenSettings
+    case setupExtensionDone
+    case setupQuitCodex
+    case setupCodexIsOpen
+    case setupCodexClosed
+    case setupAutoFoldDetail
+    case codexCompressionOff
+    case codexCompressionOffDetail
+    case setupBackup
+    case setupStart
+    case setupWorking
+    case setupDoneTitle
+    case setupDoneDetail
+    case setupDoneDetailOff
+    case setupClose
+    case setupCountFailed
+    case setupCodexIsOpenIn
+    case setupFailedCodexOpen
+    case setupFailedExtension
+    case setupFailedService
+    case setupFailedFolders
+    case setupFailedUnfinished
+    case setupDoneDetailCompression
+    case setupMoveApp
+    case codexCompressionRestart
     case autoFold
     case autoFoldDetail
     case autoFoldCheckInterval
@@ -228,6 +263,8 @@ enum L10n {
         .updated: "更新时间",
         .neverUpdated: "尚未收到状态",
         .noComponents: "正在等待 CodexFold 报告状态",
+        .nothingFolded: "还没有折叠的会话",
+        .nothingFoldedDetail: "会话闲置满 %@后会自动折叠。",
         .unconnectedTitle: "文件服务尚未连接",
         .unconnectedDetail: "完成 CodexFold 安装并启动服务后，这里会显示节省空间和运行状态。",
         .loginItemNotConfigured: "尚未开启登录后自动启动。完成安装后可随系统登录运行。",
@@ -306,6 +343,39 @@ enum L10n {
         .supervisor: "文件服务守护",
         .daemon: "后台服务",
         .storage: "存储",
+        .setupSessions: "你的 Codex 会话",
+        .setupFiles: "%@ 个文件",
+        .setupNoSessions: "还没有会话",
+        .setupCounting: "正在统计…",
+        .setupTitle: "重复的内容，只存一份",
+        .setupDetail: "会话照常打开，接着聊。所有处理都在本机完成。",
+        .setupExtension: "允许 CodexFold 文件系统扩展",
+        .setupExtensionHelp: "让 Codex 能直接读写折好的会话",
+        .setupOpenSettings: "打开系统设置…",
+        .setupExtensionDone: "已允许",
+        .setupQuitCodex: "退出 Codex",
+        .setupCodexIsOpen: "正在运行",
+        .setupCodexClosed: "已退出",
+        .setupAutoFoldDetail: "在后台折叠闲置满 1 小时的会话",
+        .codexCompressionOff: "关闭 Codex 自带的压缩",
+        .codexCompressionOffDetail: "两种一起用反而更占空间。停用 CodexFold 时会恢复原设置。",
+        .setupBackup: "预览版，请先备份 ~/.codex",
+        .setupStart: "启用 CodexFold",
+        .setupWorking: "正在设置…",
+        .setupDoneTitle: "现在可以打开 Codex 了",
+        .setupDoneDetail: "点一下菜单栏里的 %@，看看省了多少空间。",
+        .setupDoneDetailOff: "自动折叠已关闭。点菜单栏里的 %@ 就能打开。",
+        .setupClose: "完成",
+        .setupCountFailed: "没能读取会话大小",
+        .setupCodexIsOpenIn: "正在运行：%@",
+        .setupFailedCodexOpen: "Codex 还开着。退出后再试一次。",
+        .setupFailedExtension: "扩展还没有允许。",
+        .setupFailedService: "没能启动，会话没有变动。可以再试一次。",
+        .setupFailedFolders: "没能接管会话文件夹，会话没有变动。",
+        .setupFailedUnfinished: "没有完成。先别打开 Codex，再试一次。",
+        .setupDoneDetailCompression: "Codex 自带的压缩没能关掉，可以点菜单栏里的 %@ 再试。",
+        .setupMoveApp: "先把 CodexFold 放进“应用程序”文件夹，再打开它。",
+        .codexCompressionRestart: "重新打开 Codex 后生效。",
         .autoFold: "自动折叠",
         .autoFoldDetail: "关掉后不再自动折。正在折的这一条会在当前步骤结束后停下，不用退出 Codex。",
         .autoFoldCheckInterval: "多久检查一次",
@@ -381,6 +451,8 @@ enum L10n {
         .updated: "更新時間",
         .neverUpdated: "尚未收到狀態",
         .noComponents: "正在等待 CodexFold 回報狀態",
+        .nothingFolded: "還沒有折疊的會話",
+        .nothingFoldedDetail: "會話閒置滿 %@後會自動折疊。",
         .unconnectedTitle: "檔案服務尚未連接",
         .unconnectedDetail: "完成 CodexFold 安裝並啟動服務後，這裡會顯示節省空間和運作狀態。",
         .loginItemNotConfigured: "尚未開啟登入後自動啟動。完成安裝後可隨系統登入運作。",
@@ -459,6 +531,39 @@ enum L10n {
         .supervisor: "檔案服務守護",
         .daemon: "背景服務",
         .storage: "儲存",
+        .setupSessions: "你的 Codex 會話",
+        .setupFiles: "%@ 個檔案",
+        .setupNoSessions: "還沒有會話",
+        .setupCounting: "正在統計…",
+        .setupTitle: "重複的內容，只存一份",
+        .setupDetail: "會話照常開啟，接著聊。所有處理都在本機完成。",
+        .setupExtension: "允許 CodexFold 檔案系統延伸功能",
+        .setupExtensionHelp: "讓 Codex 能直接讀寫折好的會話",
+        .setupOpenSettings: "開啟系統設定…",
+        .setupExtensionDone: "已允許",
+        .setupQuitCodex: "結束 Codex",
+        .setupCodexIsOpen: "正在執行",
+        .setupCodexClosed: "已結束",
+        .setupAutoFoldDetail: "在背景折疊閒置滿 1 小時的會話",
+        .codexCompressionOff: "關閉 Codex 內建的壓縮",
+        .codexCompressionOffDetail: "兩種一起用反而更佔空間。停用 CodexFold 時會恢復原設定。",
+        .setupBackup: "預覽版，請先備份 ~/.codex",
+        .setupStart: "啟用 CodexFold",
+        .setupWorking: "正在設定…",
+        .setupDoneTitle: "現在可以開啟 Codex 了",
+        .setupDoneDetail: "點一下選單列裡的 %@，看看省了多少空間。",
+        .setupDoneDetailOff: "自動折疊已關閉。點選單列裡的 %@ 就能開啟。",
+        .setupClose: "完成",
+        .setupCountFailed: "無法讀取會話大小",
+        .setupCodexIsOpenIn: "正在執行：%@",
+        .setupFailedCodexOpen: "Codex 還開著。結束後再試一次。",
+        .setupFailedExtension: "延伸功能還沒有允許。",
+        .setupFailedService: "無法啟動，會話沒有變動。可以再試一次。",
+        .setupFailedFolders: "無法接管會話資料夾，會話沒有變動。",
+        .setupFailedUnfinished: "沒有完成。先別開啟 Codex，再試一次。",
+        .setupDoneDetailCompression: "Codex 內建的壓縮沒能關閉，可以點選單列裡的 %@ 再試。",
+        .setupMoveApp: "先把 CodexFold 放進「應用程式」檔案夾，再開啟它。",
+        .codexCompressionRestart: "重新開啟 Codex 後生效。",
         .autoFold: "自動折疊",
         .autoFoldDetail: "關掉後不再自動折。正在折的這一條會在目前步驟結束後停下，不用結束 Codex。",
         .autoFoldCheckInterval: "多久檢查一次",
@@ -534,6 +639,8 @@ enum L10n {
         .updated: "Updated",
         .neverUpdated: "No status received yet",
         .noComponents: "Waiting for CodexFold to report status",
+        .nothingFolded: "No folded sessions yet",
+        .nothingFoldedDetail: "Sessions fold automatically after %@ of inactivity.",
         .unconnectedTitle: "File service not connected",
         .unconnectedDetail: "After CodexFold is installed and the service starts, space savings and service status will appear here.",
         .loginItemNotConfigured: "Launch at login is off. A completed install can keep CodexFold available after sign-in.",
@@ -612,6 +719,39 @@ enum L10n {
         .supervisor: "File service monitor",
         .daemon: "Background service",
         .storage: "Storage",
+        .setupSessions: "Your Codex sessions",
+        .setupFiles: "%@ files",
+        .setupNoSessions: "None yet",
+        .setupCounting: "Counting…",
+        .setupTitle: "Repeated data, stored once",
+        .setupDetail: "Pick up where you left off. CodexFold runs entirely on your device.",
+        .setupExtension: "Allow the CodexFold file system extension",
+        .setupExtensionHelp: "Lets Codex read and write folded sessions directly",
+        .setupOpenSettings: "Open System Settings…",
+        .setupExtensionDone: "Allowed",
+        .setupQuitCodex: "Quit Codex",
+        .setupCodexIsOpen: "Running",
+        .setupCodexClosed: "Closed",
+        .setupAutoFoldDetail: "Folds sessions in the background after an hour of inactivity",
+        .codexCompressionOff: "Turn off Codex’s built-in compression",
+        .codexCompressionOffDetail: "Using both takes up more space. Disabling CodexFold restores your setting.",
+        .setupBackup: "Preview version. Back up ~/.codex first.",
+        .setupStart: "Enable CodexFold",
+        .setupWorking: "Setting up…",
+        .setupDoneTitle: "You can reopen Codex now",
+        .setupDoneDetail: "Click %@ in the menu bar to see how much space you’ve saved.",
+        .setupDoneDetailOff: "Auto fold is off. Click %@ in the menu bar to turn it on.",
+        .setupClose: "Done",
+        .setupCountFailed: "Couldn’t read the session sizes",
+        .setupCodexIsOpenIn: "Running: %@",
+        .setupFailedCodexOpen: "Codex is still open. Quit it and try again.",
+        .setupFailedExtension: "The extension isn’t allowed yet.",
+        .setupFailedService: "It didn’t start. Your sessions are unchanged. You can try again.",
+        .setupFailedFolders: "Couldn’t take over the session folders. Your sessions are unchanged.",
+        .setupFailedUnfinished: "It didn’t finish. Keep Codex closed and try again.",
+        .setupDoneDetailCompression: "Codex’s built-in compression is still on. Click %@ in the menu bar to try again.",
+        .setupMoveApp: "Move CodexFold to your Applications folder, then open it again.",
+        .codexCompressionRestart: "Takes effect when you reopen Codex.",
         .autoFold: "Auto fold",
         .autoFoldDetail: "Turning this off stops future folding. A fold already in progress finishes its current step. You do not need to quit Codex.",
         .autoFoldCheckInterval: "How often to check",

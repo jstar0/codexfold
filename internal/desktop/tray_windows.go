@@ -82,6 +82,8 @@ func (t *windowsTray) stop() {
 	t.post(trayStopped)
 }
 
+func (t *windowsTray) visible() bool { return true }
+
 func (t *windowsTray) show(state trayState) {
 	t.mu.Lock()
 	t.state = state

@@ -26,7 +26,7 @@ codexfold fs service stop --apply
 codexfold fs namespace deactivate --apply
 ```
 
-You can open Codex again now.
+If CodexFold had turned off Codex's own compression, the last command also puts that setting back. You can open Codex again now.
 
 ## Remove it
 
@@ -41,7 +41,7 @@ rm ~/.config/systemd/user/com.codexfold.fs.service
 rm -r ~/.codex/fold-store ~/.codex/fold-native
 ```
 
-Skip the first line if you never installed the tray icon. Then delete the programs `codexfold` and `codexfold-app` themselves.
+Skip the first line if you never installed the tray icon. Then delete the programs `codexfold` and `codexfold-app` themselves, in `~/.local/bin` or where you put them.
 
 **macOS**
 

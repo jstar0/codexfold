@@ -10,33 +10,28 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
 在 Ubuntu 22.04、24.04 和 26.04 上测过。需要 systemd 用户会话和 FUSE3。
 
-1. 装上 FUSE3。
+1. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后在那个文件夹里运行：
 
    ```bash
-   sudo apt install fuse3
+   ./codexfold-app
    ```
 
-   v0.6.0-beta.1 和更早的版本还需要 `lsof`，没装就一直不折：`sudo apt install lsof`。
+2. 退出 Codex，点“启用 CodexFold”。还缺什么、什么时候可以重新打开 Codex，窗口里都会写。
 
-2. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后把 `codexfold` 和 `codexfold-app` 放进一个不会再挪动、又在 `PATH` 里的文件夹，比如 `~/.local/bin`。
+这样就装好了。两个程序已经放进 `~/.local/bin`，下载的文件夹可以删掉。托盘里能看省了多少，也能开关自动折叠。Debian 和 Fedora 的 GNOME 没有托盘，从应用列表里打开 CodexFold。窗口打不开的话，运行 `sudo apt install libwebkit2gtk-4.1-0`。
 
-3. 关掉 Codex，然后运行：
+窗口里还可以关掉 Codex 自带的压缩，两种一起用反而更占空间，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
 
-   ```bash
-   codexfold fs service install --apply --canonical-namespace
-   codexfold fs namespace activate --apply
-   ```
+**没有桌面的机器**，关掉 Codex，在解压出来的文件夹里运行：
 
-4. 有桌面的话，再装上托盘和窗口：
+```bash
+sudo apt install fuse3
+./codexfold setup start --apply --codex-compression-off
+```
 
-   ```bash
-   sudo apt install libwebkit2gtk-4.1-0
-   codexfold-app install
-   ```
+服务随登录启动；只用 SSH 登录的机器，要再运行 `sudo loginctl enable-linger "$USER"`，退出登录后它才会继续运行。
 
-   在那里看省了多少，开关自动折叠。Debian 和 Fedora 的 GNOME 没有托盘，从应用列表里打开 CodexFold。
-
-现在就能重新打开 Codex。服务随登录启动；只用 SSH 登录的机器，要先运行 `sudo loginctl enable-linger "$USER"`，退出登录后它才会继续运行。
+v0.6.0-beta.2 和更早的版本还没有这个窗口，请看[那个版本的说明](https://github.com/jstar0/codexfold/blob/v0.6.0-beta.2/docs/install.zh-CN.md#linux)。
 
 也可以自己编译：
 
@@ -67,7 +62,7 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 菜单栏里能看到省了多少，也能随时关掉自动折叠。
 
-这些文档里的 `codexfold` 命令，在 macOS 上先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再写成 `./codexfold`。
+这些文档里的 `codexfold` 命令，在 macOS 上先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再写成 `./codexfold`。Linux 上提示找不到 `codexfold` 的话，重新登录一次，或者写成 `~/.local/bin/codexfold`。
 
 ## Windows
 
@@ -87,16 +82,17 @@ codexfold fs service status
 
 更新前要完全退出 Codex，否则命令会拒绝执行。已经折好的会话照样能读。换上新版后如果起不来，会自动换回旧版。
 
-- **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，换上新的 `codexfold-app`，再运行 `codexfold-app install`。
+- **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，用新的替换 `~/.local/bin/codexfold-app`，再运行 `codexfold-app install`。
 - **macOS**：在源码文件夹里运行 `git pull && ./scripts/build-macos.sh`，再运行它打印的安装命令。
 
 ## 它往系统里加了什么
 
 | | Linux | macOS |
 |---|---|---|
-| 程序 | 你放的 `codexfold` 和 `codexfold-app` | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` |
+| 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` |
 | 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 |
 | 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 |
+| Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 |
 | 折好的内容 | `~/.codex/fold-store` | 同左 |
 | 还没折的文件 | `~/.codex/fold-native` | 同左 |
 | 挂载点 | `~/.codex/fold-fs` | 同左 |

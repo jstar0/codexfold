@@ -15,7 +15,11 @@ func TestWordsAreTheMacOSAppsWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Things the macOS App has no words for, or says differently in a tray.
-	own := []string{"more", "quit", "revealStatusFiles", "windowNeedsWebKit", "windowNeedsWebView2"}
+	own := []string{
+		"more", "quit", "revealStatusFiles", "windowNeedsWebKit", "windowNeedsWebView2",
+		"setupPackage", "setupPackageDone", "setupFailedPackage",
+		"setupDoneTray", "setupDoneTrayOff", "setupDoneTrayCompression", "setupDoneList", "setupDoneListOff", "setupDoneListCompression",
+	}
 	line := regexp.MustCompile(`(?m)^\s*\.(\w+): "((?:[^"\\]|\\.)*)"`)
 	for tag, name := range map[string]string{"zh-CN": "simplifiedChinese", "zh-TW": "traditionalChinese", "en": "english"} {
 		_, table, found := strings.Cut(string(source), "let "+name+": [L10nKey: String] = [")
