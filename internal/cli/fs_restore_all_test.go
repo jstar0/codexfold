@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,5 +55,45 @@ func TestServiceHurriesOnlyWhileFilesAreWrittenBack(t *testing.T) {
 	case <-wake:
 		t.Fatal("still woken with nothing left")
 	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+// The background work may hold a file for a while. One file that is busy must
+// not end the restore while others still come back, and one that never comes
+// back must not keep it going forever.
+func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
+	home := t.TempDir()
+	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
+	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{"busy": "/sessions/busy", "slow": "/sessions/slow", "stuck": "/sessions/stuck"}
+	if err := filesystem.PublishRouteBackfill(names, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	refusals := map[string]int{"busy": 2, "slow": 5, "stuck": 1 << 30}
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	restorePatience, restorePause = 100*time.Millisecond, 20*time.Millisecond
+	runEnrollmentCommand = func(_ context.Context, args []string) error {
+		if args[1] != "rollback" {
+			return nil
+		}
+		if refusals[args[2]]--; refusals[args[2]] >= 0 {
+			return errors.New("busy")
+		}
+		return filesystem.ForgetManagedName(args[2])
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
+	if err == nil || len(result.Failed) != 1 || result.Ready {
+		t.Fatalf("restore = %+v, %v", result, err)
+	}
+	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
+		t.Fatalf("restored = %v", result.Restored)
 	}
 }

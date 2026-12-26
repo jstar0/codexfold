@@ -64,6 +64,11 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 	}
 }
 
+// restorePatience is how long restoring goes on without a single file coming
+// back, after at least three tries. The background work may hold a file for a
+// while when many were written. restorePause is how long it waits between tries.
+var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
+
 func newFSRestoreAllCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
 	var apply, cancel, jsonOutput bool
@@ -151,10 +156,21 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			return result, err
 		}
 		failed := make(map[string]string)
+		done := make(map[string]bool)
+		progress, tries := time.Now(), 0
+		restored := func(id string) {
+			delete(failed, id)
+			if !done[id] {
+				done[id] = true
+				result.Restored = append(result.Restored, id)
+				progress, tries = time.Now(), 0
+			}
+		}
 		// Files published while earlier ones were restored are picked up by
 		// the next round, and one that failed because the service was busy
-		// with it is tried again. One that keeps failing is reported once.
-		for round := 0; round < 4; round++ {
+		// with it is tried again. This goes on for as long as it gets somewhere.
+		// What still fails after that is reported.
+		for {
 			current, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
 			if err != nil {
 				return result, err
@@ -162,8 +178,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			for id := range failed {
 				if _, named := current.Routes[id]; !named {
 					// The service finished what the command had given up on.
-					delete(failed, id)
-					result.Restored = append(result.Restored, id)
+					restored(id)
 				}
 			}
 			pending := make([]string, 0)
@@ -172,16 +187,17 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 					pending = append(pending, id)
 				}
 			}
-			if len(pending) == 0 || round == 3 {
+			if len(pending) == 0 || tries >= 3 && time.Since(progress) > restorePatience {
 				break
 			}
 			sort.Strings(pending)
 			if len(failed) != 0 {
 				select {
 				case <-ctx.Done():
-				case <-time.After(2 * time.Second):
+				case <-time.After(restorePause):
 				}
 			}
+			tries++
 			for _, id := range pending {
 				if err := ctx.Err(); err != nil {
 					return result, err
@@ -194,8 +210,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 					failed[id] = err.Error()
 					continue
 				}
-				delete(failed, id)
-				result.Restored = append(result.Restored, id)
+				restored(id)
 			}
 		}
 		for id, reason := range failed {
