@@ -5,6 +5,9 @@ project_name: codexfold
 before:
   hooks:
     - go run scripts/third-party-licenses.go THIRD_PARTY_LICENSES.txt
+    # What most people on Windows download. It builds the programs once more.
+    - ./scripts/build-windows-setup.sh {{ .Version }} amd64 .setup/codexfold_{{ .Version }}_windows_x86_64_setup.exe
+    - ./scripts/build-windows-setup.sh {{ .Version }} arm64 .setup/codexfold_{{ .Version }}_windows_arm64_setup.exe
 
 builds:
   # The mount on macOS is the signed App, which scripts/build-macos.sh builds.
@@ -80,6 +83,8 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  extra_files: &setups
+    - glob: .setup/*.exe
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
@@ -88,5 +93,6 @@ snapshot:
 # its changelog step, so the step must stay enabled or releases go out empty.
 release:
   prerelease: auto
+  extra_files: *setups
 
 report_sizes: true
