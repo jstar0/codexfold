@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 //go:embed words.json
@@ -48,7 +49,8 @@ type Page struct {
 	Button      string
 	Shield      bool // the button asks for administrator rights
 	Trouble     bool
-	Waits       bool // it goes away by itself, so it offers to cancel
+	Waits       bool          // it goes away by itself, so it offers to cancel
+	Patience    time.Duration // how long to wait when nobody is asked
 }
 
 // Problem is an error a person can do something about, in their words.
