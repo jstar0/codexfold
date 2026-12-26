@@ -14,10 +14,11 @@ struct DashboardView: View {
     @State var range: HistoryRange = .day
     @State var hovered: Date?
     @State var showsParts = false
+    @StateObject var compression = CodexCompressionModel()
 
     var body: some View {
         VStack(spacing: 0) {
-            if page == .overview, let m = store.storageMetrics { FoldHero(metrics: m).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 2) }
+            if page == .overview, let m = store.storageMetrics, m.logicalBytes > 0 { FoldHero(metrics: m).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 2) }
             // One range for the whole page, so it sits above everything it changes.
             if page == .records {
                 Picker("", selection: $range) { ForEach(HistoryRange.allCases) { Text($0.title).tag($0) } }
@@ -25,6 +26,8 @@ struct DashboardView: View {
             }
             Form { if page == .overview { overview } else { records } }.formStyle(.grouped)
         }
+            .task { await compression.look() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in Task { await compression.look() } }
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker("", selection: $page) {
@@ -48,7 +51,14 @@ struct DashboardView: View {
 
     @ViewBuilder private var overview: some View {
         if store.overallHealth == .recovering || store.overallHealth == .failed { Section { trouble } }
-        if store.storageMetrics == nil {
+        if store.storageMetrics?.logicalBytes == 0 {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text(.nothingFolded)).fontWeight(.medium)
+                    if let when = store.whenFoldingBegins { detail(when) }
+                }.padding(.vertical, 4)
+            }
+        } else if store.storageMetrics == nil {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text(.unconnectedTitle)).fontWeight(.medium)
@@ -71,6 +81,12 @@ struct DashboardView: View {
             choice(.autoFoldIdleFor, bind(\.idleFor, store.setEnrollmentIdleFor)) { ForEach(EnrollmentIdleDuration.allCases) { Text($0.title).tag($0) } }
             choice(.autoFoldCheckInterval, bind(\.interval, store.setEnrollmentInterval)) { ForEach(EnrollmentCheckInterval.allCases) { Text($0.title).tag($0) } }
             choice(.autoFoldBatch, bind(\.batchSize, store.setEnrollmentBatchSize)) { ForEach(EnrollmentBatchSize.allCases) { Text($0.title).tag($0) } }
+            if let isOff = compression.isOff {
+                Toggle(isOn: Binding(get: { isOff }, set: { off in Task { await compression.turn(off: off) } })) {
+                    Text(L10n.text(.codexCompressionOff))
+                    if let note = compression.note { Text(note) }
+                }.toggleStyle(.switch).controlSize(.small).help(L10n.text(.codexCompressionOffDetail))
+            }
         } footer: {
             if let foldProblem { detail(foldProblem) }
         }

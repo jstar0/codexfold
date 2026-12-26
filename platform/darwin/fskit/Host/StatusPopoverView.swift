@@ -18,7 +18,7 @@ struct StatusPopoverView: View {
             if store.isRuntimeUnconnected {
                 Text(L10n.text(.unconnectedTitle)).font(.system(size: 13, weight: .medium)).padding(16).help(L10n.text(.unconnectedDetail))
             } else {
-                if let m = store.storageMetrics { storage(m) } else { quiet(L10n.text(.noComponents)).padding(16) }
+                if let m = store.storageMetrics { if m.logicalBytes > 0 { storage(m) } else { nothing } } else { quiet(L10n.text(.noComponents)).padding(16) }
                 Divider().padding(.horizontal, 16).padding(.bottom, 5)
                 if store.overallHealth == .recovering || store.overallHealth == .failed { trouble }
                 if store.overallHealth == .unknown, store.storageMetrics != nil { row(L10n.text(.components)) { quiet(L10n.text(.statusUnknown)) }.help(store.summary) }
@@ -47,6 +47,14 @@ struct StatusPopoverView: View {
             FoldGauge(metrics: m, height: 12, depth: 3, corner: 3.5, open: 18, unfold: 0).padding(.top, 10).accessibilityHidden(true)
             quiet(L10n.format(.panelUsage, byteText(m.logicalBytes), byteText(m.physicalBytes))).padding(.top, 6)
         }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 13).accessibilityElement(children: .combine)
+    }
+
+    /// Zero of zero says nothing. When it will be more does.
+    private var nothing: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L10n.text(.nothingFolded)).font(.system(size: 13, weight: .medium))
+            if let when = store.whenFoldingBegins { quiet(when).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+        }.padding(16).accessibilityElement(children: .combine)
     }
 
     private var trouble: some View {
@@ -84,6 +92,12 @@ struct StatusPopoverView: View {
 }
 
 extension StatusStore {
+    /// Nothing when it does not begin by itself, or only for sessions a person archives.
+    var whenFoldingBegins: String? {
+        guard enrollmentSettings.enabled, !enrollmentSettings.archivedOnly else { return nil }
+        return L10n.format(.nothingFoldedDetail, enrollmentSettings.idleFor.title)
+    }
+
     /// The one host notice the user can settle, with one click in System Settings.
     var pendingApproval: L10nKey? {
         switch hostNotice {

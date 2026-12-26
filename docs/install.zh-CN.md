@@ -52,13 +52,9 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
    ./scripts/build-macos.sh
    ```
 
-2. 运行脚本最后打印的安装命令。如果系统询问，就在“系统设置 > 通用 > 登录项与扩展”里打开 CodexFold。
+2. 运行脚本最后打印的命令，它会把 App 放进 `~/Applications` 并打开。
 
-3. 关掉 Codex，然后运行：
-
-   ```bash
-   "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
-   ```
+3. 允许扩展，退出 Codex，点“启用 CodexFold”。窗口会带你打开系统设置里对应的那一页，也会告诉你什么时候可以重新打开 Codex。
 
 菜单栏里能看到省了多少，也能随时关掉自动折叠。
 

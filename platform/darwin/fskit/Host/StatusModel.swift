@@ -2363,7 +2363,7 @@ final class StatusStore: ObservableObject {
     }
 
     var menuBarTitle: String {
-        guard let storageMetrics else { return "" }
+        guard let storageMetrics, storageMetrics.logicalBytes > 0 else { return "" }
         return "↓\(Int((storageMetrics.savingsFraction * 100).rounded()))%"
     }
 
