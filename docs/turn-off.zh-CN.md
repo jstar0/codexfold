@@ -26,7 +26,7 @@ codexfold fs service stop --apply
 codexfold fs namespace deactivate --apply
 ```
 
-现在可以打开 Codex 了。
+如果 CodexFold 关过 Codex 自带的压缩，最后这条命令也会把那项设置恢复原样。现在可以打开 Codex 了。
 
 ## 删除
 
@@ -41,7 +41,7 @@ rm ~/.config/systemd/user/com.codexfold.fs.service
 rm -r ~/.codex/fold-store ~/.codex/fold-native
 ```
 
-没装过托盘的话，跳过第一行。最后删掉 `codexfold` 和 `codexfold-app` 两个程序本身。
+没装过托盘的话，跳过第一行。最后删掉 `codexfold` 和 `codexfold-app` 两个程序本身，它们在 `~/.local/bin`，或者你自己放的地方。
 
 **macOS**
 

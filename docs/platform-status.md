@@ -27,6 +27,16 @@ Every platform is still a preview. This page says what has been tested on each s
 | Stopping the service, copying `~/.codex` and putting it back | Files unchanged |
 | Turning off and removing | Every file is an ordinary file again, unchanged |
 
+**The first setup, by hand on December 27, 2026**: the version after v0.6.0-beta.2, in the same kind of virtual machine, with generated files. The window was clicked through from the download to the finished setup in English, Simplified and Traditional Chinese, in light and dark, with large text, and with and without a tray.
+
+| | Result |
+|---|---|
+| FUSE3 is missing, or Codex is open | The window says so, and nothing is installed |
+| Opening Codex while it is being set up | Everything is undone, files unchanged |
+| Killing the setup at 14 different moments | Trying again always completes it, files unchanged |
+| The service cannot start, a file is in the way, or the disk is full | Nothing is left behind, files unchanged |
+| Turning off afterwards | Ordinary folders, and Codex's settings are as before |
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
 **Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.

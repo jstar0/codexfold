@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -24,6 +25,7 @@ type windowsHost struct {
 	web    *edge.Chromium
 	loaded bool
 	icons  [2]uintptr
+	least  float64 // the lowest the page may be; 0 is the usual
 }
 
 func newHost() (host, int) {
@@ -43,7 +45,7 @@ func (h *windowsHost) post(what func()) {
 	}
 }
 
-func (h *windowsHost) run(document string, received func(string)) error {
+func (h *windowsHost) run(document string, height float64, received func(string)) error {
 	background, _, _ := procCreateSolidBrush.Call(uintptr(map[bool]uint32{true: 0x202020, false: 0xF3F3F3}[appsAreDark()]))
 	window, err := newWindow("CodexFoldWindow", "CodexFold", wsOverlappedWindow, background, h.received)
 	if err != nil {
@@ -54,7 +56,7 @@ func (h *windowsHost) run(document string, received func(string)) error {
 	h.mu.Unlock()
 	dpi, _, _ := procGetDpiForWindow.Call(window)
 	scale := float64(dpi) / 96 * textScale()
-	size := h.frame(windowWidth*scale, windowHeight*scale, dpi)
+	size := h.frame(windowWidth*scale, height*scale, dpi)
 	_, _, _ = procSetWindowPos.Call(window, 0, 0, 0, uintptr(size.X), uintptr(size.Y), swpNoMove|swpNoZOrder|swpNoActivate)
 	h.setIcons(dpi)
 
@@ -118,6 +120,17 @@ func (h *windowsHost) frame(width, height float64, dpi uintptr) point {
 	return point{outer.Right - outer.Left, outer.Bottom - outer.Top}
 }
 
+func (h *windowsHost) resize(height float64) {
+	if h.window == 0 {
+		return
+	}
+	h.least = height
+	dpi, _, _ := procGetDpiForWindow.Call(h.window)
+	scale := float64(dpi) / 96 * textScale()
+	size := h.frame(windowWidth*scale, math.Ceil(height*scale), dpi)
+	_, _, _ = procSetWindowPos.Call(h.window, 0, 0, 0, uintptr(size.X), uintptr(size.Y), swpNoMove|swpNoZOrder|swpNoActivate)
+}
+
 func (h *windowsHost) setIcons(dpi uintptr) {
 	small := smallIconSize(dpi)
 	for kind, size := range [2]int{small, small * 2} {
@@ -161,7 +174,11 @@ func (h *windowsHost) received(window uintptr, message uint32, wParam, lParam ui
 	case wmGetMinMaxInfo:
 		type minMax struct{ Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack point }
 		dpi, _, _ := procGetDpiForWindow.Call(window)
-		(*minMax)(pointerAt(lParam)).MinTrack = h.frame(windowMinWidth*float64(dpi)/96, windowMinHeight*float64(dpi)/96, dpi)
+		least := float64(windowMinHeight)
+		if h.least > 0 {
+			least = min(least, h.least)
+		}
+		(*minMax)(pointerAt(lParam)).MinTrack = h.frame(windowMinWidth*float64(dpi)/96, least*float64(dpi)/96, dpi)
 	case wmDpiChanged:
 		to := (*rect)(pointerAt(lParam))
 		_, _, _ = procSetWindowPos.Call(window, 0, uintptr(to.Left), uintptr(to.Top), uintptr(to.Right-to.Left), uintptr(to.Bottom-to.Top), swpNoZOrder|swpNoActivate)

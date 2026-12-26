@@ -78,6 +78,102 @@ function unfold(to) {
   })(began);
 }
 
+/* The strip of the first page: one sheet with creases, as SetupStrip in the
+   macOS App. Every crease has a depth and hangs on its own spring, and what is
+   printed on the sheet folds with it. */
+const panels = 15, steep = .866, sheetHeight = 156, deepest = 20;
+const flat = Array(panels + 1).fill(0), mark = [0, 0, 0, ...Array.from({ length: 13 }, (_, i) => [0, 1, 2, 1][i % 4] * steep)];
+const sheet = { creases: mark.slice(), speed: flat.slice(), clock: 0, opening: true, waited: false, slow: false, pointer: null, last: 0 };
+setTimeout(() => { sheet.slow = true; if (view?.setup) drawSheet(); }, 1500);
+function stepSheet(dt) {
+  sheet.clock += dt;
+  for (let i = 0; i <= panels; i++) {
+    let target = 0;
+    // The mark is held long enough to be recognized, then opens from its loose end.
+    if (sheet.opening) target = sheet.clock < .18 + (panels - i) * .018 ? mark[i] : 0;
+    else if (sheet.pointer !== null && i % 2 && i < panels) target = .74 * Math.exp(-(((i - sheet.pointer * panels) / 2) ** 2));
+    const stiffness = sheet.opening ? 62 : 480;
+    sheet.speed[i] += ((target - sheet.creases[i]) * stiffness - sheet.speed[i] * 2 * Math.sqrt(stiffness)) * dt;
+    sheet.creases[i] += sheet.speed[i] * dt;
+  }
+  if (sheet.opening && sheet.clock > .6 && sheet.creases.every(c => Math.abs(c) < .05)) sheet.opening = false;
+}
+function moveSheet() {
+  if (sheet.last || !view.setup?.strip || still.matches) return;
+  sheet.last = performance.now();
+  requestAnimationFrame(function next(now) {
+    if (!view.setup) { sheet.last = 0; return; }
+    for (let left = Math.min(Math.max(now - sheet.last, 0) / 1000, .1); left > 0; left -= 1 / 240) stepSheet(Math.min(left, 1 / 240));
+    const rests = !sheet.opening && sheet.pointer === null && sheet.creases.every((c, i) => Math.abs(c) < .001 && Math.abs(sheet.speed[i]) < .01);
+    sheet.last = rests ? 0 : now;
+    if (rests) sheet.creases = flat.slice();
+    drawSheet();
+    if (!rests) requestAnimationFrame(next);
+  });
+}
+function drawSheet() {
+  const box = $('sheet');
+  if (!box) return;
+  const { strip: text, seen } = view.setup, svg = box.firstElementChild, width = box.clientWidth, a = width / panels;
+  if (!text) sheet.waited = true;
+  if (seen && sheet.clock === 0) sheet.opening = false;
+  if (text && (still.matches || !sheet.opening && sheet.clock === 0 && sheet.pointer === null)) sheet.creases = flat.slice();
+  if (!svg.firstChild) svg.innerHTML = Array.from({ length: panels }, (_, i) =>
+    `<g><clipPath id="panel${i}"><path/></clipPath><path/><g clip-path="url(#panel${i})" fill="#fff" class="print"><text x="22" y="33"/><text x="19" y="130"/><text y="130" text-anchor="end"/></g></g>`).join('');
+  const creases = sheet.creases, widths = flat.slice(1).map((_, i) => Math.sqrt(Math.max(.02, 1 - (creases[i + 1] - creases[i]) ** 2)));
+  // Counting is usually over before anyone notices. Only a long wait is put into words.
+  const words = text ? [text.label, text.amount, text.count] : [sheet.slow ? view.words.setupCounting : '', '', ''];
+  const ink = !text || still.matches || !sheet.waited ? 1 : Math.min(1, sheet.clock / .18), lift = deepest / (2 * steep);
+  const whole = creases.every(c => c === 0); // then one panel is all of it, without a seam
+  let x = (width - widths.reduce((sum, w) => sum + w) * a) / 2;
+  [...svg.children].forEach((panel, i) => {
+    const fall = creases[i + 1] - creases[i], from = i * a, end = whole || i === panels - 1, to = whole ? width : from + a + (end ? 0 : 1.2);
+    panel.style.display = whole && i ? 'none' : '';
+    const left = i ? 0 : 14, right = end ? 14 * Math.max(0, 1 - Math.abs(fall) * 2) : 0, h = sheetHeight;
+    const shape = `M${from + left} 0H${to - right}A${right} ${right} 0 0 1 ${to} ${right}V${h - right}A${right} ${right} 0 0 1 ${to - right} ${h}H${from + left}A${left} ${left} 0 0 1 ${from} ${h - left}V${left}A${left} ${left} 0 0 1 ${from + left} 0Z`;
+    const [clip, face, print] = panel.children;
+    panel.setAttribute('transform', `matrix(${widths[i]} ${fall * lift / a} 0 1 ${x} ${creases[i] * lift}) translate(${-from} 0)`);
+    for (const path of [clip.firstChild, face]) path.setAttribute('d', shape);
+    face.style.fill = `color-mix(in srgb, var(--${fall > 0 ? 'back' : 'front'}) ${Math.min(100, Math.abs(fall) / steep * 100)}%, var(--disk))`;
+    print.setAttribute('opacity', ink);
+    print.lastChild.setAttribute('x', width - 22);
+    words.forEach((word, k) => { if (print.children[k].textContent !== word) print.children[k].textContent = word; });
+    x += a * widths[i];
+  });
+  if (text && (sheet.opening || sheet.pointer !== null)) moveSheet();
+}
+
+/* The first page: a person's own sessions on the strip, what is still missing,
+   two choices, one button. It ends in the same place, with the way back to work. */
+const tick = '<svg class="arrow" viewBox="0 0 14 14" aria-hidden="true"><path d="m2.5 7.5 3 3 6-7"/></svg>';
+const small = `<svg class="logo" viewBox="0 0 18 11" role="img" aria-label="CodexFold"><path d="M6 0V9H1.6A1.6 1.6 0 0 1 0 7.4V1.6A1.6 1.6 0 0 1 1.6 0Z"/>${
+  Array.from({ length: 6 }, (_, i) => `<path d="M${6 + 2 * i} ${i % 2 ? 2 : 0}l2 ${i % 2 ? -2 : 2}v9l-2 ${i % 2 ? 2 : -2}z"${i % 2 ? '' : ' opacity=".5"'}/>`).join('')}</svg>`;
+function setup() {
+  const { words: w, setup: s } = view, text = s.strip, busy = s.phase === 'working', failed = s.phase === 'failed';
+  let html = `<div id="setup"><div class="sheet num" id="sheet" role="img" aria-label="${esc(text ? [text.label, text.amount, text.count].filter(Boolean).join(', ') : w.setupCounting)}"><svg data-own aria-hidden="true"></svg></div>`;
+  if (s.phase === 'done') return html + `<div class="finish" id="finished"><div id="news"><h1>${esc(w.setupDoneTitle)}</h1><p>${esc(s.hint).replace('%s', small)}</p></div>
+    <button class="primary" id="finish" data-do="close" aria-describedby="news">${esc(w.setupClose)}</button></div></div>`;
+  html += `<h1>${esc(w.setupTitle)}</h1><p>${esc(w.setupDetail)}</p><div class="card" id="steps">${s.steps.map(step => `<div class="row step" id="step-${step.id}"><span>${esc(step.label)}</span><span class="value" aria-live="polite">${
+    step.done ? tick + esc(step.text) : step.command ? `<code>${esc(step.command)}</code>` : step.text ? esc(step.text) : '<i class="busy"></i>'}</span></div>`).join('')}</div>`;
+  html += `<div class="card" id="choices"><div class="row tall"><span id="autolabel">${esc(w.autoFold)}<small id="autodetail">${esc(w.setupAutoFoldDetail)}</small></span>
+    <button class="switch" role="switch" id="auto" data-choose="fold" aria-checked="${s.fold}" aria-labelledby="autolabel"${busy ? ' disabled' : ''}></button></div>`;
+  if (s.compression !== undefined) html += `<label class="row tall" id="compress"><input type="checkbox" data-choose="compression" data-on="${s.compression}"${busy ? ' disabled' : ''}><span>${esc(w.codexCompressionOff)}<small>${esc(w.codexCompressionOffDetail)}</small></span></label>`;
+  return html + `</div><div class="foot"><div id="${failed ? 'failure' : 'backup'}"${failed ? ` class="fail" role="alert" title="${esc(s.detail ?? '')}"` : ''}>${failed ? signs.failed : ''}<span>${esc(failed ? s.problem : w.setupBackup)}</span></div>${busy ? '<i class="busy"></i>' : ''}
+    <button class="primary" id="go" data-do="start" aria-disabled="${!s.canStart}">${esc(busy ? w.setupWorking : w.setupStart)}</button></div></div>`;
+}
+// The window is as high as the page, and only grows until the last page, so
+// nothing moves away from under the pointer.
+let shownPhase, asked = 0;
+function afterSetup() {
+  const { phase } = view.setup, ended = phase === 'done', main = $('body'), space = getComputedStyle(main);
+  for (const box of document.querySelectorAll('input[data-choose]')) box.checked = box.dataset.on === 'true';
+  drawSheet();
+  const wanted = Math.ceil($('setup').offsetHeight + parseFloat(space.paddingTop) + parseFloat(space.paddingBottom));
+  if (wanted > asked || ended && shownPhase !== 'done') send('height', { value: String(asked = wanted) });
+  if (ended && shownPhase && shownPhase !== 'done') $('finish').focus();
+  shownPhase = phase;
+}
+
 function overview() {
   const { words: w, sizes, trouble, empty, fold, status } = view;
   let html = '';
@@ -93,6 +189,8 @@ function overview() {
   if (fold.folded) html += `<div class="row" id="folded"><span>${esc(w.foldedSessions)}</span><span class="value num">${esc(fold.folded)}</span></div>`;
   for (const choice of fold.choices) html += `<label class="row" id="row-${choice.id}"><span>${esc(choice.label)}</span><select data-choice="${choice.id}" data-value="${choice.value}">${
     choice.options.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>`;
+  if (fold.compression) html += `<div class="row" id="compression" title="${esc(w.codexCompressionOffDetail)}"><span id="compressionlabel">${esc(w.codexCompressionOff)}${fold.compression.note ? `<small role="status">${esc(fold.compression.note)}</small>` : ''}</span>
+    <button class="switch" role="switch" id="compressionswitch" aria-checked="${fold.compression.off}" aria-labelledby="compressionlabel"></button></div>`;
   if (fold.problem) html += `<div class="note" id="problem">${esc(fold.problem)}</div>`;
   html += '</div>';
   const well = status.health === 'healthy', open = parts || !well;
@@ -150,6 +248,13 @@ function render() {
   if (!view) return;
   const w = view.words;
   root.lang = view.lang;
+  root.toggleAttribute('data-setup', !!view.setup);
+  if (view.setup) {
+    show('head', '');
+    show('body', setup());
+    afterSetup();
+    return;
+  }
   show('head', `<div class="tabs" role="tablist">${[['overview', w.pageOverview], ['history', w.pageRecords]].map(([id, word]) => `<button role="tab" data-page="${id}" aria-selected="${page === id}">${esc(word)}</button>`).join('')}</div>
     <div class="more"><button class="icon" id="more" aria-haspopup="menu" aria-expanded="${menu}" aria-label="${esc(w.more)}"><svg class="arrow" viewBox="0 0 16 16" style="width:16px;height:16px;transform:none" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"/></svg></button>${
     menu ? `<div class="menu" role="menu">${[['check', w.checkStatus], null, ['export', w.exportDiagnostics], ['copy', w.copyDiagnostics], ['reveal', w.revealStatusFiles]].map(item => item ? `<button role="menuitem" data-do="${item[0]}">${esc(item[1])}</button>` : '<hr>').join('')}</div>` : ''}</div>`);
@@ -185,18 +290,26 @@ document.addEventListener('click', event => {
   if (button?.id === 'more') return toggleMenu(!menu);
   if (menu) toggleMenu(false);
   if (!button) return;
-  const { page: to, range: span, do: action } = button.dataset;
+  const { page: to, range: span, do: action, choose } = button.dataset;
+  if (button.ariaDisabled === 'true') return;
   if (to) { page = to; hover = -1; if (to === 'history') send('history', { range }); render(); }
   else if (span) { range = span; hover = -1; send('history', { range }); render(); }
   else if (action) send(action);
+  else if (choose) send('choose', { name: choose, value: String(button.ariaChecked !== 'true') });
+  else if (button.id === 'compressionswitch') send('compression', { value: String(!view.fold.compression.off) });
   else if (button.id === 'switch') send('set', { name: 'enabled', value: String(!view.fold.on) });
   else if (button.id === 'parts' && view.status.health === 'healthy') { parts = !parts; render(); }
 });
-document.addEventListener('change', event => { if (event.target.dataset.choice) send('set', { name: event.target.dataset.choice, value: event.target.value }); });
+document.addEventListener('change', event => {
+  const { choice, choose } = event.target.dataset;
+  if (choice) send('set', { name: choice, value: event.target.value });
+  else if (choose) send('choose', { name: choose, value: String(event.target.checked) });
+});
 document.addEventListener('toggle', event => { if (event.target.id === 'why') why = event.target.open; }, true);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && menu) toggleMenu(false, true);
   else if ((event.ctrlKey || event.metaKey) && 'wq'.includes(event.key.toLowerCase()) && event.key.length === 1) send('close');
+  if (event.key === 'Enter' && view?.setup && !event.target.closest('button')) document.querySelector('.primary').click();
   const list = event.target.closest('[role=menu], [role=tablist]'), step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
   if (list && step) {
     const all = [...list.querySelectorAll('button')];
@@ -207,6 +320,13 @@ document.addEventListener('keydown', event => {
   }
 });
 document.addEventListener('pointermove', event => {
+  if (view?.setup) {
+    // A pointer that happens to rest here must not spoil the opening.
+    const over = event.target.closest('#sheet')?.getBoundingClientRect(), before = sheet.pointer;
+    sheet.pointer = over && view.setup.strip && !sheet.opening && !still.matches ? (event.clientX - over.left) / over.width : null;
+    if (sheet.pointer !== null || before !== null) moveSheet();
+    return;
+  }
   const hero = !!event.target.closest('#hero');
   if (hero !== (unfold.over ?? false)) unfold(+(unfold.over = hero));
   const plot = event.target.closest('[data-plot]')?.querySelector('svg').getBoundingClientRect();
@@ -217,7 +337,9 @@ document.addEventListener('pointermove', event => {
   }
   if (next !== hover) { hover = next; if (page === 'history') render(); }
 });
-document.addEventListener('pointerleave', () => { if (unfold.over) unfold(+(unfold.over = false)); hover = -1; if (page === 'history') render(); });
+document.addEventListener('pointerleave', () => { sheet.pointer = null; if (unfold.over) unfold(+(unfold.over = false)); hover = -1; if (page === 'history') render(); });
 for (const name of ['contextmenu', 'dragover', 'drop']) document.addEventListener(name, event => event.preventDefault());
-addEventListener('resize', drawHero);
+addEventListener('resize', () => view?.setup ? drawSheet() : drawHero());
+// Codex or the person may have changed its setting in the meantime.
+addEventListener('focus', () => send('look'));
 send('ready');

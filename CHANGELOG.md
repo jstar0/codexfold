@@ -8,13 +8,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
-- `codexfold setup start --apply` sets CodexFold up in one step: it checks what is
-  missing, installs the service and takes over the session folders. If something
-  goes wrong, it undoes what it did. `setup status` and `setup count` say what is
-  missing and how much space your sessions take.
-- Codex's own compression can be turned off with `codexfold codex-compression off`,
-  because the two together take up more space than CodexFold alone. Turning
-  CodexFold off puts the setting back.
+- A first window sets CodexFold up on Linux. Unpack the download, open
+  `codexfold-app`, quit Codex and click one button. The window shows how much
+  space your sessions take and what is still missing. If something goes wrong, it
+  undoes what it did. Without a desktop, `codexfold setup start --apply` does the
+  same.
+- Codex's own compression can be turned off, because the two together take up more
+  space than CodexFold alone. The first window offers it, the App has a switch, and
+  there is `codexfold codex-compression off`. Turning CodexFold off puts the
+  setting back.
 - What is written to a folded session is folded too. Until now it stayed as it
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
@@ -22,6 +24,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Changed
 
+- Before anything has been folded, the App says when folding begins instead of
+  showing that 0 KB were saved.
 - `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
   most half of the processors, and `fs doctor` no longer rebuilds every file
   twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for

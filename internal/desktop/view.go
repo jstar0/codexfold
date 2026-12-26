@@ -14,6 +14,7 @@ type view struct {
 	Lang    string            `json:"lang"`
 	Locale  string            `json:"locale"`
 	Words   map[string]string `json:"words"`
+	Setup   *setupView        `json:"setup,omitempty"` // then the page shows nothing else
 	Empty   *emptyView        `json:"empty,omitempty"`
 	Sizes   *sizesView        `json:"sizes,omitempty"`
 	Trouble *troubleView      `json:"trouble,omitempty"`
@@ -49,6 +50,8 @@ type foldView struct {
 	Folded  string       `json:"folded"`
 	Problem string       `json:"problem"`
 	Choices []choiceView `json:"choices"`
+	// Compression is Codex's own, which works against folding.
+	Compression *compressionView `json:"compression,omitempty"`
 }
 
 type choiceView struct {
@@ -89,8 +92,13 @@ func (l Language) view(state snapshot) view {
 		shown.Empty = &emptyView{l.text("unconnectedTitle"), l.text("unconnectedDetail")}
 		return shown
 	}
-	if state.Sizes == nil {
+	switch {
+	case state.Sizes == nil:
 		shown.Empty = &emptyView{Title: l.text("noComponents")}
+	case state.Sizes.Original == 0:
+		// Zero of zero says nothing. When it will be more does.
+		shown.Sizes = nil
+		shown.Empty = &emptyView{Title: l.text("nothingFolded"), Detail: l.whenFoldingBegins(state.Settings)}
 	}
 	shown.Trouble = l.trouble(state)
 	status := &statusView{Health: state.Health.String(), Text: l.text(healthWords[state.Health])}
@@ -100,6 +108,17 @@ func (l Language) view(state snapshot) view {
 	shown.Status = status
 	return shown
 }
+
+// whenFoldingBegins is nothing when it does not begin by itself, or only for
+// sessions a person archives.
+func (l Language) whenFoldingBegins(settings Settings) string {
+	if !settings.Enabled || settings.ArchivedOnly {
+		return ""
+	}
+	return l.text("nothingFoldedDetail", l.text(idleWords[settings.Idle]))
+}
+
+var idleWords = map[string]string{"1h": "rangeOneHour", "6h": "durationSixHours", "24h": "durationOneDay"}
 
 func (l Language) sizes(s sizes) *sizesView {
 	original, onDisk := sizeText(s.Original), sizeText(s.OnDisk)
@@ -366,6 +385,8 @@ func (l Language) menu(state snapshot) []menuItem {
 		items = append(items, menuItem{Text: l.text("unconnectedTitle"), Action: "open"}, separator)
 	case state.Sizes == nil:
 		items = append(items, menuItem{Text: l.text("noComponents")}, separator)
+	case state.Sizes.Original == 0:
+		items = append(items, menuItem{Text: l.text("nothingFolded"), Action: "open"}, separator)
 	default:
 		sizes := l.sizes(*state.Sizes)
 		items = append(items, menuItem{Text: l.text("spaceSaved") + " " + sizes.Saved, Action: "open"}, menuItem{Text: sizes.Usage}, separator)
@@ -401,6 +422,8 @@ func (l Language) tooltip(state snapshot) string {
 		return l.line(state)
 	case state.Sizes == nil:
 		return l.text("noComponents")
+	case state.Sizes.Original == 0:
+		return l.text("nothingFolded")
 	default:
 		return l.text("spaceSaved") + " " + sizeText(state.Sizes.Saved())
 	}
