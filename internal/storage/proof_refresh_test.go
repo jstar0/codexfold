@@ -300,6 +300,10 @@ func TestMetadataSettledMeasuresChangeTimeAgainstTheRead(t *testing.T) {
 
 func setMetadataSettleWindow(t *testing.T, window time.Duration) {
 	t.Helper()
+	if window == 0 {
+		// On Windows time.Now can lag behind the time a file was just given.
+		window = -time.Second
+	}
 	old := SetMetadataSettleWindow(window)
 	t.Cleanup(func() { SetMetadataSettleWindow(old) })
 }
