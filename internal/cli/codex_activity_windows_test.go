@@ -20,3 +20,22 @@ func TestWindowsProcessNames(t *testing.T) {
 		t.Fatal("the programs that run could not be listed")
 	}
 }
+
+func TestWindowsNamesTheProgramAroundCodex(t *testing.T) {
+	programs := map[int]hostProcess{}
+	for id, program := range map[int]struct {
+		parent int
+		file   string
+	}{
+		2: {1, "sihost.exe"}, 3: {2, "ChatGPT.exe"}, 4: {3, "codex.exe"},
+		5: {1, "explorer.exe"}, 6: {5, "WindowsTerminal.exe"}, 7: {6, "powershell.exe"}, 8: {7, "node.exe"}, 9: {8, "codex.exe"},
+		10: {5, "cmd.exe"}, 11: {10, "codex.exe"},
+	} {
+		programs[id] = hostProcess{id, program.parent, windowsProcessName(program.file)}
+	}
+	for id, want := range map[int]string{4: "ChatGPT", 9: "windowsterminal", 11: ""} {
+		if name := codexProcessHost(programs[id], programs); name != want {
+			t.Errorf("Codex %d runs in %q, want %q", id, name, want)
+		}
+	}
+}

@@ -12,3 +12,6 @@ import (
 func AllowMounts(io.Writer) error         { return nil }
 func RestoreMountSetting(io.Writer) error { return nil }
 func ChangeWinFspSetting(bool) error      { return errors.New("there is no WinFsp on this system") }
+
+// MissingDriver names the driver that has to be installed first, or nothing.
+func MissingDriver() string { return "" }
