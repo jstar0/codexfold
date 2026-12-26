@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 const (
@@ -690,14 +693,13 @@ func validateDeletionNativeRetirementProof(path string, tombstone SessionDeletio
 
 func validateDeletionTerminalJournal(directory string, sessionID string) error {
 	path := filepath.Join(directory, "journal.jsonl")
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	state, _, err := readSessionState(filepath.Join(directory, "state.json"))
 	if err != nil {
 		return err
@@ -707,7 +709,7 @@ func validateDeletionTerminalJournal(directory string, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(bytes.NewReader(storage.WholeLines(data)))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	latest := make(map[string]JournalRecord)
 	for scanner.Scan() {

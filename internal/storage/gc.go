@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -1083,15 +1084,14 @@ func treeHasActiveLease(root string) (bool, error) {
 
 func journalPendingAt(directory string) (bool, error) {
 	path := filepath.Join(directory, "journal.jsonl")
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
+	decoder := json.NewDecoder(bytes.NewReader(WholeLines(data)))
 	latest := make(map[string]string)
 	for {
 		var record journalRecord

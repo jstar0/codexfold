@@ -1123,7 +1123,7 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			return err
 		}
 		session, closer, prepareErr := prepare(ctx, source, id)
-		owner := newSessionOwner(closer)
+		owner := newSessionOwner(session, closer)
 		f.renameMu.Lock()
 		f.mu.Lock()
 		after, statErr := os.Lstat(source)

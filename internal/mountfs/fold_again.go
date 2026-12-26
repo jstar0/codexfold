@@ -51,7 +51,7 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 	state := current.State()
 
 	session, closer, cause := options.Prepare(ctx, current, id)
-	next := newSessionOwner(closer)
+	next := newSessionOwner(session, closer)
 	if cause == nil && session == nil {
 		cause = errors.New("no session")
 	}

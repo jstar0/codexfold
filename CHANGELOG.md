@@ -33,6 +33,18 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- Reading a folded session right after changing it always shows the change. If
+  the background work loaded the session again at that very moment, a program
+  could read the content from before the change, until the next time it was
+  loaded a few seconds later. Nothing was lost: the change was stored, and a
+  program that wrote again in between got an input/output error.
+- Changing a session a moment after it was folded no longer fails with an
+  input/output error when its data has just been moved into a pack.
+- Old packs are removed sooner: a program that keeps a session open for writing
+  no longer holds on to the pack that was current when it opened the session.
+- A crash or a full disk at the very moment a change inside a folded session is
+  recorded no longer leaves the session unreadable after the next start. Its
+  content was never lost, but CodexFold refused to open it.
 - An installation that was killed halfway no longer leaves a hidden copy of the
   program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an

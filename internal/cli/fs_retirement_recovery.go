@@ -1005,13 +1005,12 @@ func validateTerminalRetirementJournal(directory string, sessionID string) error
 	if !info.Mode().IsRegular() {
 		return errors.New("retirement journal is not a regular file")
 	}
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	latest := make(map[string]vfs.JournalRecord)
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(bytes.NewReader(storage.WholeLines(data)))
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	for scanner.Scan() {
 		var record vfs.JournalRecord

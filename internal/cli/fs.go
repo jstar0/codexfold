@@ -3223,15 +3223,16 @@ func openManagedSessionWithNamespace(ctx context.Context, store string, state vf
 	if err != nil {
 		return nil, nil, err
 	}
-	var reader vfs.ObjectReader = resolver
-	if namespace && strings.HasPrefix(state.SessionID, "file-") {
-		reader = mountfs.NamespaceReader(store, resolver)
+	reader, closer := vfs.ObjectReader(resolver), io.Closer(resolver)
+	if namespace {
+		reader, closer = managedObjectReader(store, state.SessionID, resolver)
 	}
 	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader, NativeSnapshot: state.NativeSnapshot})
 	if err != nil {
-		_ = resolver.Close()
+		_ = closer.Close()
 		return nil, nil, err
 	}
+	managed.Own(closer)
 	return managed, resolver, nil
 }
 

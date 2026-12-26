@@ -33,13 +33,16 @@ type Session struct {
 	state            SessionState
 	statePath        string
 	directory        string
-	view             *View
+	source           *source
 	readerLeases     map[uint64]int
 	readerLeaseFiles map[uint64]*storage.Lease
 	writerOpen       bool
 	recoveryDeferred bool
-	budget           storage.Checker
-	beforeCOWPhase   func(string) error
+	// unfinishedCOW is the last journal record of a finished copy-on-write
+	// while it could not be written yet, on a full disk for example.
+	unfinishedCOW  *JournalRecord
+	budget         storage.Checker
+	beforeCOWPhase func(string) error
 }
 
 type VisibleInfo struct {
@@ -174,7 +177,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		}
 	}
 	session := &Session{
-		state: state, statePath: statePath, directory: directory, view: view,
+		state: state, statePath: statePath, directory: directory, source: &source{view: view},
 		readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease),
 		recoveryDeferred: options.DeferRecovery, budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
 	}
@@ -277,7 +280,11 @@ func (s *Session) prepareReading(generation uint64) {
 func (s *Session) OpenReader() (*ReadHandle, error) {
 	s.mu.Lock()
 	state := s.state
-	view := s.view
+	source := s.source
+	if err := source.hold(); err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("read a session that is closed: %w", err)
+	}
 	if s.readerLeases[state.Generation] == 0 {
 		leaseDirectory, err := s.readLeaseDirectory(state.Generation)
 		var lease *storage.Lease
@@ -286,6 +293,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 		}
 		if err != nil {
 			s.mu.Unlock()
+			_ = source.release()
 			return nil, fmt.Errorf("acquire reader generation lease: %w", err)
 		}
 		s.readerLeaseFiles[state.Generation] = lease
@@ -293,7 +301,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	s.readerLeases[state.Generation]++
 	s.mu.Unlock()
 
-	handle := &ReadHandle{session: s, generation: state.Generation, base: view, baseBytes: state.BaseBytes}
+	handle := &ReadHandle{session: s, generation: state.Generation, source: source, baseBytes: state.BaseBytes}
 	var path string
 	if state.BackingPath != "" {
 		path = state.BackingPath
@@ -303,13 +311,13 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		_ = s.releaseReader(state.Generation)
+		_ = s.releaseReader(state.Generation, source)
 		return nil, fmt.Errorf("open session reader file: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		_ = s.releaseReader(state.Generation)
+		_ = s.releaseReader(state.Generation, source)
 		return nil, fmt.Errorf("stat session reader file: %w", err)
 	}
 	handle.file = file
@@ -322,7 +330,7 @@ func (s *Session) OpenReader() (*ReadHandle, error) {
 	return handle, nil
 }
 
-func (s *Session) releaseReader(generation uint64) error {
+func (s *Session) releaseReader(generation uint64, source *source) error {
 	s.mu.Lock()
 	var lease *storage.Lease
 	if s.readerLeases[generation] <= 1 {
@@ -333,7 +341,7 @@ func (s *Session) releaseReader(generation uint64) error {
 		s.readerLeases[generation]--
 	}
 	s.mu.Unlock()
-	return lease.Close()
+	return errors.Join(lease.Close(), source.release())
 }
 
 func (s *Session) OpenWriter() (*WriteHandle, error) {
@@ -455,9 +463,8 @@ func (g *WriterLeaseGuard) Close() error {
 func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	if s.state.BackingPath != "" {
-		path := s.state.BackingPath
-		s.mu.Unlock()
-		return path, nil
+		defer s.mu.Unlock()
+		return s.state.BackingPath, s.finishCOWLocked()
 	}
 	currentGeneration := s.state.Generation
 	baseBytes, baseSHA256 := s.state.BaseBytes, s.state.BaseSHA256
@@ -589,14 +596,26 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 		return "", err
 	}
 	s.state = next
+	s.unfinishedCOW = &JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "complete", Candidate: next, FinalPath: backingPath, Native: verified}
 	s.prepareReading(next.Generation)
 	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "state-published", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
 		return "", err
 	}
-	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "complete", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
-		return "", err
+	return backingPath, s.finishCOWLocked()
+}
+
+// finishCOWLocked records that the backing is complete, before anything changes
+// it. Recovery compares the backing of an unfinished copy-on-write with the
+// journal and would refuse one that has been written to since.
+func (s *Session) finishCOWLocked() error {
+	if s.unfinishedCOW == nil {
+		return nil
 	}
-	return backingPath, nil
+	if err := appendJournal(s.directory, *s.unfinishedCOW); err != nil {
+		return err
+	}
+	s.unfinishedCOW = nil
+	return nil
 }
 func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwrite bool) (NativeFile, error) {
 	if target == "" {

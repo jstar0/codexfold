@@ -61,8 +61,14 @@ type sessionOwner struct {
 	closeErr   error
 }
 
-func newSessionOwner(closer io.Closer) *sessionOwner {
-	return &sessionOwner{closer: closer}
+// newSessionOwner makes the session close what it reads from, closer, when the
+// session is no longer served and no longer open.
+func newSessionOwner(session *vfs.Session, closer io.Closer) *sessionOwner {
+	if session == nil {
+		return &sessionOwner{closer: closer}
+	}
+	session.Own(closer)
+	return &sessionOwner{closer: session}
 }
 
 func (o *sessionOwner) acquire() bool {
@@ -525,7 +531,7 @@ func (f *Filesystem) AddSession(sessionID string, session *vfs.Session) error {
 // AddSessionOwned transfers ownership of closer to the filesystem, including
 // when validation or insertion fails.
 func (f *Filesystem) AddSessionOwned(sessionID string, session *vfs.Session, closer io.Closer) error {
-	owner := newSessionOwner(closer)
+	owner := newSessionOwner(session, closer)
 	if sessionID == "" || strings.ContainsAny(sessionID, "/\\\x00") || session == nil {
 		return errors.Join(errors.New("safe session ID and session are required"), owner.retire())
 	}
@@ -549,21 +555,37 @@ func (f *Filesystem) UpsertSession(sessionID string, session *vfs.Session) error
 	return f.UpsertSessionOwned(sessionID, session, nil)
 }
 
-// UpsertSessionOwned transfers ownership of closer to the filesystem. An old
-// owner is retired after the replacement becomes visible and stays alive only
-// while existing file handles still reference it.
+// putSessionLocked serves sessionID from session. A file that is already served
+// takes over what session knows and stays the one Session of that file, whoever
+// has it open. The caller retires the owner it returns, which has what is no
+// longer needed, after unlocking.
+func (f *Filesystem) putSessionLocked(sessionID string, session *vfs.Session, owner *sessionOwner) (*sessionOwner, error) {
+	current := f.sessions[sessionID]
+	if current == session {
+		return nil, nil
+	}
+	if current != nil {
+		if adopted, err := current.Adopt(session); err != nil || adopted {
+			return owner, err
+		}
+	}
+	previous := f.owners[sessionID]
+	f.sessions[sessionID], f.owners[sessionID] = session, owner
+	return previous, nil
+}
+
+// UpsertSessionOwned transfers ownership of closer to the filesystem. What the
+// session was read from before stays open while someone still reads from it.
 func (f *Filesystem) UpsertSessionOwned(sessionID string, session *vfs.Session, closer io.Closer) error {
-	owner := newSessionOwner(closer)
+	owner := newSessionOwner(session, closer)
 	if sessionID == "" || strings.ContainsAny(sessionID, "/\\\x00") || session == nil {
 		return errors.Join(errors.New("safe session ID and session are required"), owner.retire())
 	}
 	f.mu.Lock()
-	previous := f.owners[sessionID]
-	f.sessions[sessionID] = session
-	f.owners[sessionID] = owner
+	previous, err := f.putSessionLocked(sessionID, session, owner)
 	f.mu.Unlock()
 	f.bumpNamespaceVersion()
-	return previous.retire()
+	return errors.Join(err, previous.retire())
 }
 
 func (f *Filesystem) AddSessionAt(sessionID string, name string, session *vfs.Session) error {
@@ -572,7 +594,7 @@ func (f *Filesystem) AddSessionAt(sessionID string, name string, session *vfs.Se
 
 // AddSessionAtOwned is the canonical-namespace form of AddSessionOwned.
 func (f *Filesystem) AddSessionAtOwned(sessionID string, name string, session *vfs.Session, closer io.Closer) error {
-	owner := newSessionOwner(closer)
+	owner := newSessionOwner(session, closer)
 	cleaned := cleanPath(name)
 	if !f.canonical || !safeSessionID(sessionID) || session == nil || !namespaceFilePath(cleaned) {
 		return errors.Join(errors.New("canonical filesystem, safe session ID, path, and session are required"), owner.retire())
@@ -613,7 +635,7 @@ func (f *Filesystem) UpsertSessionAt(sessionID string, name string, session *vfs
 
 // UpsertSessionAtOwned is the canonical-namespace form of UpsertSessionOwned.
 func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session *vfs.Session, closer io.Closer) error {
-	owner := newSessionOwner(closer)
+	owner := newSessionOwner(session, closer)
 	cleaned := cleanPath(name)
 	if !f.canonical || !safeSessionID(sessionID) || session == nil || !namespaceFilePath(cleaned) {
 		return errors.Join(errors.New("canonical filesystem, safe session ID, path, and session are required"), owner.retire())
@@ -632,6 +654,11 @@ func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session
 		f.mu.Unlock()
 		return errors.Join(errors.New("managed session deletion publication is in progress"), owner.retire())
 	}
+	previous, err := f.putSessionLocked(sessionID, session, owner)
+	if err != nil {
+		f.mu.Unlock()
+		return errors.Join(err, previous.retire())
+	}
 	f.ensureDirectoryChainLocked(path.Dir(cleaned))
 	var previousPath string
 	for route, currentID := range f.paths {
@@ -645,11 +672,8 @@ func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session
 			f.paths[previousPath] = sessionID
 		}
 		f.mu.Unlock()
-		return errors.Join(err, owner.retire())
+		return errors.Join(err, previous.retire())
 	}
-	previous := f.owners[sessionID]
-	f.sessions[sessionID] = session
-	f.owners[sessionID] = owner
 	f.paths[cleaned] = sessionID
 	if previousPath != cleaned {
 		now := time.Now()
@@ -659,7 +683,7 @@ func (f *Filesystem) UpsertSessionAtOwned(sessionID string, name string, session
 		f.bumpDirectoryGenerationLocked(path.Dir(cleaned), now)
 	}
 	delete(f.nativeFirst, sessionID)
-	f.registerRetainedPathLocked(sessionID, session)
+	f.registerRetainedPathLocked(sessionID, f.sessions[sessionID])
 	f.mu.Unlock()
 	f.bumpNamespaceVersion()
 	return previous.retire()
@@ -1481,8 +1505,7 @@ func (f *Filesystem) rereadThroughReloadedSession(handle *fileHandle, destinatio
 	if sessionID == "" {
 		return 0, syscall.EIO
 	}
-	f.invalidateSession(sessionID)
-	session, owner, errno := f.loadSessionForPath(sessionID)
+	session, owner, errno := f.loadSession(sessionID, true)
 	if errno != 0 {
 		return 0, errno
 	}
@@ -1511,20 +1534,6 @@ func (f *Filesystem) rereadThroughReloadedSession(handle *fileHandle, destinatio
 	_ = previousOwner.release()
 	f.recordSessionLoad("session_read_reloaded", sessionID, 1, 0, syscall.EIO)
 	return n, 0
-}
-
-// invalidateSession drops one cached session so the next load reopens it
-// against the current generation. The retained owner is retired, not closed
-// outright, so an in-flight reader on the old generation finishes normally.
-func (f *Filesystem) invalidateSession(sessionID string) {
-	f.mu.Lock()
-	owner := f.owners[sessionID]
-	delete(f.sessions, sessionID)
-	delete(f.owners, sessionID)
-	f.mu.Unlock()
-	if owner != nil {
-		_ = owner.retire()
-	}
 }
 
 // StreamNativeRead exposes only a stable, ordinary native file range to the
@@ -2329,6 +2338,12 @@ const (
 // and are never retried, so a permanently missing or forbidden route still
 // fails immediately.
 func (f *Filesystem) loadSessionForPath(sessionID string) (*vfs.Session, *sessionOwner, syscall.Errno) {
+	return f.loadSession(sessionID, false)
+}
+
+// loadSession loads a session that is already loaded only when asked to do it
+// again, which moves it to the current packs.
+func (f *Filesystem) loadSession(sessionID string, again bool) (*vfs.Session, *sessionOwner, syscall.Errno) {
 	budget := f.loadRetryBudget
 	if budget <= 0 {
 		budget = defaultSessionLoadBudget
@@ -2344,7 +2359,7 @@ func (f *Filesystem) loadSessionForPath(sessionID string) (*vfs.Session, *sessio
 	started := time.Now()
 	attempts := 0
 	for {
-		session, owner, errno := f.loadSessionOnce(sessionID)
+		session, owner, errno := f.loadSessionOnce(sessionID, again)
 		attempts++
 		if errno != syscall.EIO {
 			if attempts > 1 {
@@ -2391,13 +2406,13 @@ func (f *Filesystem) SetSessionLoadRecorder(recorder func(string)) {
 // loadSessionOnce performs exactly one load attempt. It never holds the global
 // load mutex across a wait, so one session stalled inside a store transition
 // cannot block first access to every other session.
-func (f *Filesystem) loadSessionOnce(sessionID string) (*vfs.Session, *sessionOwner, syscall.Errno) {
+func (f *Filesystem) loadSessionOnce(sessionID string, again bool) (*vfs.Session, *sessionOwner, syscall.Errno) {
 	f.mu.RLock()
 	session := f.sessions[sessionID]
 	owner := f.owners[sessionID]
 	loader := f.loader
 	f.mu.RUnlock()
-	if session != nil {
+	if session != nil && !again {
 		return session, owner, 0
 	}
 	if loader == nil {
@@ -2410,7 +2425,7 @@ func (f *Filesystem) loadSessionOnce(sessionID string) (*vfs.Session, *sessionOw
 	owner = f.owners[sessionID]
 	loader = f.loader
 	f.mu.RUnlock()
-	if session != nil {
+	if session != nil && !again {
 		return session, owner, 0
 	}
 	if loader == nil {
@@ -2421,22 +2436,15 @@ func (f *Filesystem) loadSessionOnce(sessionID string) (*vfs.Session, *sessionOw
 		return nil, nil, errnoFor(err)
 	}
 	if loaded == nil {
-		_ = newSessionOwner(closer).retire()
+		_ = newSessionOwner(nil, closer).retire()
 		return nil, nil, syscall.EIO
 	}
-	loadedOwner := newSessionOwner(closer)
+	loadedOwner := newSessionOwner(loaded, closer)
 	f.mu.Lock()
-	if session = f.sessions[sessionID]; session == nil {
-		f.sessions[sessionID] = loaded
-		f.owners[sessionID] = loadedOwner
-		session = loaded
-		owner = loadedOwner
-		loadedOwner = nil
-	} else {
-		owner = f.owners[sessionID]
-	}
+	previous, err := f.putSessionLocked(sessionID, loaded, loadedOwner)
+	session, owner = f.sessions[sessionID], f.owners[sessionID]
 	f.mu.Unlock()
-	if err := loadedOwner.retire(); err != nil {
+	if err := errors.Join(err, previous.retire()); err != nil {
 		return nil, nil, errnoFor(err)
 	}
 	return session, owner, 0

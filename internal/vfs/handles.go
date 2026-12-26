@@ -17,7 +17,7 @@ import (
 type ReadHandle struct {
 	session    *Session
 	generation uint64
-	base       *View
+	source     *source
 	baseBytes  int64
 	file       *os.File
 	backing    bool
@@ -31,9 +31,13 @@ func (h *ReadHandle) Size() int64 { return h.size }
 
 // Follow brings the size up to what the session holds now, so a file kept open
 // sees later writes the way any open file does. It reports false when the
-// session has moved to another generation and the handle must be reopened.
+// session has moved to another generation or reads from other packs, and the
+// handle must be reopened.
 func (h *ReadHandle) Follow() (bool, error) {
-	if h.session.State().Generation != h.generation {
+	h.session.mu.Lock()
+	moved := h.session.state.Generation != h.generation || h.session.source != h.source
+	h.session.mu.Unlock()
+	if moved {
 		return false, nil
 	}
 	info, err := h.file.Stat()
@@ -81,7 +85,7 @@ func (h *ReadHandle) ReadAt(ctx context.Context, destination []byte, offset int6
 		if remaining := h.baseBytes - offset; int64(need) > remaining {
 			need = int(remaining)
 		}
-		n, err := h.base.ReadAt(ctx, destination[:need], offset)
+		n, err := h.source.view.ReadAt(ctx, destination[:need], offset)
 		written += n
 		offset += int64(n)
 		if n != need {
@@ -114,7 +118,7 @@ func (h *ReadHandle) ReadAt(ctx context.Context, destination []byte, offset int6
 
 func (h *ReadHandle) Close() error {
 	h.closeOnce.Do(func() {
-		h.closeErr = errors.Join(h.file.Close(), h.session.releaseReader(h.generation))
+		h.closeErr = errors.Join(h.file.Close(), h.session.releaseReader(h.generation, h.source))
 	})
 	return h.closeErr
 }
