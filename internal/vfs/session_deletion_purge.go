@@ -31,6 +31,10 @@ const (
 	sessionDeletionGenerationSourceLinux  = "FS_IOC_GETVERSION"
 	sessionDeletionBirthtimeSourceLinux   = "statx.AT_EMPTY_PATH.STATX_BTIME"
 
+	sessionDeletionObjectProofWindows      = "windows-ntfs-file-id-creation-time-v1"
+	sessionDeletionGenerationSourceWindows = "ntfs.file_id.sequence_number"
+	sessionDeletionBirthtimeSourceWindows  = "BY_HANDLE_FILE_INFORMATION.ftCreationTime"
+
 	sessionDeletionPurgePrepared = "prepared"
 	sessionDeletionPurgeRenamed  = "renamed"
 	sessionDeletionPurgeComplete = "complete"
@@ -1209,6 +1213,10 @@ func validSessionDeletionPurgeObject(object SessionDeletionPurgeObject) bool {
 		return object.Generation != 0 &&
 			object.GenerationSource == sessionDeletionGenerationSourceLinux &&
 			object.BirthtimeSource == sessionDeletionBirthtimeSourceLinux
+	case sessionDeletionObjectProofWindows:
+		return object.Generation != 0 &&
+			object.GenerationSource == sessionDeletionGenerationSourceWindows &&
+			object.BirthtimeSource == sessionDeletionBirthtimeSourceWindows
 	default:
 		return false
 	}
