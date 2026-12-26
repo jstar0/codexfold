@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -133,6 +134,11 @@ func InstalledVersion() string {
 
 // Install installs CodexFold, or brings what is installed to this version.
 func (s *Setup) Install(ctx context.Context) error {
+	release, err := s.alone()
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := s.prepare(); err != nil {
 		return err
 	}
@@ -236,6 +242,11 @@ func replaceProgram(from, to string) error {
 // Remove writes every session back as an ordinary file and takes away what
 // Install added. Until every file is back it changes nothing else.
 func (s *Setup) Remove(ctx context.Context) error {
+	release, err := s.alone()
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := s.prepare(); err != nil {
 		return err
 	}
@@ -310,6 +321,7 @@ func (s *Setup) removeStore() error {
 	}
 	native := filepath.Join(s.home, "fold-native")
 	left := ""
+	var folders []string
 	err := filepath.WalkDir(native, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -318,6 +330,7 @@ func (s *Setup) removeStore() error {
 			left = path
 			return fs.SkipAll
 		}
+		folders = append(folders, path)
 		return err
 	})
 	if err != nil {
@@ -326,7 +339,13 @@ func (s *Setup) removeStore() error {
 	if left != "" {
 		return fmt.Errorf("%s still holds a session, so it and fold-store stay", left)
 	}
-	return errors.Join(os.RemoveAll(native), os.RemoveAll(filepath.Join(s.home, "fold-store")))
+	// Only empty folders go, so a file that arrives now stays too.
+	for _, folder := range slices.Backward(folders) {
+		if err := os.Remove(folder); err != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(filepath.Join(s.home, "fold-store"))
 }
 
 // removePrograms deletes the programs. One that is just ending is waited for.
