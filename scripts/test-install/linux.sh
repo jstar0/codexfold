@@ -14,6 +14,7 @@ service_pid() { systemctl --user show -P MainPID "$unit"; } # 0 while it is not 
 kill_process() { kill -KILL "$1"; }
 is_mounted() { mountpoint -q "$1"; }
 show_service() { systemctl --user status "$unit" --no-pager 2>&1 | tail -n 20; }
+show_programs() { ps -eo pid,ppid,etime,args; }
 remove_service() {
   systemctl --user disable --now "$unit" >/dev/null 2>&1
   fusermount3 -uz "$CODEX_HOME/fold-fs" 2>/dev/null
