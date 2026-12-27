@@ -31,7 +31,7 @@ codexfold fold <会话 ID> --apply     # 折好存进 ~/.codex/fold-store
 codexfold unfold <会话 ID> --to 还原后的文件.jsonl
 ```
 
-折叠不会动原文件。想连原文件一起删，要再加 `--remove-source`；没归档的会话还要加 `--allow-active`。删之前会完整还原一遍，对上了才删。删掉后 Codex 就读不到这段会话了，需要时用 `codexfold materialize <会话 ID>` 放回原处。
+折叠不会动原文件。想连原文件一起删，要再加 `--remove-source`；没归档的会话还要加 `--allow-active`。删之前会完整还原一遍，对上了才删。删掉后 Codex 就读不到这段会话了，需要时用 `codexfold materialize <会话 ID>` 放回原处。这时唯一的一份在 `fold-store` 里，删它之前要先放回。
 
 ## 比较和归档
 
