@@ -25,7 +25,9 @@ type UnfoldOptions struct {
 	TargetPath string
 	Overwrite  bool
 	Budget     storage.Checker
-	Reader     ObjectReader
+	// Reader is asked first. What it does not have is read from the store's
+	// loose objects, where everything folded since the last pack still is.
+	Reader ObjectReader
 }
 
 func Unfold(ctx context.Context, storeDir string, sessionID string, targetPath string, overwrite bool) (UnfoldResult, error) {
@@ -73,7 +75,10 @@ func UnfoldWithOptions(ctx context.Context, storeDir string, sessionID string, o
 	}
 	temporaryPath := temporary.Name()
 	defer func() { _ = os.Remove(temporaryPath) }()
-	reader := openObjectReader(storeDir, options.Reader)
+	reader := ObjectReader(NewObjectStore(storeDir))
+	if options.Reader != nil {
+		reader = fallbackObjectReader{primary: options.Reader, fallback: reader}
+	}
 	hasher := sha256.New()
 	var bytesWritten int64
 	for _, part := range manifest.Parts {
