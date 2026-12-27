@@ -35,16 +35,27 @@ type nativeNamespaceRefreshEntry struct {
 	directory bool
 }
 
-type nativeNamespaceWatcher struct {
-	path      string
-	directory bool
-	objectID  string
+// nativeNamespaceFile is a native file or folder with a watch on it.
+type nativeNamespaceFile struct {
+	path       string
+	descriptor int
+	// What the watch is on. The path can lead to another file by now.
+	objectID string
+	entry    nativeNamespaceSnapshotEntry
+	// The names in a folder when it was last read.
+	names map[string]struct{}
+}
+
+// nativeNamespaceFiles are all native files and folders, each with a watch.
+type nativeNamespaceFiles struct {
+	root         string
+	queue        int
+	byPath       map[string]*nativeNamespaceFile
+	byDescriptor map[int]*nativeNamespaceFile
 }
 
 // How long names that could not be refreshed wait for the next try.
 var nativeNamespaceRefreshRetry = 5 * time.Second
-
-type nativeNamespaceSnapshot map[string]nativeNamespaceSnapshotEntry
 
 func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 	f.mu.RLock()
@@ -61,96 +72,11 @@ func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 			return fmt.Errorf("prepare native namespace %s: %w", namespace, err)
 		}
 	}
-	queue, err := unix.Kqueue()
-	if err != nil {
-		return fmt.Errorf("create native namespace kqueue: %w", err)
-	}
-	defer unix.Close(queue)
-	watchers := make(map[int]nativeNamespaceWatcher)
-	watchersByPath := make(map[string]int)
-	closeWatchers := func() {
-		for descriptor := range watchers {
-			_ = unix.Close(descriptor)
-		}
-		clear(watchers)
-		clear(watchersByPath)
-	}
-	defer closeWatchers()
-	rescan := func() (nativeNamespaceSnapshot, error) {
-		seen := make(map[string]struct{})
-		watchEntry := func(name string, info os.FileInfo) error {
-			name = filepath.Clean(name)
-			seen[name] = struct{}{}
-			objectID := fileObjectIdentity(info)
-			if descriptor, exists := watchersByPath[name]; exists {
-				watcher := watchers[descriptor]
-				if watcher.directory == info.IsDir() && watcher.objectID == objectID {
-					return nil
-				}
-				// A parent-directory event can arrive without a useful event for
-				// the displaced inode. Reopen by pathname whenever its identity
-				// changed, or subsequent appends stay attached to the old inode.
-				_ = unix.Close(descriptor)
-				delete(watchers, descriptor)
-				delete(watchersByPath, name)
-			}
-			descriptor, err := unix.Open(name, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
-			if err != nil {
-				if errors.Is(err, unix.ENOENT) {
-					return nil
-				}
-				return err
-			}
-			event := unix.Kevent_t{
-				Ident: uint64(descriptor), Filter: unix.EVFILT_VNODE,
-				Flags: unix.EV_ADD | unix.EV_ENABLE | unix.EV_CLEAR,
-				Fflags: unix.NOTE_WRITE | unix.NOTE_EXTEND | unix.NOTE_DELETE | unix.NOTE_RENAME |
-					unix.NOTE_ATTRIB | unix.NOTE_LINK | unix.NOTE_REVOKE,
-			}
-			if _, err := unix.Kevent(queue, []unix.Kevent_t{event}, nil, nil); err != nil {
-				_ = unix.Close(descriptor)
-				return err
-			}
-			var opened unix.Stat_t
-			if err := unix.Fstat(descriptor, &opened); err != nil {
-				_ = unix.Close(descriptor)
-				return err
-			}
-			watchers[descriptor] = nativeNamespaceWatcher{
-				path: name, directory: info.IsDir(),
-				objectID: fmt.Sprintf("native:%d:%d", opened.Dev, opened.Ino),
-			}
-			watchersByPath[name] = descriptor
-			return nil
-		}
-		rootInfo, err := os.Lstat(root)
-		if err != nil {
-			return nil, err
-		}
-		if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("native namespace root is not a plain directory")
-		}
-		if err := watchEntry(root, rootInfo); err != nil {
-			return nil, err
-		}
-		snapshot, err := scanNativeNamespace(root, watchEntry)
-		if err != nil {
-			return nil, err
-		}
-		for name, descriptor := range watchersByPath {
-			if _, exists := seen[name]; exists {
-				continue
-			}
-			_ = unix.Close(descriptor)
-			delete(watchers, descriptor)
-			delete(watchersByPath, name)
-		}
-		return snapshot, nil
-	}
-	snapshot, err := rescan()
+	files, err := openNativeNamespaceFiles(root)
 	if err != nil {
 		return err
 	}
+	defer files.close()
 	pendingRefreshes := make(map[string]nativeNamespaceRefreshEntry)
 	var retryRefresh time.Time
 	f.bumpNamespaceVersion()
@@ -160,118 +86,22 @@ func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 			return err
 		}
 		timeout := unix.NsecToTimespec((500 * time.Millisecond).Nanoseconds())
-		count, err := unix.Kevent(queue, nil, events, &timeout)
+		count, err := unix.Kevent(files.queue, nil, events, &timeout)
 		if err != nil {
 			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			return fmt.Errorf("wait for native namespace event: %w", err)
 		}
-		if count > 0 {
-			changedSet := make(map[string]struct{})
-			changedFiles := make(map[string]nativeNamespaceWatcher)
-			internalFiles := make(map[string]nativeNamespaceWatcher)
-			externalChange := false
-			fullRescan := false
-			for _, event := range events[:count] {
-				watcher, exists := watchers[int(event.Ident)]
-				if !exists {
-					continue
-				}
-				if watcher.path == root {
-					// Activation replaces the namespace directories after the
-					// daemon has started. Keep their parent watched so a rename or
-					// recreation restores the child watches immediately.
-					externalChange = true
-					fullRescan = true
-					for _, namespace := range nsroots.Names() {
-						changedSet["/"+namespace] = struct{}{}
-					}
-					continue
-				}
-				route, ok := nativeNamespaceRoute(root, watcher.path)
-				if !ok {
-					continue
-				}
-				if !watcher.directory && f.nativeInternalMutationSuppressed(watcher.path) {
-					internalFiles[route] = watcher
-					continue
-				}
-				externalChange = true
-				if watcher.directory {
-					changedSet[route] = struct{}{}
-					fullRescan = true
-				} else {
-					changedFiles[route] = watcher
-				}
-				if !watcher.directory || event.Fflags&(unix.NOTE_DELETE|unix.NOTE_RENAME) != 0 {
-					changedSet[filepath.ToSlash(filepath.Dir(route))] = struct{}{}
-				}
-				if event.Fflags&(unix.NOTE_DELETE|unix.NOTE_RENAME|unix.NOTE_REVOKE) != 0 {
-					// EVFILT_VNODE follows the opened inode, not its pathname. A
-					// replacement at the same path needs a newly opened descriptor.
-					// Otherwise rescan reuses the old watch forever and misses later
-					// content-only writes to the replacement file/directory.
-					descriptor := int(event.Ident)
-					_ = unix.Close(descriptor)
-					delete(watchers, descriptor)
-					delete(watchersByPath, watcher.path)
-					fullRescan = true
-				}
+		directories, changed, err := files.take(events[:count], f.nativeInternalMutationSuppressed)
+		if err != nil {
+			return err
+		}
+		if len(directories) != 0 {
+			for _, entry := range changed {
+				pendingRefreshes[entry.route] = entry
 			}
-			current := cloneNativeNamespaceSnapshot(snapshot)
-			if fullRescan {
-				current, err = rescan()
-				if err != nil {
-					return err
-				}
-			} else {
-				for route, watcher := range changedFiles {
-					entry, exists, entryErr := nativeNamespaceEntry(watcher.path)
-					if entryErr != nil {
-						return fmt.Errorf("refresh native namespace entry %s: %w", route, entryErr)
-					}
-					if exists {
-						current[route] = entry
-					} else {
-						delete(current, route)
-					}
-				}
-				for route, watcher := range internalFiles {
-					entry, exists, entryErr := nativeNamespaceEntry(watcher.path)
-					if entryErr != nil {
-						return fmt.Errorf("refresh internal native namespace entry %s: %w", route, entryErr)
-					}
-					if exists {
-						current[route] = entry
-					} else {
-						delete(current, route)
-					}
-				}
-			}
-			comparison := snapshot
-			if len(internalFiles) != 0 {
-				comparison = cloneNativeNamespaceSnapshot(snapshot)
-				for route := range internalFiles {
-					if entry, exists := current[route]; exists {
-						comparison[route] = entry
-					} else {
-						delete(comparison, route)
-					}
-				}
-			}
-			if externalChange {
-				mergeNativeNamespaceRefreshEntries(pendingRefreshes, nativeNamespaceRefreshDelta(comparison, current))
-			}
-			snapshot = current
-			if !externalChange {
-				continue
-			}
-			changed := make([]string, 0, len(changedSet))
-			for route := range changedSet {
-				changed = append(changed, route)
-			}
-			f.bumpDirectoryGenerations(changed)
+			f.bumpDirectoryGenerations(directories)
 			f.bumpNamespaceVersion()
 		}
 		// A mount can be briefly unavailable while FSKit starts or remounts. The
@@ -283,61 +113,268 @@ func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 	}
 }
 
-func scanNativeNamespace(root string, watchEntry func(string, os.FileInfo) error) (nativeNamespaceSnapshot, error) {
-	snapshot := make(nativeNamespaceSnapshot)
-	for _, namespace := range nsroots.Names() {
-		base := filepath.Join(root, namespace)
-		err := filepath.WalkDir(base, func(name string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				if errors.Is(walkErr, os.ErrNotExist) {
-					return nil
-				}
-				return walkErr
-			}
-			route, ok := nativeNamespaceRoute(root, name)
-			if !ok {
-				return nil
-			}
-			rootDirectory := nsroots.Is(route)
-			if !rootDirectory && !nativeNamespaceRefreshCandidate(route) {
-				if entry.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			info, err := entry.Info()
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if !info.IsDir() && !info.Mode().IsRegular() {
-				return nil
-			}
-			if watchEntry != nil {
-				if err := watchEntry(name, info); err != nil {
-					return err
-				}
-				info, err = os.Lstat(name)
-				if errors.Is(err, os.ErrNotExist) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-			}
-			if rootDirectory {
-				return nil
-			}
-			snapshot[route] = nativeNamespaceEntryFromInfo(info)
-			return nil
-		})
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("scan native namespace %s: %w", namespace, err)
+func openNativeNamespaceFiles(root string) (*nativeNamespaceFiles, error) {
+	queue, err := unix.Kqueue()
+	if err != nil {
+		return nil, fmt.Errorf("create native namespace kqueue: %w", err)
+	}
+	n := &nativeNamespaceFiles{
+		root: filepath.Clean(root), queue: queue,
+		byPath: make(map[string]*nativeNamespaceFile), byDescriptor: make(map[int]*nativeNamespaceFile),
+	}
+	if _, err := n.lookAtRoot(); err != nil {
+		n.close()
+		return nil, err
+	}
+	return n, nil
+}
+
+func (n *nativeNamespaceFiles) lookAtRoot() ([]nativeNamespaceRefreshEntry, error) {
+	info, err := os.Lstat(n.root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("native namespace root is not a plain directory")
+	}
+	return n.look(n.root, info)
+}
+
+func (n *nativeNamespaceFiles) close() {
+	for descriptor := range n.byDescriptor {
+		_ = unix.Close(descriptor)
+	}
+	_ = unix.Close(n.queue)
+}
+
+// take brings the files up to date after events, and returns the folders in
+// which something changed and what is new or different. Only the folders that
+// changed are read. internal says which files the service has just changed
+// itself: nobody has to be told about those.
+func (n *nativeNamespaceFiles) take(events []unix.Kevent_t, internal func(string) bool) ([]string, []nativeNamespaceRefreshEntry, error) {
+	directories := make(map[string]struct{})
+	changed := make(map[string]nativeNamespaceRefreshEntry)
+	internalFiles := make(map[string]struct{})
+	read := make(map[string]struct{})
+	keep := func(entries []nativeNamespaceRefreshEntry) {
+		for _, entry := range entries {
+			changed[entry.route] = entry
 		}
 	}
-	return snapshot, nil
+	for _, event := range events {
+		file, exists := n.byDescriptor[int(event.Ident)]
+		if !exists {
+			continue
+		}
+		if file.path == n.root {
+			// Activation replaces the namespace directories after the daemon
+			// has started.
+			entries, err := n.lookAtRoot()
+			if err != nil {
+				return nil, nil, err
+			}
+			keep(entries)
+			read[n.root] = struct{}{}
+			for _, namespace := range nsroots.Names() {
+				directories["/"+namespace] = struct{}{}
+			}
+			continue
+		}
+		route, ok := nativeNamespaceRoute(n.root, file.path)
+		if !ok {
+			continue
+		}
+		directory := file.entry.directory
+		moved := event.Fflags&(unix.NOTE_DELETE|unix.NOTE_RENAME) != 0
+		if !directory {
+			entry, exists, err := nativeNamespaceEntry(file.path)
+			if err != nil {
+				return nil, nil, fmt.Errorf("refresh native namespace entry %s: %w", route, err)
+			}
+			if exists && entry != file.entry {
+				file.entry = entry
+				changed[route] = nativeNamespaceRefreshEntry{route: route, directory: entry.directory}
+			}
+			if internal(file.path) {
+				internalFiles[route] = struct{}{}
+				continue
+			}
+		} else {
+			directories[route] = struct{}{}
+			read[file.path] = struct{}{}
+		}
+		if !directory || moved {
+			directories[path.Dir(route)] = struct{}{}
+		}
+		if moved || event.Fflags&unix.NOTE_REVOKE != 0 {
+			// The watch stays with the file and not with its name. Whatever has
+			// the name now gets a watch of its own, even if the file system gave
+			// it the number of the file that is gone.
+			n.forget(file.path)
+			read[filepath.Dir(file.path)] = struct{}{}
+		}
+	}
+	names := make([]string, 0, len(read))
+	for name := range read {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		entries, err := n.read(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		keep(entries)
+	}
+	routes := make([]string, 0, len(directories))
+	for route := range directories {
+		routes = append(routes, route)
+	}
+	entries := make([]nativeNamespaceRefreshEntry, 0, len(changed))
+	for route, entry := range changed {
+		if _, own := internalFiles[route]; !own {
+			entries = append(entries, entry)
+		}
+	}
+	return routes, entries, nil
+}
+
+// read looks at every name in one folder, and into the folders that are new.
+// It returns what is new or different.
+func (n *nativeNamespaceFiles) read(directory string) ([]nativeNamespaceRefreshEntry, error) {
+	folder := n.byPath[directory]
+	if folder == nil || !folder.entry.directory {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ENOTDIR) {
+		return nil, fmt.Errorf("scan native namespace %s: %w", directory, err)
+	}
+	var changed []nativeNamespaceRefreshEntry
+	before := folder.names
+	folder.names = make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		name := filepath.Join(directory, entry.Name())
+		route, ok := nativeNamespaceRoute(n.root, name)
+		if !ok || !nativeNamespaceRefreshCandidate(route) {
+			continue
+		}
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			continue
+		}
+		folder.names[entry.Name()] = struct{}{}
+		inside, err := n.look(name, info)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, inside...)
+	}
+	for name := range before {
+		if _, exists := folder.names[name]; !exists {
+			n.forget(filepath.Join(directory, name))
+		}
+	}
+	return changed, nil
+}
+
+// look brings one name up to date. A name that leads to another file than
+// before gets a new watch, and a new folder is read.
+func (n *nativeNamespaceFiles) look(name string, info os.FileInfo) ([]nativeNamespaceRefreshEntry, error) {
+	var changed []nativeNamespaceRefreshEntry
+	note := func(entry nativeNamespaceSnapshotEntry) {
+		if route, ok := nativeNamespaceRoute(n.root, name); ok && !nsroots.Is(route) {
+			changed = append(changed, nativeNamespaceRefreshEntry{route: route, directory: entry.directory})
+		}
+	}
+	before := n.byPath[name]
+	if before != nil && before.entry.directory == info.IsDir() && before.objectID == fileObjectIdentity(info) {
+		if entry := nativeNamespaceEntryFromInfo(info); entry != before.entry {
+			before.entry = entry
+			note(entry)
+		}
+		return changed, nil
+	}
+	n.forget(name)
+	file, err := n.watch(name)
+	if err != nil || file == nil {
+		return nil, err
+	}
+	// Only from here on does a change come as an event.
+	entry, exists, err := nativeNamespaceEntry(name)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		// The folder it was in has changed since, so it is read once more.
+		n.forget(name)
+		return nil, nil
+	}
+	file.entry = entry
+	if before == nil || before.entry != entry {
+		note(entry)
+	}
+	if entry.directory {
+		inside, err := n.read(name)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, inside...)
+	}
+	return changed, nil
+}
+
+// watch asks for the events of one file or folder. It returns nil if there is
+// none any more.
+func (n *nativeNamespaceFiles) watch(name string) (*nativeNamespaceFile, error) {
+	descriptor, err := unix.Open(name, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	event := unix.Kevent_t{
+		Ident: uint64(descriptor), Filter: unix.EVFILT_VNODE,
+		Flags: unix.EV_ADD | unix.EV_ENABLE | unix.EV_CLEAR,
+		Fflags: unix.NOTE_WRITE | unix.NOTE_EXTEND | unix.NOTE_DELETE | unix.NOTE_RENAME |
+			unix.NOTE_ATTRIB | unix.NOTE_LINK | unix.NOTE_REVOKE,
+	}
+	var opened unix.Stat_t
+	if _, err = unix.Kevent(n.queue, []unix.Kevent_t{event}, nil, nil); err == nil {
+		err = unix.Fstat(descriptor, &opened)
+	}
+	if err != nil {
+		_ = unix.Close(descriptor)
+		return nil, err
+	}
+	file := &nativeNamespaceFile{
+		path: name, descriptor: descriptor,
+		objectID: fmt.Sprintf("native:%d:%d", opened.Dev, opened.Ino),
+	}
+	n.byPath[name] = file
+	n.byDescriptor[descriptor] = file
+	return file, nil
+}
+
+// forget ends the watch on a name and on everything below it.
+func (n *nativeNamespaceFiles) forget(name string) {
+	file := n.byPath[name]
+	if file == nil {
+		return
+	}
+	for inside := range file.names {
+		n.forget(filepath.Join(name, inside))
+	}
+	_ = unix.Close(file.descriptor)
+	delete(n.byDescriptor, file.descriptor)
+	delete(n.byPath, name)
 }
 
 func nativeNamespaceEntry(name string) (nativeNamespaceSnapshotEntry, bool, error) {
@@ -373,42 +410,12 @@ func nativeNamespaceEntryFromInfo(info os.FileInfo) nativeNamespaceSnapshotEntry
 	return entry
 }
 
-func cloneNativeNamespaceSnapshot(snapshot nativeNamespaceSnapshot) nativeNamespaceSnapshot {
-	cloned := make(nativeNamespaceSnapshot, len(snapshot))
-	for route, entry := range snapshot {
-		cloned[route] = entry
-	}
-	return cloned
-}
-
 func nativeNamespaceRefreshCandidate(route string) bool {
 	if !canonicalNamespacePath(route) {
 		return false
 	}
 	name := path.Base(route)
 	return name != ".DS_Store" && !strings.HasPrefix(name, ".")
-}
-
-func nativeNamespaceRefreshDelta(previous nativeNamespaceSnapshot, current nativeNamespaceSnapshot) []nativeNamespaceRefreshEntry {
-	entries := make([]nativeNamespaceRefreshEntry, 0)
-	for route, entry := range current {
-		old, exists := previous[route]
-		if exists && old == entry {
-			continue
-		}
-		entries = append(entries, nativeNamespaceRefreshEntry{route: route, directory: entry.directory})
-	}
-	sortNativeNamespaceRefreshEntries(entries)
-	return entries
-}
-
-func mergeNativeNamespaceRefreshEntries(
-	pending map[string]nativeNamespaceRefreshEntry,
-	entries []nativeNamespaceRefreshEntry,
-) {
-	for _, entry := range entries {
-		pending[entry.route] = entry
-	}
 }
 
 // refreshPendingNames hands on the names that are still there, folders first,
