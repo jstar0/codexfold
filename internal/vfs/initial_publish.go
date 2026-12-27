@@ -17,10 +17,6 @@ import (
 
 const initialSessionStagingPrefix = ".codexfold-initial-"
 
-// writerLeaseAliasPrefix starts the second name that a session's writer lease
-// has on Windows while it is opened. A crash can leave that name behind.
-const writerLeaseAliasPrefix = ".codexfold-writer-"
-
 func publishInitialSession(ctx context.Context, options SessionOptions, view *View, directory string, reserveWriter bool) (SessionState, *os.File, error) {
 	parent := filepath.Dir(directory)
 	initializationLease, err := acquireInitialSessionLease(ctx, filepath.Join(parent, initialSessionLockName(options.Manifest.Session.ID)))

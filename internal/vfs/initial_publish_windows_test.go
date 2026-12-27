@@ -106,7 +106,23 @@ func TestALeftoverWriterLeaseNameIsNoSession(t *testing.T) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(directory, writerLeaseAliasPrefix+"A2AUICPHAQZIT7E7CQXNBFMQ6X.lease"), nil, 0o600); err != nil {
+	// The name comes from the program itself, so that it cannot change alone.
+	elsewhere := filepath.Join(t.TempDir(), "session")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := openWriterLeaseFile(filepath.Join(elsewhere, "writer.lease"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Base(lease.Name())
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if alias == "writer.lease" {
+		t.Fatal("the lease was opened under its own name")
+	}
+	if err := os.WriteFile(filepath.Join(directory, alias), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	states, issues, err := DiscoverSessionStatesDetailedReadOnly(root)

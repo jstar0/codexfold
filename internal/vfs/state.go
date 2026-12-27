@@ -230,17 +230,16 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 		return nil, nil, fmt.Errorf("open managed session state root: %w", err)
 	}
 	defer sessionsDirectory.Close()
-	entries, err := sessionsDirectory.ReadDir(-1)
+	entries, err := readSessionEntries(sessionsDirectory)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read managed session states: %w", err)
 	}
 	states := make([]SessionState, 0, len(entries))
 	issues := make([]SessionStateIssue, 0)
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && (strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) || strings.HasPrefix(entry.Name(), writerLeaseAliasPrefix)) {
-			// An initial publication's lock file stays after the publication,
-			// and a crash can leave the second name of a writer lease. Neither
-			// is ever session state.
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
+			// An initial publication's lock file stays after the publication;
+			// it is never session state.
 			continue
 		}
 		entryRelative := entry.Name()
