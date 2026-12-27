@@ -4,6 +4,7 @@ package mountfs
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,12 +31,14 @@ func TestNativeFSKitMountedDirectoryEnumerationPerformance(t *testing.T) {
 	payload := func(index int) []byte {
 		return []byte(fmt.Sprintf("{\"directory_performance_fixture\":%04d}\n", index))
 	}
+	// Each file appears complete, so that nobody can look at half of it.
+	unfinished := filepath.Join(nativeRoot, "entry")
 	for index := 0; index < count; index++ {
-		name := filepath.Join(native, fmt.Sprintf("entry-%04d.jsonl", index))
-		if err := os.WriteFile(name, payload(index), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(name, mtime, mtime); err != nil {
+		if err := errors.Join(
+			os.WriteFile(unfinished, payload(index), 0o600),
+			os.Chtimes(unfinished, mtime, mtime),
+			os.Rename(unfinished, filepath.Join(native, fmt.Sprintf("entry-%04d.jsonl", index))),
+		); err != nil {
 			t.Fatal(err)
 		}
 	}

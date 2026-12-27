@@ -10,9 +10,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - The macOS App runs on macOS 26, and can be built with Xcode 26. It needed macOS 27
   before.
-
-### Added
-
 - A first window sets CodexFold up on Linux. Unpack the download, open
   `codexfold-app`, quit Codex and click one button. The window shows how much
   space your sessions take and what is still missing. If something goes wrong, it
