@@ -45,7 +45,7 @@ func run(command string) error {
 	case "--window":
 		os.Exit(desktop.RunWindow(len(os.Args) > 2))
 	case "install":
-		return install()
+		return install(os.Args[2:])
 	case "remove":
 		desktop.Quit()
 		removed, err := desktop.Remove()
@@ -65,7 +65,12 @@ func run(command string) error {
 	return nil
 }
 
-func install() error {
+// install takes "--hidden" from an installer that nobody watches: only the tray
+// icon starts then.
+func install(how []string) error {
+	if len(how) > 1 || len(how) == 1 && how[0] != "--hidden" {
+		return errors.New("unknown option\n\n" + usage)
+	}
 	program, err := os.Executable()
 	if err != nil {
 		return err
@@ -79,7 +84,7 @@ func install() error {
 	if err != nil {
 		return err
 	}
-	return desktop.Start(program)
+	return desktop.Start(program, how...)
 }
 
 func list(to io.Writer, word string, paths []string) {

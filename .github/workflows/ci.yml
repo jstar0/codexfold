@@ -218,6 +218,34 @@ jobs:
           CODEXFOLD_RUN_WINFSP_TEST: "1"
         run: go test ./internal/mountfs ./internal/service -run "TestWindows|TestKilledService" -count=1 -timeout 5m
 
+  # One file and no command: install, update and remove, with and without WinFsp.
+  windows-setup:
+    name: windows-setup
+    runs-on: windows-latest
+    env:
+      WINFSP_MSI: ${{ github.workspace }}/.tmp/winfsp.msi
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the setup twice
+        shell: bash
+        run: |
+          mkdir -p .tmp
+          curl -fsSL --retry 3 -o .tmp/winfsp.msi https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi
+          ./scripts/build-windows-setup.sh 0.0.1 amd64 dist/old-setup.exe
+          ./scripts/build-windows-setup.sh 0.0.2 amd64 dist/new-setup.exe
+          ./scripts/build-windows-setup.sh 0.0.2 arm64 dist/arm64-setup.exe
+      - name: Install, update and remove
+        shell: bash
+        run: ./scripts/test-setup.sh dist/old-setup.exe dist/new-setup.exe
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-setup
+          path: dist/new-setup.exe
+
   # Opens the real window, and installs and removes the app like a person would.
   interface:
     name: interface (${{ matrix.os }})
