@@ -997,18 +997,33 @@ func TestCanonicalNativeFileFenceRejectsMetadataPreservingRewrite(t *testing.T) 
 }
 
 func TestCanonicalRetirementRecoveryCleansUpAnInterruptedNativeRetirement(t *testing.T) {
-	fixture := newRetirementRecoveryFixture(t)
-	directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
-	for _, name := range []string{".native-retirement-proof-1798134226586774925.jsonl", ".materialize-7.tmp"} {
-		if err := os.WriteFile(filepath.Join(directory, name), []byte("left by a killed service"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("already moved %t", moved), func(t *testing.T) {
+			fixture := newRetirementRecoveryFixture(t)
+			directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
+			if moved {
+				directory = retireRecoveryFixtureState(t, fixture)
+			}
+			for _, name := range []string{".native-retirement-proof-1798134226586774925.jsonl", ".materialize-7.tmp", ".backing-785765025.tmp"} {
+				if err := os.WriteFile(filepath.Join(directory, name), []byte("left by a killed service"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := recoverCanonicalRetirements(context.Background(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+			if err != nil || result.Completed+result.Restored != 1 {
+				t.Fatalf("recovery result=%#v err=%v", result, err)
+			}
+			if !moved {
+				assertRetirementCompleted(t, fixture)
+			}
+			for _, place := range []string{"sessions", "retired"} {
+				left, err := filepath.Glob(filepath.Join(fixture.store, "fs", place, "*", ".[bmn]*"))
+				if err != nil || len(left) != 0 {
+					t.Fatalf("still there: %v %v", left, err)
+				}
+			}
+		})
 	}
-	result, err := recoverCanonicalRetirements(context.Background(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
-	if err != nil || result.Completed != 1 {
-		t.Fatalf("recovery result=%#v err=%v", result, err)
-	}
-	assertRetirementCompleted(t, fixture)
 }
 
 func TestCanonicalRetirementRecoveryRollsBackDataSyncedCopyOnWrite(t *testing.T) {

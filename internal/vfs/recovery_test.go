@@ -3,6 +3,8 @@ package vfs
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,6 +122,68 @@ func TestRecoverSessionJournalWithWriterLeaseRollsBackDataSyncedCopyOnWrite(t *t
 	}
 	if reopened := openFixtureSession(t, root, manifest, reader, nil); reopened.State().Generation != state.Generation+1 {
 		t.Fatalf("reopened state after later COW = %#v", reopened.State())
+	}
+}
+
+// A program that is ended while it makes the complete copy of a file leaves that
+// copy behind. It was never used, and it must not stand in the way of anything.
+func TestRecoveryRemovesCopiesThatWereNeverUsed(t *testing.T) {
+	for _, test := range []struct {
+		name, file string
+		recorded   bool
+		same       bool
+		removed    bool
+	}{
+		{name: "ended while writing the copy", file: ".backing-785765025.tmp", removed: true},
+		{name: "ended before the rename was recorded", file: "backing-%020d.jsonl", recorded: true, same: true, removed: true},
+		{name: "a copy with other contents", file: "backing-%020d.jsonl", recorded: true},
+		{name: "a copy that nothing explains", file: "backing-%020d.jsonl", same: true},
+		{name: "a name that is not ours", file: ".backing-785765025x.tmp"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			manifest, reader, source := sessionFixture(t, root)
+			session := openFixtureSession(t, root, manifest, reader, nil)
+			state := session.State()
+			name := test.file
+			if strings.Contains(name, "%") {
+				name = fmt.Sprintf(name, state.Generation+1)
+			}
+			left := filepath.Join(session.directory, name)
+			content := source[:len(source)/2]
+			if test.same {
+				content = source
+			}
+			if err := os.WriteFile(left, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if test.recorded {
+				sum := sha256.Sum256(source)
+				temporary := filepath.Join(session.directory, ".backing-12.tmp")
+				if err := appendJournal(session.directory, JournalRecord{
+					OperationID: fmt.Sprintf("cow-%020d", state.Generation), SessionID: state.SessionID,
+					Kind: "copy-on-write", Phase: "data-synced", TempPath: temporary,
+					Native: NativeFile{Path: temporary, Bytes: int64(len(source)), SHA256: hex.EncodeToString(sum[:])},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reopened := openFixtureSession(t, root, manifest, reader, nil)
+			if reopened.State() != state {
+				t.Fatalf("state = %#v, want %#v", reopened.State(), state)
+			}
+			if _, err := os.Lstat(left); errors.Is(err, os.ErrNotExist) != test.removed {
+				t.Fatalf("removed = %t, want %t (%v)", !test.removed, test.removed, err)
+			}
+			handle, err := reopened.OpenReader()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handle.Close()
+			if got := readHandle(t, handle); !bytes.Equal(got, source) {
+				t.Fatal("the file reads back differently")
+			}
+		})
 	}
 }
 
