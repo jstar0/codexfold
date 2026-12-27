@@ -107,6 +107,7 @@ func (t *windowsTray) received(window uintptr, message uint32, wParam, lParam ui
 	case trayStopped:
 		data := t.data()
 		t.tell(iconDelete, &data)
+		_, _, _ = procEndMenu.Call() // an open menu would keep the program running
 		_, _, _ = procPostQuitMessage.Call(0)
 	case trayCalled:
 		switch uint32(lParam & 0xffff) {

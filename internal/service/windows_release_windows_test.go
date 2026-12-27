@@ -37,6 +37,7 @@ func TestOwnMountHelper(t *testing.T) {
 			// care of it, so neither Go nor WinFsp hears of it.
 			handler := windows.NewCallback(func(uint32) uintptr { return 1 })
 			_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler").Call(handler, 1)
+			_ = os.WriteFile(os.Getenv(ignoreInterrupt), nil, 0o600)
 		}()
 	}
 	for range 4 {
@@ -68,7 +69,8 @@ func TestStoppedServiceNeverLeavesItsMount(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(ownMountHelper, mountPoint)
-		t.Setenv(ignoreInterrupt, "1")
+		ignores := filepath.Join(root, "ignores")
+		t.Setenv(ignoreInterrupt, ignores)
 		log, err := os.Create(filepath.Join(root, "log"))
 		if err != nil {
 			t.Fatal(err)
@@ -79,11 +81,11 @@ func TestStoppedServiceNeverLeavesItsMount(t *testing.T) {
 		}
 		go func() {
 			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-				if ProbeMount(mountPoint) == nil {
+				if _, err := os.Stat(ignores); err == nil {
 					break
 				}
 			}
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond) // for the reads to begin
 			_ = windows.SetEvent(stop)
 		}()
 		started := time.Now()

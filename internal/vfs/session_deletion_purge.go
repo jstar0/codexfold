@@ -400,11 +400,28 @@ func validateDeletionPurgeContents(tombstone SessionDeletion) error {
 			}
 			return fmt.Errorf("unknown deleted session content has an unsafe type: %s", entry.Name())
 		}
-		if info.Size() != 0 {
+		if info.Size() != 0 && !abandonedDeletionControlTemporary(entry.Name(), info.Size()) {
 			return fmt.Errorf("unknown nonempty content prevents deleted session purge: %s", entry.Name())
 		}
 	}
 	return nil
+}
+
+const maximumDeletionControlTemporaryBytes = 64 << 10
+
+// abandonedDeletionControlTemporary reports whether this is what a crash left
+// of writing a control file. It never became that file, and nothing writes in a
+// session any more once it is in quarantine.
+func abandonedDeletionControlTemporary(name string, size int64) bool {
+	for _, control := range []string{"mounted.json", "retire.request.json", "retire.ack.json"} {
+		token, found := strings.CutPrefix(name, "."+control+"-")
+		if !found {
+			continue
+		}
+		token, found = strings.CutSuffix(token, ".tmp")
+		return found && token != "" && strings.Trim(token, "0123456789") == "" && size <= maximumDeletionControlTemporaryBytes
+	}
+	return false
 }
 
 func validateRelocatedDeletionCheckpointArtifacts(tombstone SessionDeletion, state SessionState, chain stateCheckpointChain) error {

@@ -105,6 +105,16 @@ func RunWindowsSupervisor(definitionPath string) (result error) {
 	}
 }
 
+// RemoveWindowsService takes away the installed service, which must have been
+// stopped.
+func RemoveWindowsService(definitionPath string) error {
+	definition, err := readWindowsDefinition(definitionPath)
+	if err != nil {
+		return err
+	}
+	return removeWindowsService(definition, definitionPath)
+}
+
 // removeWindowsService takes away what the installation added: the task, the
 // definition and, when nothing else is in it, their folder. The programs and
 // the store are for the person to delete.

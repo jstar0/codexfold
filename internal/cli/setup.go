@@ -457,6 +457,9 @@ func installSetupService(ctx context.Context, options setupOptions) (func() erro
 		if !hadBinary {
 			result = errors.Join(result, os.Remove(binary))
 		}
+		if installed.MountSettingChanged {
+			result = errors.Join(result, restoreMountSetting(os.Stderr))
+		}
 		return result
 	}, nil
 }
@@ -469,6 +472,9 @@ func removeService(ctx context.Context, platform service.Platform, definitions .
 		if output, err := exec.CommandContext(ctx, "systemctl", "--user", "disable", unit).CombinedOutput(); err != nil {
 			result = errors.Join(result, fmt.Errorf("disable %s: %w: %s", unit, err, bytes.TrimSpace(output)))
 		}
+	}
+	if platform == service.PlatformWindows {
+		return errors.Join(result, service.RemoveWindowsService(definitions[0]))
 	}
 	for _, path := range definitions {
 		if path == "" {
