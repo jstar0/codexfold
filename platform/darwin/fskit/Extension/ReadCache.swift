@@ -65,6 +65,37 @@ extension WireEntry {
     }
 }
 
+/// Listings of folders that somebody is still reading in parts, each under its
+/// own number. The oldest go first when there are too many entries in all.
+final class DirectoryListings<Element> {
+    private let limit: Int
+    private let lock = NSLock()
+    private var listings: [(id: UInt64, entries: [Element])] = []
+    private var lastID: UInt64 = 0
+
+    init(limit: Int = 32_768) {
+        self.limit = limit
+    }
+
+    func add(_ entries: [Element]) -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        lastID += 1
+        listings.append((lastID, entries))
+        var total = listings.reduce(0) { $0 + $1.entries.count }
+        while listings.count > 1, total > limit || listings.count > 256 {
+            total -= listings.removeFirst().entries.count
+        }
+        return lastID
+    }
+
+    subscript(id: UInt64) -> [Element]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return listings.first { $0.id == id }?.entries
+    }
+}
+
 func writeRequiresKernelCacheInvalidation(
     previousSize: UInt64,
     offset: Int64,
