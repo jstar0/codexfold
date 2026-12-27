@@ -33,7 +33,7 @@ func openWriterLeaseFile(path string, create bool) (*os.File, error) {
 	if !before.Mode().IsRegular() {
 		return nil, errors.New("writer lease is not a regular file")
 	}
-	alias := filepath.Join(filepath.Dir(filepath.Dir(path)), ".codexfold-writer-"+rand.Text()+".lease")
+	alias := filepath.Join(filepath.Dir(filepath.Dir(path)), writerLeaseAliasPrefix+rand.Text()+".lease")
 	if err := os.Link(path, alias); err != nil {
 		return nil, fmt.Errorf("link published writer lease: %w", err)
 	}
