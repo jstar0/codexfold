@@ -3,27 +3,17 @@
 package vfs
 
 import (
-	"fmt"
-	"syscall"
-	"unsafe"
+	"os"
+
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
-var moveFileExW = syscall.NewLazyDLL("kernel32.dll").NewProc("MoveFileExW")
+// stateSyncAccess is what a file has to be opened with to be flushed. Windows
+// refuses to flush through a handle that can only read.
+const stateSyncAccess = os.O_RDWR
 
 func replaceStateFile(source string, target string) error {
-	sourcePointer, err := syscall.UTF16PtrFromString(source)
-	if err != nil {
-		return err
-	}
-	targetPointer, err := syscall.UTF16PtrFromString(target)
-	if err != nil {
-		return err
-	}
-	result, _, callErr := moveFileExW.Call(uintptr(unsafe.Pointer(sourcePointer)), uintptr(unsafe.Pointer(targetPointer)), 0x1|0x8)
-	if result == 0 {
-		return fmt.Errorf("replace file: %w", callErr)
-	}
-	return nil
+	return replacefile.Replace(source, target)
 }
 
 func syncStateDirectory(string) error { return nil }

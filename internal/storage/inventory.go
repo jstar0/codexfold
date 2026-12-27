@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 type FileUsage struct {
@@ -273,7 +275,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		if !stateInfo.Mode().IsRegular() {
 			return fmt.Errorf("managed session state %s is not a regular file", entry.Name())
 		}
-		data, err := os.ReadFile(statePath)
+		data, err := replacefile.Read(statePath)
 		if err != nil {
 			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
 		}
@@ -408,7 +410,7 @@ func (s *scanner) addSession(sessionID string, bytes int64) error {
 }
 
 func (s *scanner) loadCurrentPack() error {
-	data, err := os.ReadFile(filepath.Join(s.store, "packs", "CURRENT"))
+	data, err := replacefile.Read(filepath.Join(s.store, "packs", "CURRENT"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

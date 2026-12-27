@@ -19,6 +19,7 @@ import (
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/service"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -1069,7 +1070,7 @@ func restoreManagedStateWithWriterLease(store string, sessionID string, retiredP
 		return errors.New("store, session ID, and retired state path are required")
 	}
 	target := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID)
-	if err := os.Rename(filepath.Clean(retiredPath), target); err != nil {
+	if err := replacefile.Move(filepath.Clean(retiredPath), target); err != nil {
 		return err
 	}
 	restored, err := vfs.RepublishSessionStateWithWriterLease(filepath.Join(target, "state.json"))
@@ -1338,7 +1339,7 @@ func createRetirementRequest(store string, sessionID string, generation uint64, 
 
 func readRetirementRequest(store string, sessionID string) (retirementControl, bool, error) {
 	path := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID, retirementRequestFilename)
-	data, err := os.ReadFile(path)
+	data, err := replacefile.Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return retirementControl{}, false, nil
 	}
@@ -1378,7 +1379,7 @@ func waitForRetirementAcknowledgement(ctx context.Context, store string, session
 	requestPath := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID, retirementRequestFilename)
 	deadline := time.Now().Add(timeout)
 	for {
-		data, err := os.ReadFile(path)
+		data, err := replacefile.Read(path)
 		if err == nil {
 			var acknowledgement retirementControl
 			if json.Unmarshal(data, &acknowledgement) == nil &&
@@ -1468,7 +1469,7 @@ func writeMountAcknowledgement(store string, sessionID string, generation uint64
 	// Acknowledgements are durable once published. A daemon restart must not
 	// fsync thousands of identical records before it can serve the mount.
 	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() <= 4096 {
-		if data, err := os.ReadFile(path); err == nil {
+		if data, err := replacefile.Read(path); err == nil {
 			var current mountAcknowledgement
 			if json.Unmarshal(data, &current) == nil && current.Generation == generation && current.Route == route {
 				return nil
@@ -1506,7 +1507,7 @@ func writeSessionControlFile(directory string, name string, value any) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, filepath.Join(directory, name)); err != nil {
+	if err := replacefile.Replace(temporaryPath, filepath.Join(directory, name)); err != nil {
 		return err
 	}
 	return syncRetirementDirectory(directory)
@@ -1519,7 +1520,7 @@ func waitForMountAcknowledgement(ctx context.Context, store string, sessionID st
 	path := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID, "mounted.json")
 	deadline := time.Now().Add(timeout)
 	for {
-		data, err := os.ReadFile(path)
+		data, err := replacefile.Read(path)
 		if err == nil {
 			var acknowledgement mountAcknowledgement
 			if json.Unmarshal(data, &acknowledgement) == nil && acknowledgement.Generation == generation && acknowledgement.Route == route {

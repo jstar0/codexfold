@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/klauspost/compress/zstd"
@@ -446,6 +447,6 @@ func writeDurableJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	syncErr := directory.Sync()
+	syncErr := dirsync.Sync(directory)
 	return errors.Join(syncErr, directory.Close())
 }

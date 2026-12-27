@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 type CandidateKind string
@@ -829,7 +830,7 @@ func (b *gcBuilder) discoverRetiredState() error {
 			continue
 		}
 		directory := filepath.Join(root, entry.Name())
-		data, err := os.ReadFile(filepath.Join(directory, "state.json"))
+		data, err := replacefile.Read(filepath.Join(directory, "state.json"))
 		if err != nil {
 			continue
 		}
@@ -932,7 +933,7 @@ func (b *gcBuilder) revalidate(candidate GCCandidate) (bool, error) {
 	}
 	switch candidate.Kind {
 	case CandidatePackGeneration:
-		data, err := os.ReadFile(filepath.Join(fresh.store, "packs", "CURRENT"))
+		data, err := replacefile.Read(filepath.Join(fresh.store, "packs", "CURRENT"))
 		if err != nil {
 			return false, err
 		}
@@ -943,7 +944,7 @@ func (b *gcBuilder) revalidate(candidate GCCandidate) (bool, error) {
 		return !active, err
 	case CandidateSessionGeneration:
 		directory := filepath.Dir(candidate.Path)
-		stateData, err := os.ReadFile(filepath.Join(directory, "state.json"))
+		stateData, err := replacefile.Read(filepath.Join(directory, "state.json"))
 		if err != nil {
 			return false, err
 		}
