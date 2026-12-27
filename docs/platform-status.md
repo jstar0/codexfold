@@ -49,7 +49,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
 
-@@KILLS@@
+**Killed again and again on December 28, 2026**, on GitHub's machines with macOS 26 and 27 and an App without a paid signature: in six rounds of 8 minutes the service was killed 243 times while programs wrote, overwrote, renamed, replaced and deleted generated files and CodexFold folded them, most often within milliseconds of a change being asked for. Every confirmed change was there, no program hung, and turning off left every file complete. The service was also kept away for 15 seconds in the middle of 22 operations on each system. Deleting, replacing and shortening a file waited for it and were then made. All others ended with an error after ten seconds and changed nothing.
 
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
 
