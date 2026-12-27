@@ -16,6 +16,11 @@ sub('		c.server.record(fmt.Sprintf("write_result handle=%d reported=%d", handle,
     '		c.server.record(fmt.Sprintf("write_result handle=%d reported=%d name=%q", handle, n, handleState.path))\n')
 open(p, "w").write(s)
 
+p = sys.argv[1] + "/internal/cli/fs_profile_unix.go"
+s = open(p).read()
+sub("WriteTo(file, 0)", "WriteTo(file, 2)")
+open(p, "w").write(s)
+
 # The extension notes what it was asked for and what it answered.
 p = sys.argv[1] + "/platform/darwin/fskit/Extension/ProfileModule.swift"
 s = open(p).read()

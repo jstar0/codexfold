@@ -28,7 +28,7 @@ def state(p):
     except FileNotFoundError: return None
     except OSError as e: return show(e)
 
-def trial(name, warm, prepare, act, done, undone):
+def trial(name, warm, prepare, act, done, undone, late=lambda: None):
     """done and undone say what the disk holds if the operation was made or not made."""
     global service, wrong
     for p in day.iterdir():
@@ -37,6 +37,7 @@ def trial(name, warm, prepare, act, done, undone):
     if warm: os.listdir(day); [os.stat(p) for p in day.iterdir()]
     else: time.sleep(4)
     service.kill(); service.wait(); time.sleep(0.05)
+    late()
     code = "import os,sys,time\nb=time.time()\ntry:\n " + act + "\n e=0\nexcept OSError as x: e=x.errno\nprint(e, round(time.time()-b,1))"
     p = subprocess.Popen([sys.executable, "-c", code], cwd="/", env={**os.environ, "D": str(day)}, stdout=subprocess.PIPE, text=True)
     time.sleep(AWAY)
@@ -70,6 +71,13 @@ for warm in (True, False):
     trial("delete a folder", warm, lambda: (two(), (day / "d").mkdir()), f"os.rmdir({D}+'/d')", both, {**both, "d": "folder"})
     trial("new file", warm, two, f"f=os.open({D}+'/n',os.O_WRONLY|os.O_CREAT|os.O_EXCL);os.write(f,b'n');os.close(f)", {**both, "n": b"n"}, both)
     trial("read", warm, two, f"assert os.read(os.open({D}+'/a',os.O_RDONLY),99)==b'first file\\n'", both, both)
+# Files that nobody has seen through the mount: they appear while the service is away.
+unseen = lambda: ((real / "u").write_bytes(A), (real / "v").mkdir())
+new = {**both, "u": A, "v": "folder"}
+trial("delete unseen", True, two, f"os.unlink({D}+'/u')", {**both, "v": "folder"}, new, unseen)
+trial("delete unseen folder", True, two, f"os.rmdir({D}+'/v')", {**both, "u": A}, new, unseen)
+trial("replace by unseen", True, two, f"os.replace({D}+'/u',{D}+'/a')", {"a": A, "b": B, "v": "folder"}, new, unseen)
+trial("read unseen", True, two, f"os.read(os.open({D}+'/u',os.O_RDONLY),99)", new, new, unseen)
 print(f"RESULT away: {wrong} wrong")
 service.kill()
 sys.exit(wrong != 0)

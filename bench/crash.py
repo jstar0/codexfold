@@ -4,13 +4,14 @@ import sys
 from pathlib import Path
 source = (Path(__file__).parent / "bench.py").read_text()
 exec(compile(source.rsplit("\nmain()", 1)[0], "bench.py", "exec"))
-import shutil, signal
+import shutil, signal, traceback
 
 class Mac(Crash):
     def __init__(self, binary, seed, minutes, resource):
         global UNIT
         UNIT = "none"
         self.binary, self.resource, self.service, self.up = binary, resource, None, True
+        self.busy, self.started = {}, time.time()
         Home.setup = lambda home, _: self.begin(home)
         super().__init__("after", binary, seed, minutes)
 
@@ -35,35 +36,51 @@ class Mac(Crash):
     def serve(self):
         while self.up:
             self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
-            if MODE == "aimed": threading.Thread(target=self.slow_start, args=(self.service, time.time()), daemon=True).start()
+            self.started = time.time()
             self.service.wait()
             time.sleep(12 if MODE == "aimed" and self.up else 0.3)
 
-    def slow_start(self, service, began):
-        """Nothing was finished 9 s after a start: both sides say where they wait."""
-        before = self.operations
-        time.sleep(9)
-        if self.operations != before or service.poll() is not None or not self.killed or getattr(self, "slow", 0) > 1: return
-        self.slow = getattr(self, "slow", 0) + 1
-        descriptor = (Path(self.resource) / "descriptor.bin").stat().st_mtime - began
-        extension = subprocess.run(["pgrep", "-x", "CodexFoldFSKitModule"], capture_output=True, text=True).stdout.split()
-        taken = {}
-        for name, pid in [("service", str(service.pid))] + [("extension", p) for p in extension]:
-            subprocess.run(["sudo", "sample", pid, "1", "-mayDie", "-file", f"sample-{name}.txt"], capture_output=True, timeout=60)
-            taken[name] = Path(f"sample-{name}.txt").read_text(errors="replace") if Path(f"sample-{name}.txt").exists() else "none"
-        mark = os.path.getsize("serve.log")
-        service.send_signal(signal.SIGQUIT); service.wait(30)
-        with open("serve.log", "rb") as f:
-            f.seek(mark); text = f.read().decode(errors="replace")
-        print(f"STUCK at {time.time() - self.start:.1f}, service started at {began - self.start:.1f}, descriptor written {descriptor:.2f} s after that")
-        for b in text.split("\n\n"):
-            head = b.split("\n")[0]
-            if "syscall" in head or head.startswith("goroutine 1 ") or "ServeNativeFSKit" in b or "refreshNative" in b: print("\n".join(b.split("\n")[:26]) + "\n")
-        print("--- extension"); print("\n".join(l for l in taken.get("extension", "").splitlines() if "CodexFoldFSKitModule" in l or "Thread_" in l)[:9000], flush=True)
+    def step(self, rng, mine):
+        self.busy[threading.get_ident()] = time.time()
+        try: super().step(rng, mine)
+        finally: self.busy.pop(threading.get_ident(), None)
+
+    def stuck(self):
+        """One operation takes 25 s although the service has been there for 8 s: everybody says where they wait."""
+        shown = 0
+        while shown < 2:
+            time.sleep(1)
+            began, now = self.started, time.time()
+            if now - began < 8 or self.service.poll() is not None or not any(now - t > 25 for t in list(self.busy.values())): continue
+            shown += 1
+            where = [(round(now - t, 1), "".join(traceback.format_stack(sys._current_frames()[k])[-1:]).strip()) for k, t in list(self.busy.items()) if k in sys._current_frames()]
+            print(f"STUCK at {now - self.start:.1f}, service up since {began - self.start:.1f}, descriptor {(Path(self.resource) / 'descriptor.bin').stat().st_mtime - began:.2f} s after its start", where, flush=True)
+            logs = self.home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
+            before = {p: p.stat().st_mtime for p in logs.iterdir()}
+            self.service.send_signal(signal.SIGUSR1)
+            extension = subprocess.run(["pgrep", "-x", "CodexFoldFSKitModule"], capture_output=True, text=True).stdout.split()
+            for pid in extension[:1]:
+                subprocess.run(["sudo", "sample", pid, "1", "-mayDie", "-file", "sample.txt"], capture_output=True, timeout=60)
+            if Path("sample.txt").exists():
+                print("--- extension"); print("\n".join(l[:200] for l in Path("sample.txt").read_text(errors="replace").splitlines() if "Module) +" in l or "(in CodexFoldFSKitModule)" in l or "Thread_" in l)[:9000], flush=True)
+            for p in sorted(logs.iterdir()):
+                if p.stat().st_mtime != before.get(p):
+                    data = p.read_bytes()
+                    if not p.name.startswith("goroutine"): continue
+                    print("--- service", p.name)
+                    text = data.decode(errors="replace")
+                    blocks = [b for b in text.split("\n\n") if any(w in b for w in ("syscall", "Mutex", "sync.", "semacquire", "mountfs."))]
+                    print("\n\n".join("\n".join(b.split("\n")[:24]) for b in blocks)[:16000], flush=True)
+            spin = subprocess.run(["sudo", "spindump", "-notarget", "1", "20", "-stdout"], capture_output=True, text=True, errors="replace", timeout=120).stdout
+            print("--- kernel")
+            for part in spin.split("\nProcess: ")[1:]:
+                if part.split()[0] in ("codexfold", "python3", "Python", "python3.15", "lsof", "CodexFoldFSKitModule", "fskitd", "fskit_agent"):
+                    print("Process:", "\n".join(l[:170] for l in part.splitlines()[:1] + [l for l in part.splitlines() if "Thread 0x" in l or "lifs" in l or "vn_" in l or "nameiat" in l or "kernel" in l and "VNOP" in l or "lck_" in l or "blocked" in l])[:5000], flush=True)
 
     def run(self):
         self.stage = "a writer", self.end + 200
         threading.Thread(target=self.watch, daemon=True).start()
+        threading.Thread(target=self.stuck, daemon=True).start()
         rng = random.Random(self.seed)
         writers = [threading.Thread(target=self.work, args=(n,)) for n in range(4)]
         for w in writers: w.start()
