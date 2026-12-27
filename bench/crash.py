@@ -47,7 +47,7 @@ class Mac(Crash):
         while any(w.is_alive() for w in writers):
             if MODE == "aimed":
                 time.sleep(3)
-                asked.clear(); aim["kind"] = rng.choice(["truncate", "truncate", "replace", "unlink"])
+                asked.clear(); aim["kind"] = rng.choice(["truncate", "truncate", "replace", "unlink", "append", "append", "pwrite"])
                 asked.wait(20); time.sleep(rng.random() * 0.004)
             else:
                 time.sleep(4 + rng.random() * 14)
@@ -100,7 +100,11 @@ if MODE == "aimed":
             if aim["kind"] == name: asked.set()
             return plain(*arguments)
         setattr(owner, name, call)
-    aimed(os, "truncate"); aimed(os, "replace"); aimed(Path, "unlink")
+    aimed(os, "truncate"); aimed(os, "replace"); aimed(Path, "unlink"); aimed(os, "pwrite")
+    plain_open = open
+    def open(path, mode="r", *arguments, **named):
+        if aim["kind"] == "append" and mode == "ab": asked.set()
+        return plain_open(path, mode, *arguments, **named)
 
 
 class Trace(Mac):
