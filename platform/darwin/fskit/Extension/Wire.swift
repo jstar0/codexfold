@@ -15,6 +15,7 @@ private let nativeReadFDMarker: UInt8 = 0x46
 private let sharedReadFDMarker: UInt8 = 0x53
 private let socketBufferBytes: Int32 = 4 * 1024 * 1024
 private let socketIdleTimeout: TimeInterval = 2
+private let changeTimeout: TimeInterval = 60
 private let frontendAppGroupIdentifier = "group.vip.jstar.codexfold"
 private let frontendRuntimeScopeEnvironmentKey = "CODEXFOLD_RUNTIME_SCOPE"
 let frontendRecoveryTimeout: TimeInterval = 10
@@ -813,6 +814,27 @@ final class WireConnection {
         lock.unlock()
     }
 
+    /// How long the service may take to answer. When it is gone, the socket
+    /// closes and nobody waits.
+    func setIdleTimeout(_ timeout: TimeInterval) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try Self.setIdleTimeout(timeout, of: socket)
+    }
+
+    private static func setIdleTimeout(_ requested: TimeInterval, of descriptor: Int32) throws {
+        let bounded = max(0.001, requested)
+        let seconds = floor(bounded)
+        var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32((bounded - seconds) * 1_000_000))
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+            guard setsockopt(
+                descriptor, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size)
+            ) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+
     private func connect(idleTimeout requestedIdleTimeout: TimeInterval) throws {
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else {
@@ -823,32 +845,11 @@ final class WireConnection {
         var socketBuffer = socketBufferBytes
         _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVBUF, &socketBuffer, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &socketBuffer, socklen_t(MemoryLayout<Int32>.size))
-        let boundedIdleTimeout = max(0.001, requestedIdleTimeout)
-        let seconds = floor(boundedIdleTimeout)
-        var idleTimeout = timeval(
-            tv_sec: Int(seconds),
-            tv_usec: Int32((boundedIdleTimeout - seconds) * 1_000_000)
-        )
-        let receiveTimeoutResult = setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_RCVTIMEO,
-            &idleTimeout,
-            socklen_t(MemoryLayout<timeval>.size)
-        )
-        let receiveTimeoutError = errno
-        let sendTimeoutResult = setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_SNDTIMEO,
-            &idleTimeout,
-            socklen_t(MemoryLayout<timeval>.size)
-        )
-        let sendTimeoutError = errno
-        guard receiveTimeoutResult == 0, sendTimeoutResult == 0 else {
-            let code = receiveTimeoutResult == 0 ? sendTimeoutError : receiveTimeoutError
+        do {
+            try Self.setIdleTimeout(requestedIdleTimeout, of: descriptor)
+        } catch {
             Darwin.close(descriptor)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw error
         }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -1298,7 +1299,7 @@ final class DaemonClient {
     func getattr(_ path: String) throws -> WireEntry {
         var writer = WireWriter()
         writer.string(path)
-        return try withRepeatableControl { control in
+        return try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.getattr, payload: writer.data))
             let entry = try WireEntry(
                 reader: &reader,
@@ -1312,7 +1313,7 @@ final class DaemonClient {
     func readDir(_ path: String) throws -> [WireEntry] {
         var writer = WireWriter()
         writer.string(path)
-        return try withRepeatableControl { control in
+        return try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.readDir, payload: writer.data))
             let count = Int(try reader.uint32())
             var entries: [WireEntry] = []
@@ -1365,30 +1366,13 @@ final class DaemonClient {
         }
     }
 
-    /// Creates an empty file. A file that is there when the request is sent
-    /// again is the one of the first request, see `withNameControl`.
     func create(_ path: String) throws {
-        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
         var writer = WireWriter()
         writer.string(path)
         writer.uint32(UInt32(bitPattern: O_RDWR))
-        var sent = false
-        while true {
-            let current = try makeConnection(noLaterThan: deadline)
-            defer { current.connection.close() }
-            do {
-                let again = sent
-                sent = true
-                do {
-                    var reader = WireReader(try current.connection.request(.create, payload: writer.data))
-                    let handle = try reader.uint64()
-                    try handleOperation(.release, handle: handle, connection: current.connection)
-                } catch let error as POSIXError where again && error.code == .EEXIST {}
-                return
-            } catch {
-                guard isWireTransportError(error) else { throw error }
-                try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
-            }
+        try withChangeConnection(isDone: { $0 == .EEXIST }) { connection in
+            var reader = WireReader(try connection.request(.create, payload: writer.data))
+            try self.handleOperation(.release, handle: try reader.uint64(), connection: connection)
         }
     }
 
@@ -1464,8 +1448,10 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.int64(Int64(size))
-        try withRepeatableControl { control in
-            _ = try control.request(.truncate, payload: writer.data)
+        // Without an answer the kernel goes on with the old length and reads
+        // wrong content, so this waits longer for the service to come back.
+        try withChangeConnection(waiting: 60) { connection in
+            _ = try connection.request(.truncate, payload: writer.data)
         }
     }
 
@@ -1473,8 +1459,8 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.uint32(mode)
-        try withNameControl(isDone: { $0 == .EEXIST }) { control in
-            _ = try control.request(.mkdir, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .EEXIST }) { connection in
+            _ = try connection.request(.mkdir, payload: writer.data)
         }
     }
 
@@ -1482,21 +1468,21 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(oldPath)
         writer.string(newPath)
-        try withNameControl(isDone: { $0 == .ENOENT && (try? self.getattr(newPath)) != nil }) { control in
-            _ = try control.request(.rename, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .ENOENT && (try? self.getattr(newPath)) != nil }) { connection in
+            _ = try connection.request(.rename, payload: writer.data)
         }
     }
 
     func remove(_ path: String, directory: Bool) throws {
         var writer = WireWriter()
         writer.string(path)
-        try withNameControl(isDone: { $0 == .ENOENT }) { control in
-            _ = try control.request(directory ? .rmdir : .unlink, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .ENOENT }) { connection in
+            _ = try connection.request(directory ? .rmdir : .unlink, payload: writer.data)
         }
     }
 
     func statfs() throws -> WireStatFS {
-        return try withRepeatableControl { control in
+        return try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.statfs))
             let result = try WireStatFS(reader: &reader)
             try reader.finish()
@@ -1509,7 +1495,7 @@ final class DaemonClient {
     }
 
     func namespaceVersion() throws -> UInt64 {
-        let version = try withRepeatableControl { control in
+        let version = try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.namespaceVersion))
             let version = try reader.uint64()
             try reader.finish()
@@ -1540,7 +1526,7 @@ final class DaemonClient {
         writer.uint32(gid)
         writer.time(accessTime)
         writer.time(modifyTime)
-        try withRepeatableControl { control in
+        try withChangeConnection { control in
             _ = try control.request(.setattr, payload: writer.data)
         }
     }
@@ -1549,7 +1535,7 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.string(name)
-        return try withRepeatableControl { control in
+        return try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.getXattr, payload: writer.data))
             let value = try reader.bytes(limit: defaultMaxPayload)
             try reader.finish()
@@ -1563,15 +1549,15 @@ final class DaemonClient {
         writer.string(name)
         writer.uint32(policy)
         writer.bytes(value)
-        try withNameControl(isDone: { $0 == .EEXIST || $0 == .ENOATTR }) { control in
-            _ = try control.request(.setXattr, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .EEXIST || $0 == .ENOATTR }) { connection in
+            _ = try connection.request(.setXattr, payload: writer.data)
         }
     }
 
     func listXattrs(_ path: String) throws -> [String] {
         var writer = WireWriter()
         writer.string(path)
-        return try withRepeatableControl { control in
+        return try withReadOnlyControl { control in
             var reader = WireReader(try control.request(.listXattrs, payload: writer.data))
             let count = Int(try reader.uint32())
             guard count <= defaultMaxPayload / 4 else {
@@ -1591,14 +1577,12 @@ final class DaemonClient {
         _ operation: WireOperation,
         payload: Data = Data()
     ) throws -> Data {
-        try withRepeatableControl { control in
+        try withReadOnlyControl { control in
             try control.request(operation, payload: payload)
         }
     }
 
-    /// Asks again when the service goes away before it answers. For questions,
-    /// and for changes that come to the same when they are made twice.
-    private func withRepeatableControl<T>(
+    private func withReadOnlyControl<T>(
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
         let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
@@ -1623,22 +1607,44 @@ final class DaemonClient {
         throw lastTransportError ?? POSIXError(.ETIMEDOUT)
     }
 
-    /// Changes a name, and asks again when the service goes away before it
+    /// Makes a change, and asks for it again when the service goes away before it
     /// answers. The kernel lets nobody else touch the name meanwhile, so the
-    /// second answer tells whether the first request had arrived: `isDone`. With
-    /// an unknown outcome the kernel would go on with names that are not there.
-    private func withNameControl(
-        isDone: (POSIXErrorCode) -> Bool,
+    /// second answer tells whether the first request had arrived: `isDone`. A
+    /// change to a size or a time comes to the same when it is made twice.
+    ///
+    /// A change can take a while, for example when a whole session is written
+    /// out. It has a connection of its own, so that nothing else waits for it.
+    private func withChangeConnection(
+        waiting timeout: TimeInterval = frontendRecoveryTimeout,
+        isDone: (POSIXErrorCode) -> Bool = { _ in false },
         _ operation: (WireConnection) throws -> Void
     ) throws {
+        let deadline = AwakeDeadline.after(timeout)
         var sent = false
-        try withRepeatableControl { control in
-            let again = sent
-            sent = true
+        while !deadline.hasPassed {
+            let current: (connection: WireConnection, epoch: UInt64)
             do {
-                try operation(control)
-            } catch let error as POSIXError where again && isDone(error.code) {}
+                current = try makeConnection(noLaterThan: deadline)
+            } catch {
+                guard isWireTransportError(error) else { throw error }
+                continue
+            }
+            defer { current.connection.close() }
+            do {
+                try current.connection.setIdleTimeout(changeTimeout)
+                return try operation(current.connection)
+            } catch let error as POSIXError {
+                if sent && isDone(error.code) { return }
+                guard isWireTransportError(error) else { throw error }
+                // The service is there and still at it. A second request could
+                // be made after a later change, and undo that one.
+                if error.code == .ETIMEDOUT { break }
+                sent = true
+                try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+            }
         }
+        // Nobody knows whether the change was made.
+        throw POSIXError(.EIO)
     }
 
     private func makeConnection(noLaterThan deadline: AwakeDeadline) throws -> (connection: WireConnection, epoch: UInt64) {
