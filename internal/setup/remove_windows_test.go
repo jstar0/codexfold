@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +46,17 @@ func play(home, program string, arguments []string) int {
 	switch {
 	case program == "codexfold-uninstall":
 		time.Sleep(time.Minute)
+	case strings.Contains(call, "restore-all --json"):
+		// The second answer counts once the folders are ordinary.
+		answer := filepath.Join(home, "answer")
+		if _, linkErr := os.Readlink(filepath.Join(home, "sessions")); linkErr != nil && exists(answer+" later") {
+			answer += " later"
+		}
+		data, readErr := os.ReadFile(answer)
+		if readErr != nil {
+			data = []byte("{}")
+		}
+		_, err = os.Stdout.Write(data)
 	case strings.Contains(call, "restore-all --apply"):
 		err = os.RemoveAll(filepath.Join(home, "fold-store", "fs", "sessions"))
 	case strings.Contains(call, "namespace recover") && !exists(filepath.Join(home, namespaceJournal)): // nothing to do
@@ -118,6 +127,7 @@ func write(t *testing.T, path, content string) {
 }
 
 const (
+	callAsk        = "codexfold fs restore-all --json"
 	callRecover    = "codexfold fs namespace recover --apply"
 	callRestore    = "codexfold fs restore-all --apply"
 	callCancel     = "codexfold fs restore-all --cancel"
@@ -144,7 +154,7 @@ func TestRemoveFinishesWhatWasCutOff(t *testing.T) {
 		if err := s.takeAway(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if want := []string{callRecover, callRestore, callDeactivate}; !slices.Equal(calls(), want) {
+		if want := []string{callAsk, callRecover, callRestore, callDeactivate, callAsk}; !slices.Equal(calls(), want) {
 			t.Fatalf("calls = %q", calls())
 		}
 		isRemoved(t, s)
@@ -160,7 +170,7 @@ func TestRemoveFinishesWhatWasCutOff(t *testing.T) {
 		if err := s.takeAway(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if calls()[0] != callRecover {
+		if calls()[1] != callRecover {
 			t.Fatalf("calls = %q", calls())
 		}
 		isRemoved(t, s)
@@ -211,13 +221,13 @@ func TestRemoveKeepsTheProgramsWhileASessionNeedsThem(t *testing.T) {
 		if err := errors.Join(os.RemoveAll(filepath.Join(s.home, "sessions")), os.RemoveAll(filepath.Join(s.home, "archived_sessions"))); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.removeStore(); err == nil || !exists(filepath.Join(s.home, "fold-store")) {
+		if err := s.removeStore(t.Context()); err == nil || !exists(filepath.Join(s.home, "fold-store")) {
 			t.Fatalf("the store of a folded session was deleted (%v)", err)
 		}
 		if err := os.RemoveAll(filepath.Join(s.home, "fold-store", "fs", "sessions")); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.removeStore(); err == nil || !exists(filepath.Join(s.home, "fold-native", "sessions", "a.jsonl")) {
+		if err := s.removeStore(t.Context()); err == nil || !exists(filepath.Join(s.home, "fold-native", "sessions", "a.jsonl")) {
 			t.Fatalf("a session in fold-native was deleted (%v)", err)
 		}
 	})
@@ -230,7 +240,7 @@ func TestRemoveLooksForCodexAgainBeforeItStopsTheService(t *testing.T) {
 	if err := s.takeAway(t.Context()); !errors.Is(err, ErrStopped) {
 		t.Fatalf("err = %v", err)
 	}
-	if want := []string{callRecover, callRestore, callCancel}; !slices.Equal(calls(), want) {
+	if want := []string{callAsk, callRecover, callRestore, callCancel}; !slices.Equal(calls(), want) {
 		t.Fatalf("calls = %q", calls())
 	}
 	if !exists(filepath.Join(s.folder, commandProgram)) || !exists(filepath.Join(s.home, "fold-store")) {
@@ -238,49 +248,44 @@ func TestRemoveLooksForCodexAgainBeforeItStopsTheService(t *testing.T) {
 	}
 }
 
-// A session folded by command with --remove-source is only in the store.
+// Some sessions have no ordinary file and nothing writes them back. The person
+// hears which, and everything that can bring them back stays.
 func TestRemoveKeepsAStoreWithTheOnlyCopy(t *testing.T) {
 	s, calls := newPlayed(t)
-	content := "the only copy\n"
-	manifest := func(name, path, content string) {
-		data, err := json.Marshal(map[string]any{
-			"session": map[string]string{"id": name, "rollout_path": path},
-			"source":  map[string]any{"bytes": len(content), "sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content)))},
-		})
-		if err != nil {
-			t.Fatal(err)
+	answer := filepath.Join(s.home, "answer")
+	expect := func(want ...string) {
+		t.Helper()
+		var problem Problem
+		if err := s.takeAway(t.Context()); !errors.As(err, &problem) || !strings.Contains(problem.Text, "\n\nfirst\nsecond\n\n") || !strings.Contains(problem.Text, "materialize first") {
+			t.Fatalf("err = %v", err)
 		}
-		write(t, filepath.Join(s.home, "fold-store", "manifests", name+".json"), string(data))
+		if !slices.Equal(calls(), want) {
+			t.Fatalf("calls = %q", calls())
+		}
+		if !exists(filepath.Join(s.folder, commandProgram)) || !exists(filepath.Join(s.home, "fold-store")) {
+			t.Fatal("the only copy was deleted, or the program that can read it")
+		}
 	}
-	gone := filepath.Join(s.home, "sessions", "gone.jsonl")
-	manifest("one", gone, "served, so it is written back")
-	manifest("there", filepath.Join(s.home, "fold-native", "sessions", "a.jsonl"), "sessions")
-	manifest("removed", gone, content)
-	write(t, filepath.Join(s.home, "fold-store", "manifests", "unreadable.json"), "{")
-	if missing, err := s.onlyHere(); err != nil || !slices.Equal(missing, []string{"removed", "unreadable"}) {
-		t.Fatalf("only here: %q, %v", missing, err)
-	}
-	var problem Problem
-	if err := s.takeAway(t.Context()); !errors.As(err, &problem) || !strings.Contains(problem.Text, "materialize removed") {
-		t.Fatalf("err = %v", err)
-	}
-	if len(calls()) != 1 || calls()[0] != "" {
-		t.Fatalf("something was done before that: %q", calls())
-	}
-	// It was archived under another name and went on since.
-	write(t, filepath.Join(s.home, "fold-native", "archived_sessions", "renamed.jsonl"), content+"and more\n")
-	if err := os.Remove(filepath.Join(s.home, "fold-store", "manifests", "unreadable.json")); err != nil {
+	write(t, answer, `{"only_in_store":["first","second"]}`)
+	expect(callAsk)
+	// It could not say so at first, or it happened since.
+	write(t, answer, "no answer")
+	write(t, filepath.Join(s.home, "answer later"), `{"only_in_store":["first","second"]}`)
+	expect(callAsk, callAsk, callRecover, callRestore, callDeactivate, callAsk)
+	// Without an answer the store stays as well.
+	if err := errors.Join(os.Remove(filepath.Join(s.home, "answer later")), os.Rename(answer, answer+" later")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sessions", "archived_sessions"} { // what the mount would show
-		if err := errors.Join(os.Remove(filepath.Join(s.home, name)), os.Rename(filepath.Join(s.home, "fold-native", name), filepath.Join(s.home, name))); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.takeAway(t.Context()); err == nil || !exists(filepath.Join(s.home, "fold-store")) {
+		t.Fatalf("the store was deleted without an answer (%v)", err)
 	}
-	manifest("there", filepath.Join(s.home, "sessions", "a.jsonl"), "sessions")
-	if missing, err := s.onlyHere(); err != nil || len(missing) != 0 {
-		t.Fatalf("only here: %q, %v", missing, err)
+	if err := os.Remove(answer + " later"); err != nil {
+		t.Fatal(err)
 	}
+	if err := s.takeAway(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	isRemoved(t, s)
 }
 
 // Installing touches no session and turns nothing on. The window does.

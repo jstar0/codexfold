@@ -16,7 +16,7 @@ listed='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold'
 work=$(mktemp -d)
 export CODEX_HOME="$(cygpath -w "$work")\\codex" MSYS_NO_PATHCONV=1
 expected="$work/expected"
-task="com.codexfold.fs-$(whoami /user /fo csv /nh | tr -d '"\r' | cut -d, -f2)"
+task="com.codexfold.fs-$("$SYSTEMROOT/System32/whoami.exe" /user /fo csv /nh | tr -d '"\r' | cut -d, -f2)"
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; cat "$TEMP/codexfold-setup.log" >&2 || true; exit 1; }

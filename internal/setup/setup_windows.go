@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -273,8 +274,10 @@ func (s *Setup) Remove(ctx context.Context) error {
 
 // takeAway can be repeated after it failed or was cut off at any point.
 func (s *Setup) takeAway(ctx context.Context) error {
-	if err := s.nothingOnlyHere(); err != nil {
-		return err
+	// Said before anything changes. Without an answer the rest goes on: the
+	// store is only deleted once there is one.
+	if sessions, err := s.onlyInStore(ctx); err == nil && len(sessions) != 0 {
+		return s.tellOnlyInStore(sessions)
 	}
 	s.UI.Busy(s.Words.Text("busyRestore"))
 	if s.linked() || s.interrupted() {
@@ -313,7 +316,7 @@ func (s *Setup) takeAway(ctx context.Context) error {
 	if exists(filepath.Join(s.folder, appProgram)) {
 		_ = s.run(ctx, appProgram, "quit")
 	}
-	if err := s.removeStore(); err != nil {
+	if err := s.removeStore(ctx); err != nil {
 		return err
 	}
 	var left error
@@ -476,8 +479,14 @@ func (s *Setup) run(ctx context.Context, program string, arguments ...string) er
 // runProgram runs a program without a window. What it prints goes to the log
 // and, when it fails, the end of it into the error.
 func (s *Setup) runProgram(ctx context.Context, program string, arguments ...string) error {
+	_, err := s.output(ctx, program, arguments...)
+	return err
+}
+
+// output is runProgram and returns what the program printed as its answer.
+func (s *Setup) output(ctx context.Context, program string, arguments ...string) ([]byte, error) {
 	if !exists(program) {
-		return fmt.Errorf("%s is missing", program)
+		return nil, fmt.Errorf("%s is missing", program)
 	}
 	fmt.Fprintf(s.Log, "> %s %s\n", filepath.Base(program), strings.Join(arguments, " "))
 	command := exec.CommandContext(ctx, program, arguments...)
@@ -485,24 +494,29 @@ func (s *Setup) runProgram(ctx context.Context, program string, arguments ...str
 	command.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	// The tray icon keeps running and has these open, so they are files: a pipe
 	// would be waited for as long as it runs.
-	output, err := os.CreateTemp("", "codexfold-setup-*.txt")
-	if err != nil {
-		return err
+	var files [2]*os.File
+	for i := range files {
+		file, err := os.CreateTemp("", "codexfold-setup-*.txt")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		files[i] = file
 	}
-	defer os.Remove(output.Name())
-	defer output.Close()
-	command.Stdout, command.Stderr = output, output
+	command.Stdout, command.Stderr = files[0], files[1]
 	runErr := command.Run()
-	text, err := os.ReadFile(output.Name())
-	if err != nil {
-		return errors.Join(runErr, err)
+	answer, answerErr := os.ReadFile(files[0].Name())
+	messages, err := os.ReadFile(files[1].Name())
+	if err := errors.Join(answerErr, err); err != nil {
+		return nil, errors.Join(runErr, err)
 	}
-	_, _ = s.Log.Write(text)
+	_, _ = s.Log.Write(slices.Concat(answer, messages))
 	if runErr == nil {
-		return nil
+		return answer, nil
 	}
-	lines := strings.Split(strings.TrimSpace(string(text)), "\n")
-	return fmt.Errorf("%s: %w: %s", strings.Join(append([]string{filepath.Base(program)}, arguments...), " "), runErr, strings.TrimSpace(lines[len(lines)-1]))
+	lines := strings.Split(strings.TrimSpace(string(slices.Concat(answer, messages))), "\n")
+	return answer, fmt.Errorf("%s: %w: %s", strings.Join(append([]string{filepath.Base(program)}, arguments...), " "), runErr, strings.TrimSpace(lines[len(lines)-1]))
 }
 
 func exists(path string) bool {

@@ -1,12 +1,10 @@
 package setup
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/jstar0/codexfold/internal/nsroots"
-	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 // What the setup has to know about the folders of Codex before it touches them.
@@ -52,151 +49,49 @@ func (s *Setup) folded() (map[string]bool, error) {
 	return names, nil
 }
 
-// onlyHere returns the sessions that exist nowhere but in the store. Those that
-// CodexFold serves are not among them: they are written back. What is left are
-// the ones somebody folded by command and had their originals deleted
-// (codexfold fold --remove-source).
-func (s *Setup) onlyHere() ([]string, error) {
-	served, err := s.folded()
-	if err != nil {
-		return nil, err
-	}
-	manifests := filepath.Join(s.home, "fold-store", "manifests")
-	entries, err := os.ReadDir(manifests)
-	if errors.Is(err, os.ErrNotExist) {
+// onlyInStore asks for the sessions that somebody folded by command and that
+// have no ordinary file any more. Nothing writes those back.
+func (s *Setup) onlyInStore(ctx context.Context) ([]string, error) {
+	if !exists(filepath.Join(s.home, "fold-store")) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
+	output, err := s.output(ctx, filepath.Join(s.folder, commandProgram), "fs", "restore-all", "--json")
+	var result struct {
+		OnlyInStore []string `json:"only_in_store"`
 	}
-	var missing []string
-	contents := map[string]int64{} // by the hash of what has to be found
-	named := map[string][]string{}
-	for _, entry := range entries {
-		name, isManifest := strings.CutSuffix(entry.Name(), ".json")
-		if !isManifest || strings.HasPrefix(name, ".") || served[name] {
-			continue
-		}
-		data, err := replacefile.Read(filepath.Join(manifests, entry.Name()))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		var manifest struct {
-			Session struct {
-				Path string `json:"rollout_path"`
-			} `json:"session"`
-			Source struct {
-				Bytes int64  `json:"bytes"`
-				Hash  string `json:"sha256"`
-			} `json:"source"`
-		}
-		switch {
-		case json.Unmarshal(data, &manifest) != nil || manifest.Session.Path == "" || manifest.Source.Hash == "":
-			missing = append(missing, name) // nobody can tell
-		case !isFile(manifest.Session.Path) && !isFile(manifest.Session.Path+".zst"): // Codex adds that when it compresses one
-			contents[manifest.Source.Hash] = manifest.Source.Bytes
-			named[manifest.Source.Hash] = append(named[manifest.Source.Hash], name)
-		}
+	if jsonErr := json.Unmarshal(output, &result); jsonErr != nil && err == nil {
+		err = fmt.Errorf("ask for the sessions that are only in the store: %w", jsonErr)
 	}
-	// It may have been renamed or archived, and gone on since.
-	if err := s.findContents(contents); err != nil {
-		return nil, err
+	if len(result.OnlyInStore) != 0 {
+		return result.OnlyInStore, nil // whatever else went wrong
 	}
-	for hash := range contents {
-		missing = append(missing, named[hash]...)
-	}
-	slices.Sort(missing)
-	return missing, nil
+	return nil, err
 }
 
-// findContents takes everything out of contents that one of the session files
-// begins with.
-func (s *Setup) findContents(contents map[string]int64) error {
-	for _, name := range nsroots.Names() {
-		if len(contents) == 0 {
-			return nil
-		}
-		root := filepath.Join(s.home, name)
-		if target, err := filepath.EvalSymlinks(root); err == nil {
-			root = target
-		}
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil || !entry.Type().IsRegular() {
-				return err
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			for hash, size := range contents {
-				if info.Size() < size {
-					continue
-				}
-				same, err := beginsWith(path, size, hash)
-				if err != nil {
-					return err
-				}
-				if same {
-					delete(contents, hash)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
+// tellOnlyInStore says which sessions would be lost with the store.
+func (s *Setup) tellOnlyInStore(sessions []string) error {
+	if len(sessions) == 0 {
+		return nil
 	}
-	return nil
-}
-
-func beginsWith(path string, size int64, hash string) (bool, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return false, err
+	const shown = 8
+	list := strings.Join(sessions[:min(len(sessions), shown)], "\n")
+	if len(sessions) > shown {
+		list += "\n…"
 	}
-	defer file.Close()
-	sum := sha256.New()
-	if _, err := io.CopyN(sum, file, size); err != nil {
-		return false, err
-	}
-	return hex.EncodeToString(sum.Sum(nil)) == hash, nil
-}
-
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-// nothingOnlyHere stops before a session would be deleted with the store.
-func (s *Setup) nothingOnlyHere() error {
-	missing, err := s.onlyHere()
-	if err != nil {
-		return err
-	}
-	if len(missing) != 0 {
-		fmt.Fprintln(s.Log, "only in the store:", strings.Join(missing, " "))
-		return Problem{s.Words.Text("onlyHere", len(missing), filepath.Join(s.folder, commandProgram), missing[0])}
-	}
-	return nil
+	return Problem{s.Words.Text("onlyInStore", len(sessions), list, filepath.Join(s.folder, commandProgram), sessions[0])}
 }
 
 // removeStore deletes the folded copies once every session is an ordinary file.
 // It asks the folders, not what the steps before it said.
-func (s *Setup) removeStore() error {
+func (s *Setup) removeStore(ctx context.Context) error {
 	if s.linked() || s.interrupted() {
 		return errors.New("the session folders still lead into CodexFold")
 	}
 	if folded, err := s.folded(); err != nil || len(folded) != 0 {
 		return errors.Join(err, fmt.Errorf("%d folded sessions are not written back, so fold-store stays", len(folded)))
 	}
-	if err := s.nothingOnlyHere(); err != nil {
-		return err
+	if sessions, err := s.onlyInStore(ctx); err != nil || len(sessions) != 0 {
+		return errors.Join(err, s.tellOnlyInStore(sessions))
 	}
 	native := filepath.Join(s.home, "fold-native")
 	left := ""
