@@ -11,6 +11,7 @@ out=$HOME/cf; mkdir -p "$out"
 sw_vers; xcodebuild -version
 
 log build
+[ "$what" = crash ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
 (cd "$root" && go build -o "$out/codexfold" ./cmd/codexfold) &
 (cd "$root/platform/darwin/fskit" && xcodebuild -project CodexFoldFSKit.xcodeproj -scheme CodexFoldFSKit -configuration Release \
   -derivedDataPath "$out/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build > "$out/build.log" 2>&1) || { grep -E "error:|warning:" "$out/build.log" | sort -u | head -40; exit 1; }

@@ -19,7 +19,7 @@ class Mac(Crash):
         self.log = open("serve.log", "ab", buffering=0)
         self.arguments = [self.binary, "fs", "serve", "--apply", "--canonical-namespace", "--frontend", "native-fskit", "--codex-home", h, "--store", home.store,
                           "--mount", h / "fold-fs", "--native-root", h / "fold-native", "--fskit-resource", self.resource,
-                          "--enrollment-interval", "2s", "--enrollment-stable-for", "1s", "--enrollment-batch-size", "64", *(["--operation-trace", Path("trace.log").resolve()] if MODE == "trace" else [])]
+                          "--enrollment-interval", "2s", "--enrollment-stable-for", "1s", "--enrollment-batch-size", "64", *(["--operation-trace", Path("trace.log").resolve()] if MODE in ("trace", "aimed") else [])]
         (h / "fold-fs").mkdir(); (h / "fold-native").mkdir(); Path(self.resource).mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self.serve, daemon=True).start()
         for _ in range(60):
@@ -73,6 +73,14 @@ class Mac(Crash):
         print("deactivate", done.returncode, (done.stdout + done.stderr)[-400:], flush=True)
         wrong = [p.name for p, data in self.content.items() if (p.read_bytes() if p.exists() else None) != data]
         print(f"RESULT crash mac seed {self.seed}: turned off, different files: {len(wrong)} {wrong[:5]}", flush=True)
+        for p in [p for p in self.content if p.name in wrong or any(p.name in text for text in self.problems)][:3]:
+            now, meant = p.read_bytes() if p.exists() else None, self.content[p]
+            at = next((i for i, (a, b) in enumerate(zip(now or b"", meant or b"")) if a != b), None)
+            print(f"--- {p.name}: on disk {now and len(now)}, expected {meant and len(meant)}, first difference at {at}; the test began at {time.strftime('%H:%M:%S', time.gmtime(self.start))}, kills {[round(k - self.start, 2) for k in self.killed]}")
+            for when, what in self.history[p][-25:]: print(f"  {time.strftime('%H:%M:%S', time.gmtime(when))} {when - self.start:8.2f} {what}")
+            if Path("trace.log").exists():
+                lines = [l for l in Path("trace.log").read_text(errors="replace").splitlines() if p.name in l]
+                print("\n".join(l[:230] for l in lines[-60:]))
         if self.problems or wrong:
             print(Path("serve.log").read_text(errors="replace")[-6000:])
             os._exit(1)
