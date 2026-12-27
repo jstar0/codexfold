@@ -53,8 +53,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 ### Fixed
 
 - On macOS, deleting a folded file always deletes it, and replacing one always
-  works. Before, a file got another number when it was folded, and macOS took it
-  for two files. A program could then be told that a file was gone while it was
+  works. Before, a file got another number when it was folded, and macOS could
+  take it for two files. A program was then told that a file was gone while it was
   still there, or that a file it wanted to replace did not exist. No content was
   lost.
 - On macOS, a folder can be listed while files in it come and go. Before, any
