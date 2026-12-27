@@ -82,6 +82,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   being folded, can no longer be folded with the content from before the second
   change. Linux gives both changes the same time, so the second one could go
   unnoticed. A later check caught every case the tests produced.
+- A file that replaced a folded one, and that is renamed away and back at the very
+  moment it is folded, keeps its content. Before, a file that had its name in
+  between could be folded in its place, and the right content was gone.
 - Deleting a folded file at the very moment CodexFold updates its own note about
   that file works. Before, the program got an input/output error, about once in
   600,000 changes in a test, and the file stayed.

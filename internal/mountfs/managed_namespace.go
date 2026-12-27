@@ -1123,12 +1123,19 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		}
 		session, closer, prepareErr := prepare(ctx, source, id)
 		owner := newSessionOwner(session, closer)
+		// The file may have been renamed away and back, with another one here in
+		// between. It looks unchanged then, but the other one was folded.
+		var verified os.FileInfo
+		if prepareErr == nil && session != nil {
+			verified, _ = verifyNativeContent(source, session.State())
+		}
 		f.renameMu.Lock()
 		f.mu.Lock()
 		after, statErr := os.Lstat(source)
 		unchanged := statErr == nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+		folded := unchanged && verified != nil && NativeFileIdentity(verified) == NativeFileIdentity(after)
 		n = f.cloneManagedNamespaceLocked()
-		if prepareErr != nil || session == nil || !unchanged || !n.Native[name] || f.nativePathBusyLocked(name) {
+		if prepareErr != nil || session == nil || !folded || !n.Native[name] || f.nativePathBusyLocked(name) {
 			if prepareErr != nil && unchanged {
 				if f.failedReplacements == nil {
 					f.failedReplacements = make(map[string]failedNativeReplacement)
