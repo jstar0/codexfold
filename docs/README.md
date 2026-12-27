@@ -4,7 +4,7 @@
 
 **Getting started**
 
-- [Install and update](install.md): Linux and macOS, and what it adds to your system
+- [Install and update](install.md): Linux, macOS and Windows, and what it adds to your system
 - [Settings](settings.md): when folding starts, what it folds, how to pause it
 - [Turn off and remove](turn-off.md): restore every session and remove CodexFold
 

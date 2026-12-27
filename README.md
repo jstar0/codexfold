@@ -8,7 +8,7 @@ CodexFold
 <p align="center">
 <a href="https://github.com/jstar0/codexfold/actions/workflows/ci.yml"><img src="https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://github.com/jstar0/codexfold/releases"><img src="https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases" alt="Release"></a>
-<a href="docs/platform-status.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2027-59636e" alt="Platform: Linux and macOS 27"></a>
+<a href="docs/platform-status.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2027%20%7C%20Windows%2011-59636e" alt="Platform: Linux, macOS 27 and Windows 11"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/jstar0/codexfold" alt="License: Apache-2.0"></a>
 </p>
 
@@ -90,13 +90,13 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 <table>
 <tr><td nowrap><b>Linux</b></td><td>Download and install, with a tray icon and window. Tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
 <tr><td nowrap><b>macOS 27</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
-<tr><td nowrap><b>Windows</b></td><td>Download and install, with WinFsp. Tested on Windows 11</td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
+<tr><td nowrap><b>Windows</b></td><td>Download one file and install, with a tray icon and window. Tested on Windows 11</td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
 </table>
 
-This is a preview, so back up `~/.codex` first. To stop using it, three commands write every file back in full and leave ordinary folders: [Turn off CodexFold](docs/turn-off.md)
+This is a preview, so back up `~/.codex` first. To stop using it, three commands, or uninstalling it on Windows, write every file back in full and leave ordinary folders: [Turn off CodexFold](docs/turn-off.md)
 
 ## More
 
 [All documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-<sub>CodexFold is an independent community project, not affiliated with or endorsed by OpenAI. Apache-2.0.</sub>
+<sub>CodexFold is an independent community project, not affiliated with or endorsed by OpenAI. Apache-2.0. On Windows it uses <a href="https://github.com/winfsp/winfsp">WinFsp - Windows File System Proxy</a>, Copyright (C) Bill Zissimopoulos.</sub>
