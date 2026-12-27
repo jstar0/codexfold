@@ -34,10 +34,16 @@ func TestOwnMountHelper(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			// The latest handler is asked first, and this one says that it took
-			// care of it, so neither Go nor WinFsp hears of it.
+			// care of it, so neither Go nor WinFsp hears of it. WinFsp may add
+			// its own only after the mount is there, so this one is added on.
 			handler := windows.NewCallback(func(uint32) uintptr { return 1 })
-			_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler").Call(handler, 1)
-			_ = os.WriteFile(os.Getenv(ignoreInterrupt), nil, 0o600)
+			for round := 0; ; round++ {
+				_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler").Call(handler, 1)
+				if round == 20 {
+					_ = os.WriteFile(os.Getenv(ignoreInterrupt), nil, 0o600)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		}()
 	}
 	for range 4 {
@@ -85,7 +91,6 @@ func TestStoppedServiceNeverLeavesItsMount(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(200 * time.Millisecond) // for the reads to begin
 			_ = windows.SetEvent(stop)
 		}()
 		started := time.Now()
