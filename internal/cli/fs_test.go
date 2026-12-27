@@ -607,7 +607,6 @@ func TestCanonicalFSServeRequiresAbsoluteNativeRoot(t *testing.T) {
 }
 
 func TestFSServiceInstallIsDryRunByDefaultAndApplyRequiresFuseBuild(t *testing.T) {
-	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	plistPath := filepath.Join(home, "LaunchAgents", "com.codexfold.fs.plist")
 	root := NewRootCommand()
@@ -4391,7 +4390,6 @@ func TestFSBenchmarkUsesManagedVisibleBytesAfterAppendAndCompact(t *testing.T) {
 }
 
 func TestFSDoctorUsesExplicitServiceDefinition(t *testing.T) {
-	needsMount(t)
 	home, storeDir, _ := fsFixture(t, true)
 	definition := filepath.Join(t.TempDir(), "isolated-service-definition")
 	root := NewRootCommand()
