@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -50,7 +51,12 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 	defer owner.release()
 	state := current.State()
 
-	session, closer, cause := options.Prepare(ctx, current, id)
+	var session *vfs.Session
+	var closer io.Closer
+	cause := awaitFileClock(ctx, time.Unix(0, observed.ModTimeNs))
+	if cause == nil {
+		session, closer, cause = options.Prepare(ctx, current, id)
+	}
 	next := newSessionOwner(session, closer)
 	if cause == nil && session == nil {
 		cause = errors.New("no session")

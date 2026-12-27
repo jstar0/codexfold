@@ -73,6 +73,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   was deleted, and a new one was created with the same name. The record of the
   first file's removal hid the new one. Nothing was lost: such a file was still on
   the disk, and is back in its folder once CodexFold is turned off.
+- A file that is changed twice within a few milliseconds, at the very moment it is
+  being folded, can no longer be folded with the content from before the second
+  change. Linux gives both changes the same time, so the second one could go
+  unnoticed. A later check caught every case the tests produced.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
