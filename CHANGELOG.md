@@ -64,6 +64,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A crash at the very moment a change makes CodexFold write a session out in full
   no longer stands in the way of turning CodexFold off or of deleting that
   session. The unfinished copy it left is removed.
+- One session that cannot be written back, for example because its folder holds
+  something CodexFold does not know, no longer keeps the others from being written
+  back. It is named, and everything it has stays as it is.
 - An installation that was killed halfway no longer leaves a hidden copy of the
   program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an

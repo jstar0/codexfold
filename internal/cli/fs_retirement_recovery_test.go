@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1026,6 +1027,47 @@ func TestCanonicalRetirementRecoveryCleansUpAnInterruptedNativeRetirement(t *tes
 	}
 }
 
+// One session with something unknown in it stays as it is. The others go on.
+func TestCanonicalRetirementRecoveryGoesOnAfterASessionThatCannotBeFinished(t *testing.T) {
+	stuck := newRetirementRecoveryFixture(t)
+	original := addEnrollmentFixtureSession(t, stuck.home, "session2", 1)
+	if _, err := fold.Fold(context.Background(), toFoldSession(codex.Session{ID: "session2", RolloutPath: original}), fold.FoldOptions{StoreDir: stuck.store, Apply: true, FieldThreshold: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pack.Build(context.Background(), stuck.store, pack.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	other := addRetirementRecoverySession(t, stuck.home, stuck.store, "session2", original)
+	unknown := filepath.Join(stuck.store, "fs", "sessions", stuck.sessionID, "unknown.bin")
+	if err := os.WriteFile(unknown, []byte("unknown"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := recoverCanonicalRetirements(context.Background(), stuck.home, stuck.store, stuck.mount, stuck.nativeRoot)
+	if err == nil || !strings.Contains(err.Error(), "unknown.bin") {
+		t.Fatalf("error = %v", err)
+	}
+	if !slices.Equal(result.CompletedSessionIDs, []string{"session2"}) {
+		t.Fatalf("result = %#v", result)
+	}
+	assertRetirementCompleted(t, other)
+	if got, err := os.ReadFile(unknown); err != nil || string(got) != "unknown" {
+		t.Fatalf("unknown content changed: %q %v", got, err)
+	}
+}
+
+func TestRecoveryProblemsNamesOnlyTheFirstFew(t *testing.T) {
+	var problems recoveryProblems
+	if problems.error() != nil {
+		t.Fatal("no problem is not an error")
+	}
+	for n := range 5 {
+		problems = append(problems, fmt.Errorf("problem %d", n))
+	}
+	if got := problems.error().Error(); !strings.Contains(got, "problem 2") || strings.Contains(got, "problem 3") || !strings.Contains(got, "2 more sessions") {
+		t.Fatal(got)
+	}
+}
+
 func TestCanonicalRetirementRecoveryRollsBackDataSyncedCopyOnWrite(t *testing.T) {
 	fixture := newRetirementRecoveryFixture(t)
 	directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
@@ -1112,8 +1154,12 @@ func TestCanonicalRetirementRecoveryFinishesPublishedCopyOnWriteBeforeCompensati
 func newRetirementRecoveryFixture(t *testing.T) retirementRecoveryFixture {
 	t.Helper()
 	home, store, originalPath := fsFixture(t, true)
-	sessionID := "session"
-	filename := "rollout-session.jsonl"
+	return addRetirementRecoverySession(t, home, store, "session", originalPath)
+}
+
+func addRetirementRecoverySession(t *testing.T, home string, store string, sessionID string, originalPath string) retirementRecoveryFixture {
+	t.Helper()
+	filename := "rollout-" + sessionID + ".jsonl"
 	nativeRoot := filepath.Join(home, "fold-native")
 	sourcePath := filepath.Join(nativeRoot, "archived_sessions", filename)
 	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
