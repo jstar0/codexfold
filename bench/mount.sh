@@ -44,7 +44,7 @@ fi
 log serve
 w=$out/w
 if [ "$what" = full ]; then
-  hdiutil create -size 200m -fs APFS -volname CFSmall "$out/small.dmg" >/dev/null && hdiutil attach "$out/small.dmg" | tail -1; w=/Volumes/CFSmall/w
+  hdiutil create -size 200m -fs APFS -volname CFSmall "$out/small.dmg" >/dev/null && hdiutil attach -owners on "$out/small.dmg" | tail -1; sudo chown "$(id -u):$(id -g)" /Volumes/CFSmall; w=/Volumes/CFSmall/w
 fi
  res="$group/t"; mkdir -p "$w/home/sessions" "$w/native" "$w/mount" "$res"
 nohup "$out/codexfold" fs serve --apply --canonical-namespace --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$res" > "$out/serve.log" 2>&1 &

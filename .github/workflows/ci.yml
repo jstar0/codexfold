@@ -1,20 +1,24 @@
 name: CI
 on:
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: JSON list of {os, what}
+        required: true
 permissions:
   contents: read
 jobs:
   mount:
-    name: ${{ matrix.what }}
-    runs-on: macos-26
+    name: ${{ matrix.job.os }} ${{ matrix.job.what }}
+    runs-on: ${{ matrix.job.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        what: [crash 1 6 trace, crash 2 6 trace, crash 3 6 trace]
+        job: ${{ fromJSON(inputs.jobs) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: if [ "${{ matrix.what }}" = own ]; then ./scripts/test-macos-mount.sh; else bash bench/mount.sh ${{ matrix.what }}; fi
+      - run: if [ "${{ matrix.job.what }}" = own ]; then ./scripts/test-macos-mount.sh; else bash bench/mount.sh ${{ matrix.job.what }}; fi

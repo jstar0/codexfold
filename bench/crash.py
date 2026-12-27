@@ -61,8 +61,9 @@ class Mac(Crash):
             if done.returncode == 0: break
             time.sleep(10)
         self.stage = "turning off", time.time() + 300
+        done = run("umount", self.home.home / "fold-fs", check=False)
+        print("unmount", done.returncode, done.stderr)
         self.up = False; self.service.terminate(); self.service.wait(60)
-        print("unmount", run("umount", self.home.home / "fold-fs", check=False).returncode)
         done = run(self.binary, "fs", "namespace", "deactivate", "--apply", "--codex-home", self.home.home, check=False)
         print("deactivate", done.returncode, (done.stdout + done.stderr)[-400:], flush=True)
         wrong = [p.name for p, data in self.content.items() if (p.read_bytes() if p.exists() else None) != data]
