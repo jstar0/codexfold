@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -302,7 +303,9 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 // whose content is in no session file, as after `fold --remove-source`. Such a
 // file may also have been changed elsewhere or deleted on purpose since. That
 // cannot be told from here, so the person decides. A record that cannot be read
-// is listed as well.
+// is listed as well. The record of a session that got its file back outside the
+// store stays, and is not listed: the file has a record of its own once it is
+// folded again.
 func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
 	if errors.Is(err, os.ErrNotExist) {
@@ -312,6 +315,7 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		return nil, err
 	}
 	var found []string
+	var back map[string][]string
 	var bySize map[int64][]string
 	for _, entry := range entries {
 		id, isManifest := strings.CutSuffix(entry.Name(), ".json")
@@ -327,6 +331,20 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		if err != nil {
 			found = append(found, id)
 			continue
+		}
+		if back == nil {
+			if back, err = writtenBack(store); err != nil {
+				return nil, err
+			}
+		}
+		if records := back[id]; len(records) != 0 {
+			record, err := buildid.FileSHA256(fold.ManifestPath(store, id))
+			if err != nil {
+				return nil, err
+			}
+			if slices.Contains(records, record) {
+				continue
+			}
 		}
 		if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
 			continue
@@ -351,6 +369,37 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		}
 	}
 	return found, nil
+}
+
+// writtenBack returns the hashes of the records whose sessions got an ordinary
+// file back, by session. The state they had until then is kept. `fs rollback`
+// without --canonical-namespace puts the file into the store, where it does not
+// count: it goes when the store is deleted.
+func writtenBack(store string) (map[string][]string, error) {
+	records := map[string][]string{}
+	folder := filepath.Join(store, "fs", "retired")
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		var state vfs.SessionState
+		directory := filepath.Join(folder, entry.Name())
+		data, err := os.ReadFile(filepath.Join(directory, "state.json"))
+		if err != nil || json.Unmarshal(data, &state) != nil || !validSessionID(state.SessionID) {
+			continue // It proves nothing.
+		}
+		if copies, err := os.ReadDir(filepath.Join(store, "fs", "fallbacks", state.SessionID)); len(copies) != 0 || err != nil && !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		// Older versions put it next to the state.
+		_, current := os.Lstat(filepath.Join(directory, "fallback-current.jsonl"))
+		_, quarantine := os.Lstat(filepath.Join(directory, "quarantine-current.jsonl"))
+		if errors.Is(current, os.ErrNotExist) && errors.Is(quarantine, os.ErrNotExist) {
+			records[state.SessionID] = append(records[state.SessionID], state.ManifestSHA256)
+		}
+	}
+	return records, nil
 }
 
 // sessionFilesBySize lists the ordinary files in the session folders, which are
