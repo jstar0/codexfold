@@ -484,6 +484,9 @@ func TestReadRetriesWhenThePublisherReplacesTheFile(t *testing.T) {
 				writerErr <- err
 				return
 			}
+			// Read gives up after a few attempts that were all overtaken. The
+			// real publisher writes about once a second.
+			time.Sleep(time.Millisecond)
 		}
 	}()
 	deadline := time.Now().Add(time.Second)

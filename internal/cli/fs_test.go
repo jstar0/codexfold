@@ -4982,6 +4982,22 @@ func executeFS(t *testing.T, args []string) {
 	}
 }
 
+// completeRetirementForTest finishes the one retirement that is asked for. It has
+// to wait while the command that asked looks at the store, and like the daemon it
+// tries again then.
+func completeRetirementForTest(store string) error {
+	home := filepath.Dir(filepath.Clean(store))
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		result, err := recoverCanonicalRetirements(context.Background(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"))
+		if err == nil && result.Completed == 1 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.Join(fmt.Errorf("daemon retirement completion result = %#v", result), err)
+		}
+	}
+}
+
 func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget string, nativeTarget string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
@@ -5008,15 +5024,7 @@ func emulateCanonicalRetirement(storeDir string, sessionID string, mountedTarget
 					readErr = writeRetirementAcknowledgement(storeDir, sessionID, request)
 				}
 				if readErr == nil {
-					home := filepath.Dir(filepath.Clean(storeDir))
-					result, recoveryErr := recoverCanonicalRetirements(
-						context.Background(), home, storeDir, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"),
-					)
-					if recoveryErr != nil {
-						readErr = recoveryErr
-					} else if result.Completed != 1 {
-						readErr = fmt.Errorf("daemon retirement completion result = %#v", result)
-					}
+					readErr = completeRetirementForTest(storeDir)
 				}
 				done <- readErr
 				return
@@ -5082,15 +5090,7 @@ func emulateCanonicalRetirementGeneration(t *testing.T, storeDir string, session
 					err = writeRetirementAcknowledgement(storeDir, sessionID, request)
 				}
 				if err == nil {
-					home := filepath.Dir(filepath.Clean(storeDir))
-					result, recoveryErr := recoverCanonicalRetirements(
-						context.Background(), home, storeDir, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"),
-					)
-					if recoveryErr != nil {
-						err = recoveryErr
-					} else if result.Completed != 1 {
-						err = fmt.Errorf("daemon retirement completion result = %#v", result)
-					}
+					err = completeRetirementForTest(storeDir)
 				}
 				done <- err
 				return
