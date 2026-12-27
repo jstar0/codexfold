@@ -96,6 +96,55 @@ final class DirectoryListings<Element> {
     }
 }
 
+/// The files the kernel knows, by their path, for as long as it knows them.
+final class KnownFiles<Item: AnyObject> {
+    private struct Known {
+        weak var item: Item?
+    }
+
+    private let lock = NSLock()
+    private var files: [String: Known] = [:]
+    private var tidyAt = 4096
+
+    subscript(path: String) -> Item? {
+        lock.lock()
+        defer { lock.unlock() }
+        return files[path]?.item
+    }
+
+    func add(_ item: Item, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        files[path] = Known(item: item)
+        if files.count > tidyAt {
+            files = files.filter { $0.value.item != nil }
+            tidyAt = max(4096, files.count * 2)
+        }
+    }
+
+    func forget(_ item: Item, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if files[path]?.item === item { files.removeValue(forKey: path) }
+    }
+
+    /// Moves a file, or a folder with what is inside, and returns what moved
+    /// with its new paths.
+    func move(from source: String, to destination: String) -> [(item: Item, path: String)] {
+        lock.lock()
+        defer { lock.unlock() }
+        files.removeValue(forKey: destination)
+        var moved: [(item: Item, path: String)] = []
+        for (path, known) in files where path == source || path.hasPrefix(source + "/") {
+            files.removeValue(forKey: path)
+            guard let item = known.item else { continue }
+            moved.append((item, destination + path.dropFirst(source.count)))
+        }
+        for (item, path) in moved { files[path] = Known(item: item) }
+        return moved
+    }
+}
+
 func writeRequiresKernelCacheInvalidation(
     previousSize: UInt64,
     offset: Int64,

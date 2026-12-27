@@ -7,7 +7,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | | What works | How to install |
 |---|---|---|
 | **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
-| **macOS 27** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
+| **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
 
 ## Linux
@@ -45,9 +45,15 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## macOS
 
-**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md).
+**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
-**Not tested**: a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
+**Tested on every change, on macOS 26**: CI builds the App, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
+
+@@KILLS@@
+
+**Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected, and macOS 27 notices such changes too.
+
+**Not tested**: everyday use on macOS 26, a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 
 ## Windows
 

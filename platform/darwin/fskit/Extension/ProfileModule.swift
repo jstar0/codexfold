@@ -920,6 +920,13 @@ final class CodexFoldItem: FSItem {
         lock.unlock()
     }
 
+    func move(to path: String) {
+        lock.lock()
+        storedEntry.path = path
+        storedEntry.name = String(path.split(separator: "/").last ?? "/")
+        lock.unlock()
+    }
+
     func io() -> CodexFoldIO? {
         lock.lock()
         defer { lock.unlock() }
@@ -983,6 +990,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     private let itemLock = NSLock()
     private let directoryEnumerations = DirectoryEnumerationCache<WireEntry>()
     private var items: [UInt64: CodexFoldItem] = [:]
+    private let known = KnownFiles<CodexFoldItem>()
     private var rootItem: CodexFoldItem
     private var namespaceVersion: UInt64
     private var namespaceTimer: DispatchSourceTimer?
@@ -1061,10 +1069,11 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     @objc var enableOpenUnlinkEmulation: Bool { true }
 
     func activate() throws -> CodexFoldItem {
-        let entry = try client.getattr("/")
+        let entry = try getattr("/")
         rootItem.update(entry)
         itemLock.lock()
         items = [entry.nodeID: rootItem]
+        known.add(rootItem, at: "/")
         namespaceVersion = entry.namespaceID
         itemLock.unlock()
         startNamespaceMonitor()
@@ -1108,7 +1117,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func lookup(_ name: FSFileName, in directory: FSItem) throws -> (item: CodexFoldItem, entry: WireEntry) {
         let path = try path(of: name, in: directory)
         do {
-            let entry = try client.getattr(path)
+            let entry = try getattr(path)
             return (item(for: entry), entry)
         } catch {
             // Diagnostic: record every lookup failure so the restart window
@@ -1122,6 +1131,31 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             // reconnects within the ten-second budget.
             throw isWireTransportError(error) ? POSIXError(.EAGAIN) : error
         }
+    }
+
+    /// Whether a file keeps its number for as long as the kernel knows it. The
+    /// service gives it another one when it is folded, and macOS 26 cannot be
+    /// told so: it would find the same file twice, and refuse to rename or
+    /// delete either.
+    var keepsNumbers: Bool { true }
+
+    private func getattr(_ path: String) throws -> WireEntry {
+        withKnownNumbers(try client.getattr(path))
+    }
+
+    private func readDir(_ path: String) throws -> [WireEntry] {
+        try client.readDir(path).map(withKnownNumbers)
+    }
+
+    private func withKnownNumbers(_ entry: WireEntry) -> WireEntry {
+        guard keepsNumbers else { return entry }
+        var entry = entry
+        if let item = known[entry.path], item.entry.type == entry.type {
+            entry.nodeID = item.entry.nodeID
+        }
+        let parent = entry.path.lastIndex(of: "/").map { String(entry.path[..<$0]) } ?? ""
+        entry.parentID = known[parent.isEmpty ? "/" : parent]?.entry.nodeID ?? entry.parentID
+        return entry
     }
 
     private func path(of name: FSFileName, in directory: FSItem) throws -> String {
@@ -1177,12 +1211,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             case .directory:
                 try client.mkdir(itemPath, mode: newAttributes.isValid(.mode) ? newAttributes.mode : 0o700)
                 createdType = .directory
-                entry = try client.getattr(itemPath)
+                entry = try getattr(itemPath)
             default:
                 throw POSIXError(.ENOTSUP)
             }
             try applyAttributes(newAttributes, path: itemPath, type: type)
-            entry = try client.getattr(itemPath)
+            entry = try getattr(itemPath)
             let item = item(for: entry)
             return (item, entry, try refresh(directory))
         } catch {
@@ -1198,7 +1232,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
 
     private func refresh(_ directory: FSItem) throws -> WireEntry {
         guard let directory = directory as? CodexFoldItem else { throw POSIXError(.EINVAL) }
-        let entry = try client.getattr(directory.entry.path)
+        let entry = try getattr(directory.entry.path)
         directory.update(entry)
         return entry
     }
@@ -1221,7 +1255,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
         try client.rename(sourcePath, destinationPath)
-        let renamedEntry = try client.getattr(destinationPath)
+        if keepsNumbers {
+            for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
+            item.move(to: destinationPath)
+            known.add(item, at: destinationPath)
+        }
+        let renamedEntry = try getattr(destinationPath)
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
         let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
@@ -1252,7 +1291,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func entry(of item: FSItem) throws -> WireEntry {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         do {
-            let entry = try client.getattr(item.entry.path)
+            let entry = try getattr(item.entry.path)
             item.update(entry)
             return entry
         } catch {
@@ -1271,7 +1310,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         item.invalidateReadCache()
         try applyAttributes(newAttributes, path: item.entry.path, type: itemType(item.entry.type))
-        let entry = try client.getattr(item.entry.path)
+        let entry = try getattr(item.entry.path)
         item.update(entry)
         return entry
     }
@@ -1286,15 +1325,15 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
             throw POSIXError(.ENOTDIR)
         }
-        let before = try client.getattr(directory.entry.path)
+        let before = try getattr(directory.entry.path)
         if verifier != .initial, verifier.rawValue != before.contentGeneration {
             throw POSIXError(.ESTALE)
         }
         let cached = directoryEnumerations.continuation(
             node: before.nodeID, generation: before.contentGeneration, start: cookie.rawValue
         )
-        let entries = try cached ?? client.readDir(directory.entry.path)
-        let after = try client.getattr(directory.entry.path)
+        let entries = try cached ?? readDir(directory.entry.path)
+        let after = try getattr(directory.entry.path)
         guard before.contentGeneration == after.contentGeneration else {
             throw POSIXError(.ESTALE)
         }
@@ -1318,7 +1357,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
             throw POSIXError(.ENOTDIR)
         }
-        return try client.readDir(directory.entry.path)
+        return try readDir(directory.entry.path)
     }
 
     func pack(
@@ -1348,7 +1387,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func change(_ name: FSFileName, to value: Data?, of item: FSItem, policy: FSVolume.SetXattrPolicy) throws {
         guard let item = item as? CodexFoldItem, let nameString = name.string else { throw POSIXError(.EINVAL) }
         try client.setXattr(item.entry.path, name: nameString, value: value ?? Data(), policy: UInt32(policy.rawValue))
-        if let entry = try? client.getattr(item.entry.path) {
+        if let entry = try? getattr(item.entry.path) {
             item.update(entry)
         }
     }
@@ -1383,7 +1422,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let previousSize = item.entry.size
         let count = try writeWithRecovery(contents, to: item, offset: Int64(offset))
-        let entry = try client.getattr(item.entry.path)
+        let entry = try getattr(item.entry.path)
         let cacheIsStale = writeRequiresKernelCacheInvalidation(
             previousSize: previousSize,
             offset: Int64(offset),
@@ -1406,7 +1445,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let item = item as? CodexFoldItem else { return }
         let closed = item.replaceIO(nil)
         closeIO(closed)
-        if closed?.writable == true, let entry = try? client.getattr(item.entry.path) {
+        if closed?.writable == true, let entry = try? getattr(item.entry.path) {
             item.update(entry)
         }
     }
@@ -1414,12 +1453,22 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     private func item(for entry: WireEntry) -> CodexFoldItem {
         itemLock.lock()
         defer { itemLock.unlock() }
+        if keepsNumbers, let existing = known[entry.path], existing.entry.type == entry.type {
+            existing.update(entry)
+            items[entry.nodeID] = existing
+            return existing
+        }
         if let existing = items[entry.nodeID] {
+            if keepsNumbers {
+                known.forget(existing, at: existing.entry.path)
+                known.add(existing, at: entry.path)
+            }
             existing.update(entry)
             return existing
         }
         let item = CodexFoldItem(entry: entry)
         items[entry.nodeID] = item
+        if keepsNumbers { known.add(item, at: entry.path) }
         return item
     }
 
@@ -1428,6 +1477,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         if items[item.entry.nodeID] === item {
             items.removeValue(forKey: item.entry.nodeID)
         }
+        known.forget(item, at: item.entry.path)
         itemLock.unlock()
     }
 
@@ -1643,7 +1693,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         logger.info(
             "namespace refresh previous=\(previousVersion) current=\(current) candidates=\(candidates.count) paths=\(candidatePaths, privacy: .public)"
         )
-        if let rootEntry = try? client.getattr("/") {
+        if let rootEntry = try? getattr("/") {
             rootItem.update(rootEntry)
         }
 
@@ -1660,7 +1710,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             // or an identity mismatch on a successful refresh - retires the item.
             let refreshed: WireEntry
             do {
-                refreshed = try client.getattr(previous.path)
+                refreshed = try getattr(previous.path)
             } catch {
                 if (error as? POSIXError)?.code == .ENOENT {
                     staleItems.append((candidate.nodeID, item))

@@ -8,7 +8,7 @@ CodexFold
 <p align="center">
 <a href="https://github.com/jstar0/codexfold/actions/workflows/ci.yml"><img src="https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://github.com/jstar0/codexfold/releases"><img src="https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases" alt="Release"></a>
-<a href="docs/platform-status.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2027%20%7C%20Windows%2011-59636e" alt="Platform: Linux, macOS 27 and Windows 11"></a>
+<a href="docs/platform-status.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2026%2B%20%7C%20Windows%2011-59636e" alt="Platform: Linux, macOS 26 or later and Windows 11"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/jstar0/codexfold" alt="License: Apache-2.0"></a>
 </p>
 
@@ -89,7 +89,7 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 
 <table>
 <tr><td nowrap><b>Linux</b></td><td>Download and install, with a tray icon and window. Tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
-<tr><td nowrap><b>macOS 27</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
+<tr><td nowrap><b>macOS 26 or later</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
 <tr><td nowrap><b>Windows</b></td><td>Download one file and install, with a tray icon and window. Tested on Windows 11</td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
 </table>
 
