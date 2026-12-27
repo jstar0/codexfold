@@ -118,6 +118,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Turning CodexFold off works again after it was killed at the very moment the last
   changes of a replaced file were saved. Such a file also no longer keeps the other
   replaced files from being cleared away.
+- `fs rollback --to` refuses a place inside `fold-store`. A file written there would
+  have been deleted together with the store.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
