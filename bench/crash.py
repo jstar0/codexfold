@@ -33,7 +33,8 @@ class Mac(Crash):
         if done.returncode: sys.exit(1)
         if MODE == "look": control(h); watch_calls(self.service.pid)
         if MODE == "profile": threading.Thread(target=self.profile, args=(home,), daemon=True).start()
-        time.sleep(20); print("folded", home.folded(), flush=True)
+        if MODE != "cost": time.sleep(20)
+        print("folded", home.folded(), flush=True)
 
     def profile(self, home):
         """profile: what the service spends its processor time on, 30 s in the middle of the round."""
@@ -250,4 +251,37 @@ class Trace(Mac):
         os._exit(0)
 
 
-(Trace if MODE == "trace" else Mac)(Path(sys.argv[1]).resolve(), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]).run()
+class Cost(Mac):
+    """cost: nobody writes. How much processor time does folding many files and clearing their originals away take?"""
+    def __init__(self, binary, seed, minutes, resource):
+        self.binary, self.resource, self.service, self.up, self.end = binary, resource, None, True, time.time() + minutes * 60
+        self.busy, self.started = {}, time.time()
+        self.home = Home(800, seed, large=False)
+        self.begin(self.home)
+
+    def used(self):
+        minutes, seconds = subprocess.run(["ps", "-o", "time=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.strip().rsplit(":", 1)
+        return int(minutes.replace(":", "")) * 60 + float(seconds)
+
+    def run(self):
+        began, seen, shown = time.time(), 0, 0
+        logs = self.home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
+        while time.time() < self.end:
+            folded, left, now = self.home.folded(), self.home.originals(), time.time() - began
+            left = left if isinstance(left, int) else len(left)
+            print(f"  {now:6.0f} s  folded {folded:4}  originals left {left:4}  processor {self.used():7.1f} s", flush=True)
+            if folded and seen < 2 and now > 25 + seen * 45: seen += 1; self.service.send_signal(signal.SIGUSR2)
+            for file in sorted(logs.glob("cpu-*.pprof"))[shown:]:
+                if time.time() - file.stat().st_mtime < 34 and file.stat().st_size == 0: break
+                shown += 1
+                for more in (["-top", "-nodecount=12"], ["-top", "-cum", "-nodecount=90"]):
+                    print("--- profile", shown, *more); print(subprocess.run(["go", "tool", "pprof", *more, str(self.binary), str(file)], capture_output=True, text=True).stdout[:16000], flush=True)
+            if folded >= 800 and left == 0 and shown == seen: break
+            time.sleep(5)
+        before = self.used(); time.sleep(60)
+        print(f"RESULT cost: folded {folded}, originals left {left}, after {now:.0f} s, processor {before:.1f} s; idle afterwards {self.used() - before:.2f} s per minute", flush=True)
+        wrong = self.home.compare()
+        print("RESULT cost: different files", wrong, flush=True)
+        os._exit(bool(wrong))
+
+(Cost if MODE == "cost" else Trace if MODE == "trace" else Mac)(Path(sys.argv[1]).resolve(), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]).run()
