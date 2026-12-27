@@ -22,6 +22,20 @@ day = mount / "sessions/2026/01/02"; day.mkdir(parents=True, exist_ok=True)
 real = native / "sessions/2026/01/02"
 wrong = 0
 
+# Names the kernel remembers as missing: files that appear behind the mount.
+slow = []
+for n in range(20):
+    seen, made = day / f"late{n}", real / f"late{n}"
+    assert not seen.exists()
+    made.mkdir() if n % 4 == 3 else made.write_bytes(b"late")
+    began = time.time()
+    while not seen.exists() and time.time() < began + 8: time.sleep(0.02)
+    slow.append(round(time.time() - began, 2)); wrong += not seen.exists()
+    if n % 4 != 3 and seen.exists() and seen.read_bytes() != b"late": wrong += 1; print("WRONG content of", seen)
+time.sleep(1)
+if {q.name for q in day.iterdir()} != {f"late{n}" for n in range(20)}: wrong += 1; print("WRONG names", sorted(os.listdir(day)))
+print("files that appear behind the mount are seen after", slow, flush=True)
+
 def show(e): return "ok" if e is None else f"{type(e).__name__} {e.errno}" if isinstance(e, OSError) else repr(e)
 def state(p):
     try: return p.read_bytes()[:12] if p.is_file() else "folder" if p.is_dir() else None
@@ -72,12 +86,13 @@ for warm in (True, False):
     trial("new file", warm, two, f"f=os.open({D}+'/n',os.O_WRONLY|os.O_CREAT|os.O_EXCL);os.write(f,b'n');os.close(f)", {**both, "n": b"n"}, both)
     trial("read", warm, two, f"assert os.read(os.open({D}+'/a',os.O_RDONLY),99)==b'first file\\n'", both, both)
 # Files that nobody has seen through the mount: they appear while the service is away.
-unseen = lambda: ((real / "u").write_bytes(A), (real / "v").mkdir())
-new = {**both, "u": A, "v": "folder"}
-trial("delete unseen", True, two, f"os.unlink({D}+'/u')", {**both, "v": "folder"}, new, unseen)
-trial("delete unseen folder", True, two, f"os.rmdir({D}+'/v')", {**both, "u": A}, new, unseen)
-trial("replace by unseen", True, two, f"os.replace({D}+'/u',{D}+'/a')", {"a": A, "b": B, "v": "folder"}, new, unseen)
-trial("read unseen", True, two, f"os.read(os.open({D}+'/u',os.O_RDONLY),99)", new, new, unseen)
+unseen = lambda n: lambda: ((real / f"u{n}").write_bytes(A), (real / f"v{n}").mkdir())
+new = lambda n: {**both, f"u{n}": A, f"v{n}": "folder"}
+less = lambda d, *names: {k: v for k, v in d.items() if k not in names}
+trial("delete unseen", True, two, f"os.unlink({D}+'/u1')", less(new(1), "u1"), new(1), unseen(1))
+trial("delete unseen folder", True, two, f"os.rmdir({D}+'/v2')", less(new(2), "v2"), new(2), unseen(2))
+trial("replace by unseen", True, two, f"os.replace({D}+'/u3',{D}+'/a')", less(new(3), "u3"), new(3), unseen(3))
+trial("read unseen", True, two, f"os.read(os.open({D}+'/u4',os.O_RDONLY),99)", new(4), new(4), unseen(4))
 print(f"RESULT away: {wrong} wrong")
 service.kill()
 sys.exit(wrong != 0)
