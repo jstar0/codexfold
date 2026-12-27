@@ -226,6 +226,9 @@ func captureSessionDeletionProtocolMetadata(storeRoot *sessionDeletionStoreRoot,
 			return sessionDeletionProtocolMetadata{}, err
 		}
 		identity, err := storeRoot.captureStableRegularFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return sessionDeletionProtocolMetadata{}, fmt.Errorf("%w: %s was removed meanwhile", ErrSessionDeletionBusy, item.name)
+		}
 		if err != nil {
 			return sessionDeletionProtocolMetadata{}, fmt.Errorf("capture deletion protocol metadata %s: %w", item.name, err)
 		}
