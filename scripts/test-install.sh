@@ -45,6 +45,11 @@ finish() {
   [[ -z "${model_pid:-}" ]] || kill "$model_pid" 2>/dev/null || true
   remove_service || true
   chmod -R u+w "$work" 2>/dev/null || true
+  # Windows keeps a folder for the moment in which a program that used it ends.
+  for _ in $(seq 1 20); do
+    if rm -rf "$work" 2>/dev/null; then exit "$status"; fi
+    sleep 0.5
+  done
   rm -rf "$work"
   exit "$status"
 }

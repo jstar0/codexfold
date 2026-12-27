@@ -11,6 +11,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -301,7 +302,7 @@ func EnrollmentExcludedRoutes(store string) (map[string]bool, error) {
 // verifyNativeContent hashes source and compares it with the folded base. It
 // returns the file's metadata from before the hash.
 func verifyNativeContent(source string, state vfs.SessionState) (os.FileInfo, error) {
-	file, err := os.Open(source)
+	file, err := replacefile.Open(source)
 	if err != nil {
 		return nil, err
 	}
