@@ -1133,12 +1133,6 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
     }
 
-    /// Whether a file keeps its number for as long as the kernel knows it. The
-    /// service gives it another one when it is folded, and macOS 26 cannot be
-    /// told so: it would find the same file twice, and refuse to rename or
-    /// delete either.
-    var keepsNumbers: Bool { true }
-
     private func getattr(_ path: String) throws -> WireEntry {
         withKnownNumbers(try client.getattr(path))
     }
@@ -1147,8 +1141,10 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         try client.readDir(path).map(withKnownNumbers)
     }
 
+    /// A file keeps its number for as long as the kernel knows it. The service
+    /// gives it another one when it is folded; the kernel would then find the
+    /// same file twice, and refuse to replace it or not delete it.
     private func withKnownNumbers(_ entry: WireEntry) -> WireEntry {
-        guard keepsNumbers else { return entry }
         var entry = entry
         if let item = known[entry.path], item.entry.type == entry.type {
             entry.nodeID = item.entry.nodeID
@@ -1255,11 +1251,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
         try client.rename(sourcePath, destinationPath)
-        if keepsNumbers {
-            for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
-            item.move(to: destinationPath)
-            known.add(item, at: destinationPath)
-        }
+        for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
+        item.move(to: destinationPath)
+        known.add(item, at: destinationPath)
         let renamedEntry = try getattr(destinationPath)
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
@@ -1453,22 +1447,20 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     private func item(for entry: WireEntry) -> CodexFoldItem {
         itemLock.lock()
         defer { itemLock.unlock() }
-        if keepsNumbers, let existing = known[entry.path], existing.entry.type == entry.type {
+        if let existing = known[entry.path], existing.entry.type == entry.type {
             existing.update(entry)
             items[entry.nodeID] = existing
             return existing
         }
         if let existing = items[entry.nodeID] {
-            if keepsNumbers {
-                known.forget(existing, at: existing.entry.path)
-                known.add(existing, at: entry.path)
-            }
+            known.forget(existing, at: existing.entry.path)
+            known.add(existing, at: entry.path)
             existing.update(entry)
             return existing
         }
         let item = CodexFoldItem(entry: entry)
         items[entry.nodeID] = item
-        if keepsNumbers { known.add(item, at: entry.path) }
+        known.add(item, at: entry.path)
         return item
     }
 

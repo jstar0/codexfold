@@ -8,8 +8,6 @@ import FSKit
 /// Passes the requests of macOS 27 and later on to the volume.
 @available(macOS 27.0, *)
 final class CodexFoldHandlerVolume: CodexFoldVolume, FSVolume.Handler, FSVolume.ReadWriteHandler, FSVolume.DataCacheHandler, FSVolume.XattrHandler {
-    override var keepsNumbers: Bool { false }
-
     override func dropKernelCache(of item: CodexFoldItem, revoke: Bool, reason: String) {
         if let error = setCacheState(
             for: item,
