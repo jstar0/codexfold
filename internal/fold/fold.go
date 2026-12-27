@@ -18,7 +18,6 @@ import (
 
 	"github.com/jstar0/codexfold/internal/cdc"
 	"github.com/jstar0/codexfold/internal/jsonraw"
-	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -143,7 +142,7 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 		content = options.Content
 	} else {
 		var err error
-		file, err = replacefile.Open(session.RolloutPath)
+		file, err = os.Open(session.RolloutPath)
 		if err != nil {
 			return FoldResult{}, fmt.Errorf("open rollout: %w", err)
 		}
@@ -517,7 +516,7 @@ func estimateFoldStorageBytes(rawBytes int64) (int64, error) {
 }
 
 func verifyCurrentSource(path string, initial os.FileInfo, source ManifestSource) error {
-	file, err := replacefile.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("reopen rollout for commit verification: %w", err)
 	}
