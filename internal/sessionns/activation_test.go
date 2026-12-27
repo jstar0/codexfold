@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/nsroots"
@@ -224,6 +225,43 @@ func TestRecoverRollsBackInterruptedActivation(t *testing.T) {
 	}
 	assertFile(t, filepath.Join(home, "sessions", "active.jsonl"), "active\n")
 	assertFile(t, filepath.Join(home, "archived_sessions", "archived.jsonl"), "archived\n")
+	if _, err := os.Stat(journalPath(options)); !os.IsNotExist(err) {
+		t.Fatalf("journal remained after recovery: %v", err)
+	}
+}
+
+// An activation can end at any moment, and Codex may have made its folder again
+// by then. Nothing may be mixed, and nothing may stay stuck.
+func TestRecoverWithAPlainDirectoryInTheWay(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	options := Options{Home: home, Mount: filepath.Join(home, "fold-fs"), NativeRoot: filepath.Join(home, "fold-native")}
+	kept, added := filepath.Join(options.NativeRoot, "sessions", "a.bin"), filepath.Join(home, "sessions", "b.bin")
+	writeFixture(t, kept, "a\n")
+	writeFixture(t, added, "b\n")
+	for _, action := range []string{actionActivate, actionDeactivate} {
+		if err := writeJournal(options, journal{Version: 1, Action: action}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := Recover(options); err == nil || !strings.Contains(err.Error(), "files are both in") {
+				t.Fatalf("%s: recovery with files on both sides = %v", action, err)
+			}
+			assertFile(t, kept, "a\n")
+			assertFile(t, added, "b\n")
+			if _, err := os.Stat(journalPath(options)); err != nil {
+				t.Fatalf("%s: the journal is gone: %v", action, err)
+			}
+		}
+	}
+	// Once the folder is empty, the same call finishes.
+	if err := os.Rename(added, filepath.Join(home, "b.bin")); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Recover(options)
+	if err != nil || result.Active || !result.Recovered {
+		t.Fatalf("recovery = %#v err=%v", result, err)
+	}
+	assertFile(t, filepath.Join(home, "sessions", "a.bin"), "a\n")
 	if _, err := os.Stat(journalPath(options)); !os.IsNotExist(err) {
 		t.Fatalf("journal remained after recovery: %v", err)
 	}

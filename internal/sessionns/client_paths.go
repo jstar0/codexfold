@@ -72,6 +72,9 @@ func UnlinkRetiredMount(home string) error {
 	}
 	for _, name := range nsroots.Names() {
 		link := filepath.Join(mount, name)
+		if err := removeUnfinishedLink(link); err != nil {
+			return err
+		}
 		info, err := os.Lstat(link)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

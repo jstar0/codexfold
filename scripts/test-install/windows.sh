@@ -2,8 +2,8 @@
 # MountUseMountmgrFromFSD setting on, and codexfold-service.exe next to
 # codexfold.exe, as in the release archive.
 
-task=com.codexfold.fs
-definition="$USERPROFILE/.codexfold/$task.json"
+definition="$USERPROFILE/.codexfold/com.codexfold.fs.json"
+task="com.codexfold.fs-$(whoami //user //fo csv //nh | tr -d '"\r' | cut -d, -f2)"
 
 refuse_existing_service() {
   if [[ -e "$definition" ]] || schtasks //Query //TN "$task" >/dev/null 2>&1; then
