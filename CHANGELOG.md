@@ -61,6 +61,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A crash or a full disk at the very moment a change inside a folded session is
   recorded no longer leaves the session unreadable after the next start. Its
   content was never lost, but CodexFold refused to open it.
+- A crash at the very moment a change makes CodexFold write a session out in full
+  no longer stands in the way of turning CodexFold off or of deleting that
+  session. The unfinished copy it left is removed.
 - An installation that was killed halfway no longer leaves a hidden copy of the
   program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an
