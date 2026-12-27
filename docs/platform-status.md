@@ -57,6 +57,9 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
 | The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
 | Going by hand from the setup to the window and turning CodexFold on there | Works, files unchanged |
+| Saying no when Windows asks for permission, while installing and while removing | Nothing changes, and the setup offers to try again. Saying yes then works |
+| A full disk with the setup: writing, killing the service, and trying to remove | Files unchanged. Removing is refused, CodexFold stays on, and everything works once there is room |
+| Installing with the setup and restarting the computer right after writing, once | The service starts by itself at sign-in, files unchanged. Removing afterwards leaves nothing |
 | Removing with the setup while Codex is open | Refused, files unchanged, and CodexFold goes on working |
 | Removing by hand while a session is only in the store or its record is damaged | The setup names them and asks. Cancel changes nothing. After agreeing they are deleted, CodexFold is removed, and all other files are unchanged. A removal without a window refuses |
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
@@ -95,7 +98,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
-**Not tested**: saying no when Windows asks for permission, two people on one computer who both use CodexFold, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
+**Not tested**: two people on one computer who both use CodexFold, a power cut, everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
 
 The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
 
