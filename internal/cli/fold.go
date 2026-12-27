@@ -128,13 +128,7 @@ func newUnfoldCommand(name string) *cobra.Command {
 				return err
 			}
 			storeDir = resolveFoldStore(home, storeDir)
-			var reader fold.ObjectReader
-			resolver, packErr := pack.Open(storeDir, pack.OpenOptions{})
-			if packErr == nil {
-				defer resolver.Close()
-				reader = resolver
-			}
-			result, err := fold.UnfoldWithOptions(command.Context(), storeDir, args[0], fold.UnfoldOptions{TargetPath: targetPath, Overwrite: overwrite, Reader: reader})
+			result, err := unfoldFromStore(command.Context(), storeDir, args[0], fold.UnfoldOptions{TargetPath: targetPath, Overwrite: overwrite})
 			if err != nil {
 				return err
 			}
@@ -151,6 +145,30 @@ func newUnfoldCommand(name string) *cobra.Command {
 	command.Flags().BoolVar(&overwrite, "overwrite", false, "Replace an existing restore target after verification")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
+}
+
+// unfoldFromStore restores a session wherever its content is: in the current
+// pack or still loose. The service may pack it and remove the loose objects at
+// this very moment. Then there is a new pack, and it starts again with that.
+func unfoldFromStore(ctx context.Context, storeDir, sessionID string, options fold.UnfoldOptions) (fold.UnfoldResult, error) {
+	for {
+		generation, _ := pack.CurrentGeneration(storeDir)
+		result, err := unfoldOnce(ctx, storeDir, sessionID, options)
+		if err == nil || ctx.Err() != nil {
+			return result, err
+		}
+		if current, currentErr := pack.CurrentGeneration(storeDir); currentErr != nil || current == generation {
+			return result, err
+		}
+	}
+}
+
+func unfoldOnce(ctx context.Context, storeDir, sessionID string, options fold.UnfoldOptions) (fold.UnfoldResult, error) {
+	if resolver, err := pack.Open(storeDir, pack.OpenOptions{}); err == nil {
+		defer resolver.Close()
+		options.Reader = resolver
+	}
+	return fold.UnfoldWithOptions(ctx, storeDir, sessionID, options)
 }
 
 func newDoctorCommand() *cobra.Command {
