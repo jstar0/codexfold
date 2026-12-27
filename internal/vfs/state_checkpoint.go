@@ -1244,7 +1244,7 @@ func loadStateCheckpointChain(metadataDirectory string, sessionID string, strict
 			continue
 		}
 		path := filepath.Join(directory, entry.Name())
-		data, err := os.ReadFile(path)
+		data, err := replacefile.Read(path)
 		if err != nil {
 			return stateCheckpointChain{}, err
 		}

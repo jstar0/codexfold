@@ -59,26 +59,18 @@ func inspectionStampMatches(a, b map[string]os.FileInfo) bool {
 }
 
 func (c *StateInspectionCache) Inspect(path string) (SessionState, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	path = filepath.Clean(path)
-	if c.entries == nil {
-		c.entries = make(map[string]stateInspectionEntry)
-	}
-	if len(c.entries) > 4096 {
-		clear(c.entries)
-	}
-	if cached, ok := c.entries[path]; ok && time.Since(cached.at) < stateInspectionCacheLifetime {
+	if cached, ok := c.take(path); ok && time.Since(cached.at) < stateInspectionCacheLifetime {
 		paths := make([]string, 0, len(cached.files))
 		for p := range cached.files {
 			paths = append(paths, p)
 		}
 		current, err := inspectionStamp(paths)
 		if err == nil && inspectionStampMatches(cached.files, current) {
+			c.keep(path, cached)
 			return cached.state, nil
 		}
 	}
-	delete(c.entries, path)
 	directory := filepath.Dir(path)
 	paths := []string{directory, path, filepath.Join(directory, stateCatalogFilename)}
 	readAt := time.Now()
@@ -96,9 +88,29 @@ func (c *StateInspectionCache) Inspect(path string) (SessionState, error) {
 	// A stamp still inside its filesystem clock tick cannot show the next
 	// change, so it is not reused until that change would be distinguishable.
 	if cacheable && stampErr == nil && inspectionStampMatches(fullBefore, after) && inspectionStampSettled(readAt, after) {
-		c.entries[path] = stateInspectionEntry{state, after, time.Now()}
+		c.keep(path, stateInspectionEntry{state, after, time.Now()})
 	}
 	return state, nil
+}
+
+// take removes what is known about path, so that only an inspection that ends
+// well puts it back. Sessions are inspected side by side; the files are read
+// without the lock.
+func (c *StateInspectionCache) take(path string) (stateInspectionEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cached, ok := c.entries[path]
+	delete(c.entries, path)
+	return cached, ok
+}
+
+func (c *StateInspectionCache) keep(path string, entry stateInspectionEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) > 4096 {
+		c.entries = make(map[string]stateInspectionEntry)
+	}
+	c.entries[path] = entry
 }
 
 func inspectionStampSettled(readAt time.Time, stamp map[string]os.FileInfo) bool {

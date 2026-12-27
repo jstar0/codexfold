@@ -211,7 +211,7 @@ func (u *underFire) reload() error {
 		if u.known[state.SessionID] == state.Generation && u.knownRoutes[state.SessionID] == route {
 			continue
 		}
-		if err := upsertCanonicalManagedState(u.store, u.filesystem, state, route, u.known, u.knownRoutes, u.knownPacks, func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
+		if err := upsertCanonicalManagedState(u.store, u.filesystem, state, route, u.known, u.knownRoutes, u.knownPacks, writtenMountAcknowledgement(u.store, state.SessionID), func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
 			return openManagedNamespaceSession(context.Background(), u.store, state)
 		}); err != nil && !strings.Contains(err.Error(), "deletion") {
 			return fmt.Errorf("load %s: %w", state.SessionID, err)
