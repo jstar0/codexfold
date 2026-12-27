@@ -3,7 +3,7 @@
 # codexfold.exe, as in the release archive.
 
 definition="$USERPROFILE/.codexfold/com.codexfold.fs.json"
-task="com.codexfold.fs-$(whoami //user //fo csv //nh | tr -d '"\r' | cut -d, -f2)"
+task="com.codexfold.fs-$("$SYSTEMROOT/System32/whoami.exe" //user //fo csv //nh | tr -d '"\r' | cut -d, -f2)"
 
 refuse_existing_service() {
   if [[ -e "$definition" ]] || schtasks //Query //TN "$task" >/dev/null 2>&1; then

@@ -32,6 +32,8 @@ If CodexFold had turned off Codex's own compression, the last command also puts 
 
 After that, `~/.codex/sessions` holds complete ordinary files, and the rest can go.
 
+**Look at `only_in_store` in the output of `restore-all` first.** If it is not 0, some sessions that were folded by hand, for example with `fold --remove-source`, have no ordinary file, and deleting `fold-store` would lose them. The lines below it list them. Put back each one you want to keep with `codexfold materialize <session-id>`.
+
 **Linux**
 
 ```bash
