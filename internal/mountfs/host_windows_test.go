@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/winfsp/cgofuse/fuse"
 	"golang.org/x/sys/windows"
@@ -40,5 +41,42 @@ func TestWindowsErrorsKeepTheirMeaning(t *testing.T) {
 		if got := fuseResult(errnoFor(test.err)); got != test.want {
 			t.Errorf("%s: %v became %d, want %d", name, test.err, got, test.want)
 		}
+	}
+}
+
+// A scanner that opens a file for a moment without sharing it must not make
+// Codex fail. Windows reports that with an error of its own, not with EBUSY.
+func TestOpenWaitsForAProgramThatDoesNotShare(t *testing.T) {
+	native := t.TempDir()
+	path := filepath.Join(native, "sessions", "plain.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("plain\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := NewCanonical()
+	core.SetNativeRoot(native)
+	host := &windowsHost{core: core}
+	hold := func() windows.Handle {
+		t.Helper()
+		held, err := windows.CreateFile(windows.StringToUTF16Ptr(path), windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	held := hold()
+	time.AfterFunc(50*time.Millisecond, func() { _ = windows.CloseHandle(held) })
+	result, handle := host.Open("/sessions/plain.jsonl", fuse.O_RDWR)
+	if result != 0 {
+		t.Fatalf("open = %d, want it to wait", result)
+	}
+	core.Release(handle)
+
+	held = hold()
+	defer windows.CloseHandle(held)
+	if result, _ := host.Open("/sessions/plain.jsonl", fuse.O_RDWR); result != -fuse.EBUSY {
+		t.Fatalf("open of a file that stays in use = %d, want %d", result, -fuse.EBUSY)
 	}
 }

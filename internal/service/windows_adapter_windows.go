@@ -48,10 +48,16 @@ func (a WindowsAdapter) Start(ctx context.Context, definitionPath, mountPoint st
 	if err := checkWinFsp(); err != nil {
 		return err
 	}
+	installed := windowsTaskExists(ctx, definition.Label)
 	if err := a.Stop(ctx, definitionPath); err != nil {
 		return err
 	}
 	if err := a.start(ctx, definition, definitionPath, supervisor, mountPoint); err != nil {
+		if installed {
+			// Folded sessions may depend on it, so it keeps trying, now and
+			// after the next logon, as it does on Linux.
+			return err
+		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		return errors.Join(err, a.Stop(cleanup, definitionPath), deleteWindowsTask(cleanup, definition.Label))
@@ -67,7 +73,7 @@ func (a WindowsAdapter) start(ctx context.Context, definition WindowsDefinition,
 		return err
 	}
 	logged := fileSize(definition.Stderr)
-	if err := runSchtasks(ctx, "/Run", "/TN", definition.Label); err != nil {
+	if err := runWindowsTask(ctx, "/Run", definition.Label); err != nil {
 		return err
 	}
 	status := func() Status {
@@ -82,23 +88,29 @@ func (a WindowsAdapter) start(ctx context.Context, definition WindowsDefinition,
 		windowsDaemonStatus(definition, &status)
 		return status
 	}
-	_, err := waitHealthy(ctx, 15*time.Second, status)
-	// With thousands of sessions a start takes longer. One that failed says so
-	// in the log.
-	for deadline := time.Now().Add(windowsStartTimeout); err != nil && ctx.Err() == nil && time.Now().Before(deadline); {
-		if !windowsSupervisorRuns(definition.Label) || startFailedSince(definition.Stderr, logged) {
-			break
-		}
-		_, err = waitHealthy(ctx, time.Second, status)
+	starting := func() bool {
+		return windowsSupervisorRuns(definition.Label) && !startFailedSince(definition.Stderr, logged)
 	}
-	if err != nil {
+	if err := waitWhileStarting(ctx, windowsStartGrace, time.Second, status, starting); err != nil {
 		return fmt.Errorf("%w; the reason is at the end of %s", err, definition.Stderr)
 	}
 	return VerifyBuild(PlatformWindows, definitionPath, mountPoint)
 }
 
-// windowsStartTimeout is how much longer a start may take while it goes on.
-const windowsStartTimeout = 2 * time.Minute
+// windowsStartGrace is how long the Task Scheduler and the supervisor may take
+// before they have to be there. Tests shorten it.
+var windowsStartGrace = 15 * time.Second
+
+// waitWhileStarting waits until the service is healthy. After grace it goes on
+// as long as starting is true, however long that is: preparing a large store
+// after a crash takes time, and starting again would only take longer.
+func waitWhileStarting(ctx context.Context, grace, interval time.Duration, status func() Status, starting func() bool) error {
+	_, err := waitHealthy(ctx, grace, status)
+	for err != nil && ctx.Err() == nil && starting() {
+		_, err = waitHealthy(ctx, interval, status)
+	}
+	return err
+}
 
 func windowsSupervisorRuns(label string) bool {
 	name, err := windowsStopEventName(label)
@@ -162,7 +174,7 @@ func (WindowsAdapter) Stop(ctx context.Context, definitionPath string) error {
 			}
 			ended = true
 			deadline = time.Now().Add(10 * time.Second)
-			if err := runSchtasks(ctx, "/End", "/TN", definition.Label); err != nil {
+			if err := runWindowsTask(ctx, "/End", definition.Label); err != nil {
 				return err
 			}
 		}
@@ -249,7 +261,7 @@ func createWindowsTask(ctx context.Context, label, supervisor, definitionPath st
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	return runSchtasks(ctx, "/Create", "/F", "/TN", label, "/XML", file.Name())
+	return runWindowsTask(ctx, "/Create", label, "/F", "/XML", file.Name())
 }
 
 // renderWindowsTask describes the task. The Task Scheduler does not start a
@@ -315,17 +327,26 @@ func deleteWindowsTask(ctx context.Context, label string) error {
 	if !windowsTaskExists(ctx, label) {
 		return nil
 	}
-	return runSchtasks(ctx, "/Delete", "/F", "/TN", label)
+	return runWindowsTask(ctx, "/Delete", label, "/F")
 }
 
 func windowsTaskExists(ctx context.Context, label string) bool {
-	return runSchtasks(ctx, "/Query", "/TN", label) == nil
+	return runWindowsTask(ctx, "/Query", label) == nil
 }
 
-func runSchtasks(ctx context.Context, arguments ...string) error {
+// windowsTaskName is different for everybody on this computer: they share one
+// list of tasks, and nobody may replace the task of somebody else.
+func windowsTaskName(label, sid string) string { return label + "-" + sid }
+
+func runWindowsTask(ctx context.Context, action, label string, options ...string) error {
+	sid, err := currentSID()
+	if err != nil {
+		return err
+	}
+	arguments := append([]string{action, "/TN", windowsTaskName(label, sid)}, options...)
 	output, err := ExecRunner{}.Run(ctx, filepath.Join(windowsSystemDirectory(), "schtasks.exe"), arguments...)
 	if err != nil {
-		return commandFailure("schtasks "+arguments[0], output, err)
+		return commandFailure("schtasks "+action, output, err)
 	}
 	return nil
 }

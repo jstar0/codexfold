@@ -64,6 +64,22 @@ func Move(source, target string) error {
 	return retry(func() error { return os.Rename(source, target) })
 }
 
+// MoveNew is Move for a name that must be free. It never replaces anything.
+func MoveNew(source, target string) error {
+	from, err := windows.UTF16PtrFromString(source)
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	if err := retry(func() error { return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH) }); err != nil {
+		return &os.LinkError{Op: "rename", Old: source, New: target, Err: err}
+	}
+	return nil
+}
+
 // Remove deletes a file. Who opened it with Open keeps reading it.
 func Remove(path string) error {
 	return retry(func() error { return os.Remove(path) })

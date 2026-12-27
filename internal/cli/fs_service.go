@@ -92,6 +92,7 @@ type FSServiceInstallResult struct {
 	BinaryCurrentSHA256   string                 `json:"binary_current_sha256,omitempty"`
 	BinaryCandidateSHA256 string                 `json:"binary_candidate_sha256,omitempty"`
 	BinaryChanged         bool                   `json:"binary_changed,omitempty"`
+	MountSettingChanged   bool                   `json:"mount_setting_changed,omitempty"`
 }
 
 type FSServiceBinaryUpdateResult struct {
@@ -128,10 +129,15 @@ func newFSServiceCommand() *cobra.Command {
 // CodexFold is installed or turned off.
 func newFSServiceWinFspSettingCommand() *cobra.Command {
 	return &cobra.Command{
-		Use: "winfsp-setting <allow|restore>", Hidden: true, ValidArgs: []string{"allow", "restore"},
+		Use: "winfsp-setting <allow|restore> <security identifier>", Hidden: true,
 		Short: "Let WinFsp register mounts, or put its setting back as it was",
-		Args:  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
-		RunE:  func(_ *cobra.Command, args []string) error { return service.ChangeWinFspSetting(args[0] == "allow") },
+		Args:  cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			if args[0] != "allow" && args[0] != "restore" {
+				return fmt.Errorf("unknown action %q", args[0])
+			}
+			return service.ChangeWinFspSetting(args[0] == "allow", args[1])
+		},
 	}
 }
 
@@ -338,6 +344,14 @@ func newFSServiceInstallCommand() *cobra.Command {
 			var definitionUpdates []*service.DefinitionUpdate
 			rollbackInstall := false
 			restartPreviousService := false
+			mountSettingChanged := false
+			defer func() {
+				// This runs after the rollback below. A service that was there
+				// before is back by then and needs the setting.
+				if runErr != nil && mountSettingChanged && !hadExistingDefinition {
+					runErr = errors.Join(runErr, restoreMountSetting(command.ErrOrStderr()))
+				}
+			}()
 			defer func() {
 				if !rollbackInstall {
 					return
@@ -452,7 +466,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 				return errors.New("service installation requires a platform FUSE build and an authorized host prerequisite")
 			}
 			if apply && frontend == "fuse" {
-				if err := service.AllowMounts(command.ErrOrStderr()); err != nil {
+				if mountSettingChanged, err = allowMounts(command.ErrOrStderr()); err != nil {
 					return err
 				}
 			}
@@ -477,6 +491,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 				BinarySourcePath: binarySource, BinaryCurrentSHA256: binaryCurrentSHA256,
 				BinaryCandidateSHA256: binaryCandidateSHA256,
 				BinaryChanged:         binarySource != "" && binaryCurrentSHA256 != binaryCandidateSHA256,
+				MountSettingChanged:   mountSettingChanged,
 			}
 			if frontend == "native-fskit" {
 				result.FSKitAppPath = fskitAppPath
@@ -882,6 +897,12 @@ func serviceAdapter(platform service.Platform) (service.Adapter, error) {
 		return nil, errors.New("unknown service platform")
 	}
 }
+
+// The setting of the system that mounting needs on Windows. Tests replace both.
+var (
+	allowMounts         = service.AllowMounts
+	restoreMountSetting = service.RestoreMountSetting
+)
 
 func startPlatformService(ctx context.Context, platform service.Platform, definitionPath string, mountPoint string) error {
 	adapter, err := serviceAdapter(platform)

@@ -38,6 +38,7 @@ var (
 	procOpenClipboard                 = user32.NewProc("OpenClipboard")
 	procPostMessage                   = user32.NewProc("PostMessageW")
 	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
+	procEndMenu                       = user32.NewProc("EndMenu")
 	procRegisterClassEx               = user32.NewProc("RegisterClassExW")
 	procRegisterWindowMessage         = user32.NewProc("RegisterWindowMessageW")
 	procSendMessage                   = user32.NewProc("SendMessageW")
