@@ -6,6 +6,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.6.0-beta.3] - 2026-12-28
+
 ### Added
 
 - A first window sets CodexFold up on Linux. Unpack the download, open
@@ -14,9 +16,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   undoes what it did. Without a desktop, `codexfold setup start --apply` does the
   same.
 - Codex's own compression can be turned off, because the two together take up more
-  space than CodexFold alone. The first window offers it, the App has a switch, and
-  there is `codexfold codex-compression off`. Turning CodexFold off puts the
-  setting back.
+  space than CodexFold alone. On Linux and Windows the first window offers it and
+  the window has a switch. Everywhere there is `codexfold codex-compression off`.
+  Turning CodexFold off puts the setting back.
 - What is written to a folded session is folded too. Until now it stayed as it
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
@@ -26,23 +28,28 @@ pre-1.0, so a minor version may contain compatibility changes.
   those of the other systems. It is a preview: `docs/platform-status.md` lists
   what is untested.
 - One file installs CodexFold on Windows, with WinFsp, the tray icon and the
-  window, which then turns it on. Windows asks for permission once. Opening a newer file updates it, and
-  removing it under Settings > Apps writes every session back first and takes
-  everything away. The file is not signed yet, so Windows warns about it.
+  window, which then turns it on. Windows asks for permission once. Opening a newer
+  file updates it, and removing it under Settings > Apps writes every session back
+  first and takes everything away. The file is not signed yet, so Windows warns
+  about it.
 
 ### Changed
 
 - The service does almost nothing while nothing changes. With 1,000 sessions on
   Windows it takes 0.6% of one core on average instead of about 10%. A full look
   at every session without a visible change comes every 30 instead of 5 minutes.
-  Reading a file still checks its bytes every time.
-- After login, 3,000 folded sessions can be read after 5 to 7 seconds. Before, it
-  took 13 to 15, and 31 while originals were being removed.
-- Folding a file takes the same time however much is already folded.
+  Reading a file still checks its bytes every time. On Linux the average with 1,000
+  sessions is 0.3 to 0.4% instead of 0.8 to 1%.
+- Sessions can be read sooner after login. On Windows it takes 5 to 7 seconds with
+  3,000 folded sessions. Before, it took 13 to 15, and 31 while originals were
+  being removed. On Linux with 1,000 it takes 0.7 instead of 1.8 seconds when
+  nothing is in memory yet.
+- Folding a file takes the same time however much is already folded. While it
+  folds, the service on Linux uses 26 instead of 49% of one core on average.
 - Removing many originals after a large round of folding keeps less than one core
   busy instead of 4 to 5, and takes a little longer.
-- Before anything has been folded, the App says when folding begins instead of
-  showing that 0 KB were saved.
+- Before anything has been folded, the window on Linux and Windows says when folding
+  begins instead of showing that 0 KB were saved.
 - `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
   most half of the processors, and `fs doctor` no longer rebuilds every file
   twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for
@@ -873,7 +880,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...HEAD
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.3...HEAD
+[0.6.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...v0.6.0-beta.2
 [0.6.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.5.0-beta.1...v0.6.0-beta.1
 [0.5.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.4...v0.5.0-beta.1

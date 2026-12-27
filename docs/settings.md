@@ -39,7 +39,7 @@ To turn folded sessions back into ordinary files as well, see [Turn off and remo
 
 Codex can compress a session itself after a week without use. Together with CodexFold that takes up more space: what several sessions have in common can no longer be found in a compressed file, and Codex has to unpack the whole file before you can continue. We recommend turning it off.
 
-The setup window offers this, and the App's window has the switch. Without a desktop, run:
+On Linux and Windows, the setup window offers this, and the window has the switch. On macOS or without a desktop, run:
 
 ```bash
 codexfold codex-compression off
