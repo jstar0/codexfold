@@ -1123,13 +1123,15 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             // Diagnostic: record every lookup failure so the restart window
             // shows exactly which errno reaches the kernel.
             logger.notice("lookup failed path=\(path, privacy: .public) error=\(String(describing: error), privacy: .public)")
-            // A vanished backend is a transport condition, not a statement
-            // about the name: the daemon restarts under ordinary operation and
-            // the contract forbids showing Codex "file not found" for a path
-            // that exists. Report the backend as busy so FSKit retries the
-            // lookup instead of minting a negative cache entry; recovery
-            // reconnects within the ten-second budget.
-            throw isWireTransportError(error) ? POSIXError(.EAGAIN) : error
+            guard isWireTransportError(error) else { throw error }
+            // The service is away, which says nothing about the name. After any
+            // error here macOS drops the file: it tells a program that deletes
+            // it that this worked and never asks for the deletion, and answers
+            // "not found" to one that replaces it. So a file that was there is
+            // still there. What happens to it next asks the service again, and
+            // that answer is passed on as it is.
+            if let item = known[path], !item.deleted { return (item, item.entry) }
+            throw POSIXError(.EAGAIN)
         }
     }
 
