@@ -19,9 +19,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: default pace before, os: ubuntu-24.04, command: "pace a/codexfold b/codexfold 1000 before 30" }
-          - { name: default pace after, os: ubuntu-24.04, command: "pace a/codexfold b/codexfold 1000 after 30" }
-          - { name: at full speed, os: ubuntu-24.04, command: "fold a/codexfold b/codexfold 1000" }
+          - { name: kills 301 ubuntu-24.04, os: ubuntu-24.04, command: "crash a/codexfold b/codexfold 301 after 8" }
+          - { name: kills 302 ubuntu-24.04, os: ubuntu-24.04, command: "crash a/codexfold b/codexfold 302 after 8" }
+          - { name: kills 303 ubuntu-24.04, os: ubuntu-24.04, command: "crash a/codexfold b/codexfold 303 after 8" }
+          - { name: kills 304 ubuntu-24.04, os: ubuntu-24.04, command: "crash a/codexfold b/codexfold 304 after 8" }
+          - { name: kills 305 ubuntu-24.04-arm, os: ubuntu-24.04-arm, command: "crash a/codexfold b/codexfold 305 after 8" }
+          - { name: kills 306 ubuntu-24.04-arm, os: ubuntu-24.04-arm, command: "crash a/codexfold b/codexfold 306 after 8" }
     env: { BENCH_DIR: "${{ matrix.dir }}" }
     steps:
       - uses: actions/checkout@v7.0.1
