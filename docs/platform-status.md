@@ -14,18 +14,19 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
-**Tested by hand on December 26, 2026**: v0.6.0-beta.2, which mounts the folder in a new way, with generated files in an Ubuntu 26.04 (arm64) virtual machine. The rows about disk space were done on ext4, Btrfs and XFS.
+**A whole machine, on December 28, 2026**: v0.6.0-beta.3 with generated files in virtual machines with Ubuntu 26.04 (x86-64), once each on ext4, Btrfs and XFS. Whole files were compared after every step, and the real Codex CLI continued its session, with a local program standing in for the model. v0.6.0-beta.2 went through most of the same steps on arm64.
 
 | | Result |
 |---|---|
-| Updating from the version before, with folded files | Works, files unchanged |
+| Updating from v0.6.0-beta.2, with folded files and changes in them | Works, files unchanged, and the changes are folded too |
 | Killing the service five times while a program writes | Files can be used again after about 2 seconds. Every write that was confirmed is there |
-| Power cut while writing | Every write that was confirmed is there, and no line is broken. The service comes back by itself |
+| Power cut while writing and folding, three times | Every write that was confirmed is there, and no line is broken. The service comes back by itself |
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged |
 | Killing the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet reports an error until there is room, then it is complete |
 | Stopping the service, copying `~/.codex` and putting it back | Files unchanged |
 | Turning off and removing | Every file is an ordinary file again, unchanged |
+| A first setup with the default settings and 103 small files | The first files were folded after 65 minutes, because CodexFold itself has to see a file unchanged for an hour. The others followed ten at a time every five minutes, and all were folded after 117 minutes. Files unchanged |
 
 **The first setup, by hand on December 27, 2026**: an early build of v0.6.0-beta.3, in the same kind of virtual machine, with generated files. The window was clicked through from the download to the finished setup in English, Simplified and Traditional Chinese, in light and dark, with large text, and with and without a tray.
 
@@ -37,7 +38,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | The service cannot start, a file is in the way, or the disk is full | Nothing is left behind, files unchanged |
 | Turning off afterwards | Ordinary folders, and Codex's settings are as before |
 
-**Killed again and again on December 27, 2026**: a build of v0.6.0-beta.3 from the day before its release, on GitHub's machines with Ubuntu 24.04, 19 times on x86-64 and 3 times on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 929 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Earlier rounds found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
+**Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 545 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
@@ -70,7 +71,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
 | Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
-| Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 173 times at random moments, 8 hours in four runs | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last run of 40 minutes |
+| Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 206 times at random moments, 9 hours in five runs, the last hour with the build for v0.6.0-beta.3 | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last two runs |
 | Killing the program that keeps the mount running | The mount comes back by itself, within a minute |
 | Killing the service while it reads its own mount, 36 times | The mount is gone each time |
 | Updating with `fs service update-binary` and with `fs service install --binary-source` | Works, both programs are replaced, files unchanged |
