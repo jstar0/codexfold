@@ -146,18 +146,18 @@ KILL = MODE in ("kill", "aimed")
 
 def watch_calls(pid):
     """look: every file call of the service itself, to see whether it goes into its own mount."""
-    import atexit
-    out = open("usage.txt", "wb")
-    tool = subprocess.Popen(["sudo", "fs_usage", "-w", "-f", "filesys", str(pid)], stdout=out, stderr=subprocess.STDOUT)
+    import atexit, collections
+    # Millions of calls: keep only what matters, a few others and the number.
+    subprocess.Popen(f"sudo fs_usage -w -f filesys {pid} 2>&1 | awk '{{n++}} n>2000 && n<2012 {{print > \"others.txt\"}} /\\/fold-fs|\\/codex\\/(archived_)?sessions\\// {{print}} END {{print n > \"count.txt\"}}' > usage.txt", shell=True)
     def report():
-        subprocess.run(["sudo", "pkill", "-INT", "fs_usage"]); time.sleep(2)
-        lines = Path("usage.txt").read_text(errors="replace").splitlines()
-        inside = [l for l in lines if re.search(r"/fold-fs|/codex/(archived_)?sessions/", l)]
+        subprocess.run(["sudo", "pkill", "-INT", "fs_usage"], timeout=30); time.sleep(5)
+        inside = Path("usage.txt").read_text(errors="replace").splitlines()
+        read = lambda name: Path(name).read_text(errors="replace").splitlines() if Path(name).exists() else ["?"]
         kinds = collections.Counter((l.split()[1], re.sub(r"[0-9a-f]{6,}|\d+", "#", " ".join(w for w in l.split() if "/" in w))[-110:]) for l in inside if len(l.split()) > 1)
-        print(f"RESULT look: {len(lines)} file calls of the service, {len(inside)} into its own mount", flush=True)
+        print(f"RESULT look: {read("count.txt")[0]} file calls of the service, {len(inside)} into its own mount", flush=True)
         for (call, path), count in kinds.most_common(40): print(f"  {count:6} {call:16} {path}", flush=True)
         print("  for example", *inside[:12], sep="\n    ", flush=True)
-        print("  others, for example", *lines[2000:2010], sep="\n    ", flush=True)
+        print("  others, for example", *read("others.txt"), sep="\n    ", flush=True)
     atexit.register(report)
 
 # "aimed" kills the service within milliseconds of a change being asked for, and
