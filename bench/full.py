@@ -38,7 +38,9 @@ for i, (p, old) in enumerate(list(content.items())):
     seen, stored = look(p)
     start = {"append": 200_000, "overwrite": 1000, "truncate": 50_000}[kind]
     maybe[p] = [old[:start] + added[:n] + (old[start + n:] if kind == "overwrite" else b"") for n in range(0, done + 1, 65536)] + [content[p]]
-    kinds = lambda b: next((f"after {n * 65536} new bytes" if n * 65536 <= done else "as before" for n, v in enumerate(maybe[p]) if v == b), "SOMETHING ELSE")
+    # A failed write may have reached the end of the file as it was before.
+    if kind == "overwrite": maybe[p].append(old[:start] + added[:len(old) - start])
+    kinds = lambda b: next((f"after {n * 65536} new bytes" if n * 65536 <= done else "as before" for n, v in enumerate(maybe[p]) if v == b), "SOMETHING ELSE") if b != (maybe[p][-1] if kind == "overwrite" else b"") else "up to the old end"
     print(f"{kind:9} written {done:8} said {said}: mount {kinds(seen)}, stored {kinds(stored)}", flush=True)
     wrong += "SOMETHING" in kinds(seen) + kinds(stored)
     maybe[p].append(None); content[p] = (seen, stored)
