@@ -9,6 +9,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/codexconfig"
+	"github.com/jstar0/codexfold/internal/service"
 	"github.com/jstar0/codexfold/internal/sessionns"
 	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
@@ -139,6 +140,9 @@ func newFSNamespaceDeactivateCommand() *cobra.Command {
 			// The folders are ordinary again whether or not this works.
 			if _, err := codexconfig.RestoreCompression(options.Home, resolveFoldStore(options.Home, storeDir)); err != nil {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "Codex's own compression is still off, turn it on in Codex if you want it: %v\n", err)
+			}
+			if err := service.RestoreMountSetting(command.ErrOrStderr()); err != nil {
+				fmt.Fprintf(command.ErrOrStderr(), "%v\n", err)
 			}
 			return writeNamespaceResult(command, FSNamespaceResult{Result: result}, jsonOutput)
 		},
