@@ -49,6 +49,7 @@ type Page struct {
 	Button      string
 	Shield      bool // the button asks for administrator rights
 	Trouble     bool
+	Careful     bool          // the Enter key cancels
 	Waits       bool          // it goes away by itself, so it offers to cancel
 	Patience    time.Duration // how long to wait when nobody is asked
 }

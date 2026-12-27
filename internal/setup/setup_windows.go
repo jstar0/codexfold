@@ -61,6 +61,9 @@ type Setup struct {
 	Silent  bool // nobody is there to see a window
 	// Moved is a program that could not be deleted because it still runs.
 	Moved string
+	// Deleted are the sessions that were only in the store and that the person
+	// let go with it.
+	Deleted []string
 
 	folder string
 	home   string
@@ -274,10 +277,15 @@ func (s *Setup) Remove(ctx context.Context) error {
 
 // takeAway can be repeated after it failed or was cut off at any point.
 func (s *Setup) takeAway(ctx context.Context) error {
-	// Said before anything changes. Without an answer the rest goes on: the
-	// store is only deleted once there is one.
-	if sessions, err := s.onlyInStore(ctx); err == nil && len(sessions) != 0 {
-		return s.tellOnlyInStore(sessions)
+	// Asked before anything changes. If the sessions cannot be named now, the
+	// rest goes on: the store is only deleted once they can.
+	if sessions, _ := s.onlyInStore(ctx); len(sessions) != 0 {
+		if err := s.mayDelete(sessions); err != nil {
+			if s.Silent {
+				return err
+			}
+			return ErrStopped // The person has just read it.
+		}
 	}
 	s.UI.Busy(s.Words.Text("busyRestore"))
 	if s.linked() || s.interrupted() {

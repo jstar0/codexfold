@@ -74,10 +74,13 @@ func play(home, program string, arguments []string) int {
 	return 0
 }
 
-type answers struct{ codexCloses bool }
+type answers struct {
+	codexCloses bool
+	agrees      func(Page) bool // nil agrees to nothing
+}
 
 func (answers) Busy(string)                       {}
-func (answers) Ask(Page) bool                     { return false }
+func (a answers) Ask(page Page) bool              { return a.agrees != nil && a.agrees(page) }
 func (a answers) Wait(_ Page, _ func() bool) bool { return a.codexCloses }
 
 // newPlayed returns a setup with a made-up home that has two folders of
@@ -253,6 +256,7 @@ func TestRemoveLooksForCodexAgainBeforeItStopsTheService(t *testing.T) {
 func TestRemoveKeepsAStoreWithTheOnlyCopy(t *testing.T) {
 	s, calls := newPlayed(t)
 	answer := filepath.Join(s.home, "answer")
+	s.Silent = true
 	expect := func(want ...string) {
 		t.Helper()
 		var problem Problem
@@ -286,6 +290,55 @@ func TestRemoveKeepsAStoreWithTheOnlyCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	isRemoved(t, s)
+}
+
+// Whoever does not need them any more, or has a damaged record, can still remove
+// CodexFold. Only what the person has seen and agreed to is deleted.
+func TestRemoveDeletesTheOnlyCopyWhenThePersonAgrees(t *testing.T) {
+	s, calls := newPlayed(t)
+	write(t, filepath.Join(s.home, "answer"), `{"only_in_store":["first","second"]}`)
+	var asked []string
+	agree := false
+	s.UI = answers{agrees: func(page Page) bool {
+		if !page.Careful || page.Button != s.Words.Text("onlyInStoreDelete") {
+			t.Fatalf("asked with %+v", page)
+		}
+		asked = append(asked, page.Text)
+		return agree
+	}}
+	// Saying no changes nothing.
+	if err := s.takeAway(t.Context()); !errors.Is(err, ErrStopped) || !slices.Equal(calls(), []string{callAsk}) || !exists(filepath.Join(s.folder, commandProgram)) {
+		t.Fatalf("err = %v, calls = %q", err, calls())
+	}
+	// Another one turns up later. It was not agreed to yet.
+	agree = true
+	write(t, filepath.Join(s.home, "answer later"), `{"only_in_store":["first","second","third"]}`)
+	asked = nil
+	if err := s.takeAway(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || !strings.Contains(asked[0], "\n\nfirst\nsecond\n\n") || !strings.Contains(asked[1], "\n\nthird\n\n") {
+		t.Fatalf("asked %q", asked)
+	}
+	if !slices.Equal(s.Deleted, []string{"first", "second", "third"}) {
+		t.Fatalf("deleted %q", s.Deleted)
+	}
+	isRemoved(t, s)
+}
+
+// Agreeing to the first ones does not cover the one that turns up later.
+func TestRemoveKeepsTheStoreWhenThePersonDoesNotAgreeToAll(t *testing.T) {
+	s, _ := newPlayed(t)
+	write(t, filepath.Join(s.home, "answer"), `{"only_in_store":["first"]}`)
+	write(t, filepath.Join(s.home, "answer later"), `{"only_in_store":["first","second"]}`)
+	s.UI = answers{agrees: func(page Page) bool { return strings.Contains(page.Text, "\n\nfirst\n\n") }}
+	var problem Problem
+	if err := s.takeAway(t.Context()); !errors.As(err, &problem) || !strings.Contains(problem.Text, "\n\nsecond\n\n") {
+		t.Fatalf("err = %v", err)
+	}
+	if !exists(filepath.Join(s.folder, commandProgram)) || !exists(filepath.Join(s.home, "fold-store")) {
+		t.Fatal("a session that nobody agreed to was deleted, or the program that can read it")
+	}
 }
 
 // Installing touches no session and turns nothing on. The window does.
