@@ -108,6 +108,8 @@ func newFoldCommand() *cobra.Command {
 	command.Flags().Int64Var(&options.CDC.MaxBytes, "cdc-max-bytes", 64*1024, "Maximum residual content-defined chunk bytes")
 	command.Flags().StringVar(&recordIndexPath, "record-index", "", "Explicit record-layer scan index for conservative Fold V2")
 	command.Flags().Int64Var(&options.RecordThreshold, "record-threshold", 4*1024, "Minimum bytes for promoting a confirmed duplicate record")
+	command.Flags().Int64Var(&options.StoreBytes, "store-bytes", 0, "What the store holds on disk, if the caller knows; measured when omitted")
+	_ = command.Flags().MarkHidden("store-bytes")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
 }
