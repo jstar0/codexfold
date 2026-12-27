@@ -76,6 +76,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   giving up. A rollback that fails removes the file it wrote, and one that was
   cut off can be repeated, also after the session has grown. Before, the file
   left behind made every later one refuse.
+- On Windows, a write no longer fails because something else reads the state of
+  the same session at that moment.
 
 ## [0.6.0-beta.2] - 2026-12-26
 
