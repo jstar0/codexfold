@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -75,7 +76,7 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 	giveUp := func(cause error) error {
 		return f.abandonReservationLocked(id, next, options.Discard, cause)
 	}
-	after, err := os.Lstat(current.MetadataPath())
+	after, err := storage.Lstat(current.MetadataPath())
 	if err != nil || NativeFileIdentity(after) != observed || cause == nil && !sameFileVersion(verified, after) {
 		// This is also why preparing it may have failed.
 		return giveUp(fmt.Errorf("%w: the file changed while it was folded again", ErrEnrollmentRejected))
@@ -247,7 +248,7 @@ func (f *Filesystem) StaleFoldAgain(id string) bool {
 // with the base of state. It returns what the file that carries current's
 // changes was like before that.
 func verifySameContent(ctx context.Context, current *vfs.Session, state vfs.SessionState) (os.FileInfo, error) {
-	before, err := os.Lstat(current.MetadataPath())
+	before, err := storage.Lstat(current.MetadataPath())
 	if err != nil {
 		return nil, err
 	}
@@ -268,12 +269,11 @@ func verifySameContent(ctx context.Context, current *vfs.Session, state vfs.Sess
 }
 
 // sameFileVersion reports whether nothing at all happened to a file between two
-// looks at it. A program can write to a file and then set its old modification
-// time again, but not the time of its last change.
+// looks at it with storage.Lstat. A program can write to a file and then set its
+// old modification time again, but not the time of its last change. Where a disk
+// has no such time, the answer is no.
 func sameFileVersion(before, after os.FileInfo) bool {
-	_, _, _, changed := fileOwnershipAndTimes(before)
-	_, _, _, changedNow := fileOwnershipAndTimes(after)
-	return os.SameFile(before, after) && NativeFileIdentity(before) == NativeFileIdentity(after) && changed.Equal(changedNow)
+	return storage.FileMetadataUnchanged(before, after)
 }
 
 type readerAtContext struct {
