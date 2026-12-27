@@ -266,6 +266,15 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			len(final.Unresolved) == 0 && !enrollmentRequestsPending(store), nil
 	}
 	first, err := ready()
+	// A file that was deleted, or folded again under a new record, goes in steps
+	// that take the service up to half a minute. Nothing else holds this up.
+	for started := time.Now(); apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && time.Since(started) < 2*restorePatience; first, err = ready() {
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(restorePause):
+		}
+	}
 	if err != nil {
 		return result, err
 	}
