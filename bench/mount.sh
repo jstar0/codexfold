@@ -18,7 +18,11 @@ grep -E "warning:" "$out/build.log" | sort -u | head
 app="$HOME/Applications/CodexFoldFSKit.app"; mkdir -p "$HOME/Applications"
 ditto "$out/dd/Build/Products/Release/CodexFoldFSKit.app" "$app"
 module="$app/Contents/Extensions/CodexFoldFSKitModule.appex"
-codesign --force --sign - --entitlements "$root/platform/darwin/fskit/Extension/CodexFoldFSKitModule.entitlements" "$module"
+# The system refuses this entitlement without a paid signature. Nothing asks
+# for it later when the module starts without it.
+cp "$root/platform/darwin/fskit/Extension/CodexFoldFSKitModule.entitlements" "$out/module.entitlements"
+/usr/libexec/PlistBuddy -c "Delete :com.apple.developer.fskit.fsmodule" "$out/module.entitlements"
+codesign --force --sign - --entitlements "$out/module.entitlements" "$module"
 codesign --force --sign - --entitlements "$root/platform/darwin/fskit/CodexFoldFSKit.entitlements" "$app/Contents/MacOS/CodexFoldIncidentMonitor"
 codesign --force --sign - --entitlements "$root/platform/darwin/fskit/CodexFoldFSKit.entitlements" "$app"
 codesign --verify --deep --strict "$app" && echo signed
@@ -33,7 +37,7 @@ sudo killall -9 fskitd fskit_agent 2>/dev/null; sleep 2
 
 log serve
 w=$out/w; res="$group/t"; mkdir -p "$w/home/sessions" "$w/native" "$w/mount" "$res"
-nohup "$out/codexfold" fs serve --apply --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$res" > "$out/serve.log" 2>&1 &
+nohup "$out/codexfold" fs serve --apply --canonical-namespace --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$res" > "$out/serve.log" 2>&1 &
 for i in $(seq 1 40); do [ -S "$res/daemon.sock" ] && break; sleep 0.5; done
 ls -la "$res"; tail -5 "$out/serve.log"
 
