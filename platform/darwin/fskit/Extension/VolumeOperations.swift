@@ -6,7 +6,6 @@ import FSKit
 final class CodexFoldOperationsVolume: CodexFoldVolume, FSVolume.Operations, FSVolume.OpenCloseOperations, FSVolume.ReadWriteOperations, FSVolume.XattrOperations {
     var xattrOperationsInhibited = false
     var isOpenCloseInhibited = false
-    private let listings = DirectoryListings<WireEntry>()
 
     func activate(options: FSTaskOptions, replyHandler: @escaping (FSItem?, (any Error)?) -> Void) {
         do {
@@ -121,9 +120,6 @@ final class CodexFoldOperationsVolume: CodexFoldVolume, FSVolume.Operations, FSV
         }
     }
 
-    // macOS 27 starts again when a folder changes while it is read in parts.
-    // Here the program would get an error, so every reading goes on with the
-    // listing it began with.
     func enumerateDirectory(
         _ directory: FSItem,
         startingAt cookie: FSDirectoryCookie,
@@ -133,18 +129,10 @@ final class CodexFoldOperationsVolume: CodexFoldVolume, FSVolume.Operations, FSV
         replyHandler: @escaping (FSDirectoryVerifier, (any Error)?) -> Void
     ) {
         do {
-            let id: UInt64
-            let entries: [WireEntry]
-            if cookie == .initial {
-                entries = try self.entries(of: directory)
-                id = listings.add(entries)
-            } else if let found = listings[verifier.rawValue], cookie.rawValue <= UInt64(found.count) {
-                (id, entries) = (verifier.rawValue, found)
-            } else {
-                throw POSIXError(.ESTALE)
-            }
-            pack(entries, from: Int(cookie.rawValue), attributes: attributes, into: packer)
-            replyHandler(FSDirectoryVerifier(rawValue: id), nil)
+            let read = try enumerate(
+                directory, startingAt: cookie, verifier: verifier, attributes: attributes, packer: packer
+            )
+            replyHandler(read, nil)
         } catch {
             replyHandler(verifier, error)
         }

@@ -988,7 +988,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     )
     private let client: DaemonClient
     private let itemLock = NSLock()
-    private let directoryEnumerations = DirectoryEnumerationCache<WireEntry>()
+    private let listings = DirectoryListings<WireEntry>()
     private var items: [UInt64: CodexFoldItem] = [:]
     private let known = KnownFiles<CodexFoldItem>()
     private var rootItem: CodexFoldItem
@@ -1319,48 +1319,20 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
             throw POSIXError(.ENOTDIR)
         }
-        let before = try getattr(directory.entry.path)
-        if verifier != .initial, verifier.rawValue != before.contentGeneration {
+        // A program gets the rest of the list it began with, also when files
+        // come and go in the folder meanwhile, as in an ordinary folder.
+        let id: UInt64
+        let entries: [WireEntry]
+        if cookie == .initial {
+            entries = try readDir(directory.entry.path)
+            id = listings.add(entries)
+        } else if let begun = listings[verifier.rawValue] {
+            (id, entries) = (verifier.rawValue, begun)
+        } else {
             throw POSIXError(.ESTALE)
         }
-        let cached = directoryEnumerations.continuation(
-            node: before.nodeID, generation: before.contentGeneration, start: cookie.rawValue
-        )
-        let entries = try cached ?? readDir(directory.entry.path)
-        let after = try getattr(directory.entry.path)
-        guard before.contentGeneration == after.contentGeneration else {
-            throw POSIXError(.ESTALE)
-        }
-        if cached == nil {
-            directoryEnumerations.store(node: after.nodeID, generation: after.contentGeneration, entries: entries)
-        }
-        directory.update(after)
-        let currentVersion = after.contentGeneration
-        let start = Int(cookie.rawValue)
-        guard start >= 0, start <= entries.count else {
-            throw POSIXError(.EINVAL)
-        }
-        if verifier != .initial, verifier.rawValue != currentVersion {
-            throw POSIXError(.ESTALE)
-        }
-        pack(entries, from: start, attributes: desiredAttributes, into: packer)
-        return FSDirectoryVerifier(rawValue: currentVersion)
-    }
-
-    func entries(of directory: FSItem) throws -> [WireEntry] {
-        guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
-            throw POSIXError(.ENOTDIR)
-        }
-        return try readDir(directory.entry.path)
-    }
-
-    func pack(
-        _ entries: [WireEntry],
-        from start: Int,
-        attributes desiredAttributes: FSItem.GetAttributesRequest?,
-        into packer: FSDirectoryEntryPacker
-    ) {
-        for index in start..<entries.count {
+        guard cookie.rawValue <= UInt64(entries.count) else { throw POSIXError(.EINVAL) }
+        for index in Int(cookie.rawValue)..<entries.count {
             let entry = entries[index]
             let packed = packer.packEntry(
                 name: FSFileName(string: entry.name),
@@ -1371,6 +1343,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             )
             if !packed { break }
         }
+        return FSDirectoryVerifier(rawValue: id)
     }
 
     func xattr(_ name: FSFileName, of item: FSItem) throws -> Data {

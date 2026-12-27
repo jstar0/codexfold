@@ -1,37 +1,6 @@
 import Darwin
 import Foundation
 
-// One bounded snapshot per in-progress directory enumeration. A new enumeration
-// always rereads the backend; only continuation pages reuse the same listing.
-final class DirectoryEnumerationCache<Element> {
-    private struct Snapshot {
-        var generation: UInt64
-        var entries: [Element]
-    }
-    private let lock = NSLock()
-    private var snapshots: [UInt64: Snapshot] = [:]
-
-    func continuation(node: UInt64, generation: UInt64, start: UInt64) -> [Element]? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard start != 0, let snapshot = snapshots[node], snapshot.generation == generation else {
-            snapshots[node] = nil
-            return nil
-        }
-        return snapshot.entries
-    }
-
-    func store(node: UInt64, generation: UInt64, entries: [Element]) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard entries.count <= 16_384 else { snapshots[node] = nil; return }
-        if snapshots[node] == nil && snapshots.count >= 4 {
-            snapshots.removeAll(keepingCapacity: true)
-        }
-        snapshots[node] = Snapshot(generation: generation, entries: entries)
-    }
-}
-
 private let wireMagic = Data([0x43, 0x46, 0x53, 0x50])
 private let descriptorMagic = Data([0x43, 0x46, 0x53, 0x52])
 private let wireVersion: UInt16 = 2
