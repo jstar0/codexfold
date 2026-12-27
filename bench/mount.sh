@@ -2,6 +2,7 @@
 # Builds the App on a throw-away Mac without a paid signature, mounts it and
 # runs the tests that need a real mount. Only for a machine with SIP off.
 set -uo pipefail
+what=${1:-tests}
 root=$(cd "$(dirname "$0")/.." && pwd)
 log() { printf '\n=== %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
 id=vip.jstar.codexfold.fskitprofileprobe
@@ -35,6 +36,11 @@ settings="$HOME/Library/Group Containers/group.com.apple.fskit.settings"; mkdir 
 /usr/libexec/PlistBuddy -c "Clear array" -c "Add :0 string $id.module" "$settings/enabledModules.plist"; plutil -p "$settings/enabledModules.plist"
 sudo killall -9 fskitd fskit_agent 2>/dev/null; sleep 2
 
+if [ "$what" = crash ]; then
+  log crash
+  cd "$out" && python3 -u "$root/bench/crash.py" "$out/codexfold" "$2" "$3" "$group/c" "$4"; exit $?
+fi
+
 log serve
 w=$out/w; res="$group/t"; mkdir -p "$w/home/sessions" "$w/native" "$w/mount" "$res"
 nohup "$out/codexfold" fs serve --apply --canonical-namespace --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$res" > "$out/serve.log" 2>&1 &
@@ -50,6 +56,7 @@ if [ $code -ne 0 ]; then
   exit 1
 fi
 
+if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests
 cd "$root" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$w/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$w/native" CODEXFOLD_NATIVE_FSKIT_RESOURCE="$res" \
   go test ./internal/mountfs -run '^TestNativeFSKitMounted' -count=1 -v -timeout 6m 2>&1 | tail -150

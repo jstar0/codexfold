@@ -5,16 +5,16 @@ permissions:
   contents: read
 jobs:
   mount:
-    name: mount on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    name: ${{ matrix.what }}
+    runs-on: macos-26
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        what: [tests, caches, crash 1 6 kill, crash 2 6 quiet]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: bash bench/mount.sh
+      - run: bash bench/mount.sh ${{ matrix.what }}

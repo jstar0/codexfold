@@ -1,0 +1,85 @@
+"""The kill test of bench.py on a Mac: no service manager, `fs serve` is started
+again by a thread, and the mount stays while the service is away."""
+import sys
+from pathlib import Path
+source = (Path(__file__).parent / "bench.py").read_text()
+exec(compile(source.rsplit("\nmain()", 1)[0], "bench.py", "exec"))
+import shutil
+
+class Mac(Crash):
+    def __init__(self, binary, seed, minutes, resource):
+        global UNIT
+        UNIT = "none"
+        self.binary, self.resource, self.service, self.up = binary, resource, None, True
+        Home.setup = lambda home, _: self.begin(home)
+        super().__init__("after", binary, seed, minutes)
+
+    def begin(self, home):
+        h = home.home
+        self.log = open("serve.log", "ab", buffering=0)
+        self.arguments = [self.binary, "fs", "serve", "--apply", "--canonical-namespace", "--frontend", "native-fskit", "--codex-home", h, "--store", home.store,
+                          "--mount", h / "fold-fs", "--native-root", h / "fold-native", "--fskit-resource", self.resource,
+                          "--enrollment-interval", "2s", "--enrollment-stable-for", "1s", "--enrollment-batch-size", "64"]
+        (h / "fold-fs").mkdir(); (h / "fold-native").mkdir(); Path(self.resource).mkdir(parents=True, exist_ok=True)
+        threading.Thread(target=self.serve, daemon=True).start()
+        for _ in range(60):
+            if (Path(self.resource) / "daemon.sock").exists(): break
+            time.sleep(0.5)
+        print(subprocess.run(["mount", "-F", "-t", "codexfoldnative", self.resource, h / "fold-fs"], capture_output=True, text=True, timeout=60))
+        done = run(self.binary, "fs", "namespace", "activate", "--codex-home", h, "--mount", h / "fold-fs", "--native-root", h / "fold-native", "--apply", check=False)
+        print("activate", done.returncode, (done.stdout + done.stderr)[-600:], flush=True)
+        print(sorted(os.listdir(h)), os.path.realpath(h / "sessions"))
+        if done.returncode: sys.exit(1)
+        time.sleep(20); print("folded", home.folded(), flush=True)
+
+    def serve(self):
+        while self.up:
+            self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
+            self.service.wait()
+            time.sleep(0.3)
+
+    def run(self):
+        self.stage = "a writer", self.end + 200
+        threading.Thread(target=self.watch, daemon=True).start()
+        rng = random.Random(self.seed)
+        writers = [threading.Thread(target=self.work, args=(n,)) for n in range(4)]
+        for w in writers: w.start()
+        while any(w.is_alive() for w in writers):
+            time.sleep(4 + rng.random() * 14)
+            if time.time() < self.end and KILL:
+                self.service.kill(); self.kills += 1; self.killed.append(time.time())
+        self.stage = "the last comparison", time.time() + 200
+        for path, data in self.content.items():
+            now = self.wait_read(path)
+            if now != data:
+                self.problem(path, f"end: {path.name} has {now and len(now)} bytes, expected {data and len(data)}")
+        print(f"RESULT crash mac seed {self.seed}: {self.operations} operations, {self.kills} kills, {self.cut} cut off, folded now {self.home.folded()}, problems {len(self.problems)} {self.problems[:5]}", flush=True)
+        for attempt in range(3):
+            self.stage = "restore-all", time.time() + 300
+            done = run(self.binary, "fs", "restore-all", "--apply", "--codex-home", self.home.home, check=False)
+            print(f"restore-all try {attempt + 1}: {done.returncode}", (done.stdout + done.stderr)[-500:], flush=True)
+            if done.returncode == 0: break
+            time.sleep(10)
+        self.stage = "turning off", time.time() + 300
+        self.up = False; self.service.terminate(); self.service.wait(60)
+        print("unmount", run("umount", self.home.home / "fold-fs", check=False).returncode)
+        done = run(self.binary, "fs", "namespace", "deactivate", "--apply", "--codex-home", self.home.home, check=False)
+        print("deactivate", done.returncode, (done.stdout + done.stderr)[-400:], flush=True)
+        wrong = [p.name for p, data in self.content.items() if (p.read_bytes() if p.exists() else None) != data]
+        print(f"RESULT crash mac seed {self.seed}: turned off, different files: {len(wrong)} {wrong[:5]}", flush=True)
+        if self.problems or wrong:
+            print(Path("serve.log").read_text(errors="replace")[-6000:])
+            os._exit(1)
+
+    def watch(self):
+        while True:
+            time.sleep(5)
+            what, until = self.stage
+            if time.time() > until: break
+        print("RESULT", what, "hangs, kills at", [round(k - self.start) for k in self.killed][-4:], "now", round(time.time() - self.start), flush=True)
+        faulthandler.dump_traceback(sys.stdout.fileno(), all_threads=True)
+        print(Path("serve.log").read_text(errors="replace")[-4000:], flush=True)
+        os._exit(1)
+
+KILL = sys.argv[5] == "kill"
+Mac(Path(sys.argv[1]).resolve(), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]).run()
