@@ -1105,6 +1105,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		if f.replacementFailedRecently(name, before) {
 			continue
 		}
+		if err := awaitFileClock(ctx, before.ModTime()); err != nil {
+			return err
+		}
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return err

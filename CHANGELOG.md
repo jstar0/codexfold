@@ -78,6 +78,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   nothing could be folded or packed any more and CodexFold could not be turned
   off; in the worst case the folded files could not be read until it was repaired.
   Nothing was lost.
+- A file that is changed twice within a few milliseconds, at the very moment it is
+  being folded, can no longer be folded with the content from before the second
+  change. Linux gives both changes the same time, so the second one could go
+  unnoticed. A later check caught every case the tests produced.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
