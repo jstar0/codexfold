@@ -22,6 +22,8 @@ let frontendRecoveryTimeout: TimeInterval = 10
 /// or the old file under a name, and it would read wrong content. So changes and
 /// writes wait much longer for the service than a question does.
 let changeTimeout: TimeInterval = 60
+/// How long a request tries once others have waited for the service in vain.
+private let absentServiceTimeout: TimeInterval = 0.5
 
 enum FrontendRuntimeLocation {
     static func containerURL(
@@ -1219,6 +1221,8 @@ final class DaemonClient {
     private var storedDescriptor: WireDescriptor
     private var control: WireConnection
     private var epoch: UInt64 = 1
+    /// Set while the service is away.
+    private var awaySince: AwakeDeadline?
 
     init(
         descriptor: WireDescriptor,
@@ -1244,11 +1248,19 @@ final class DaemonClient {
         stateLock.withLock { epoch }
     }
 
+    /// How long a request may wait for the service. The system hands over one
+    /// request at a time, so the time counts from when the service went away:
+    /// nobody waits again for as long as others have waited already.
+    func patience(_ timeout: TimeInterval) -> AwakeDeadline {
+        guard let awaySince = stateLock.withLock({ awaySince }) else { return .after(timeout) }
+        return max(awaySince.later(by: timeout), .after(min(timeout, absentServiceTimeout)))
+    }
+
     func openBinding(_ path: String, flags: Int32, noLaterThan deadline: AwakeDeadline? = nil) throws -> DaemonOpenBinding {
         guard flags & (O_CREAT | O_EXCL | O_TRUNC) == 0 else {
             throw POSIXError(.EINVAL)
         }
-        let operationDeadline = deadline ?? .after(frontendRecoveryTimeout)
+        let operationDeadline = deadline ?? patience(frontendRecoveryTimeout)
         var attempts = 0
         while attempts < 8 {
             let connectionSnapshot = try makeConnection(noLaterThan: operationDeadline)
@@ -1294,7 +1306,12 @@ final class DaemonClient {
         guard isWireTransportError(error) || (error as? POSIXError)?.code == .EBADF else {
             throw error
         }
-        guard currentEpoch == observedEpoch else { return }
+        let away = stateLock.withLock {
+            guard epoch == observedEpoch else { return false }
+            awaySince = awaySince ?? .after(0)
+            return true
+        }
+        guard away else { return }
         do {
             _ = try recovery.recover(noLaterThan: deadline, after: error) { [weak self] deadline in
                 guard let self else { throw POSIXError(.ECANCELED) }
@@ -1600,7 +1617,7 @@ final class DaemonClient {
         waiting timeout: TimeInterval = frontendRecoveryTimeout,
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
-        let deadline = AwakeDeadline.after(timeout)
+        let deadline = patience(timeout)
         var attempts = 0
         var lastTransportError: (any Error)?
         while attempts < 8, !deadline.hasPassed {
@@ -1637,7 +1654,7 @@ final class DaemonClient {
         isDone: (POSIXErrorCode) -> Bool = { _ in false },
         _ operation: (WireConnection) throws -> Void
     ) throws {
-        let deadline = AwakeDeadline.after(changeTimeout)
+        let deadline = patience(changeTimeout)
         var sent = false
         for _ in 0..<8 where !deadline.hasPassed {
             let current: (connection: WireConnection, epoch: UInt64)
@@ -1672,6 +1689,7 @@ final class DaemonClient {
             let current = snapshot()
             do {
                 let connection = try WireConnection(descriptor: current.descriptor)
+                stateLock.withLock { awaySince = nil }
                 guard currentEpoch == current.epoch else {
                     connection.close()
                     attempts += 1
@@ -1714,6 +1732,7 @@ final class DaemonClient {
             storedDescriptor = refreshedDescriptor
             control = refreshedControl
             epoch &+= 1
+            awaySince = nil
             return previous
         }
         retiredConnectionQueue.async {

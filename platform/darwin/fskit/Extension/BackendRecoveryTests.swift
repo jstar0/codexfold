@@ -22,6 +22,7 @@ private enum BackendRecoveryTests {
         try testChangeIsFinishedWhenTheServiceGoesAway()
         try testSlowChangeIsAskedForOnce()
         try testAbsentServiceSaysNothingAboutAFile()
+        try testNobodyWaitsForAsLongAsOthersHaveWaited()
         print("BackendRecoveryTests: PASS")
     }
 
@@ -200,6 +201,41 @@ private enum BackendRecoveryTests {
         } catch let error where !(error is TestFailure) {
             try require(isWireTransportError(error), "a missing descriptor is not a missing file")
         }
+    }
+
+    /// The system hands over one request at a time, so all that come after wait too.
+    private static func testNobodyWaitsForAsLongAsOthersHaveWaited() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        let descriptor = service.root.appendingPathComponent("descriptor.bin")
+        let kept = try Data(contentsOf: descriptor)
+        func ask() throws -> TimeInterval {
+            let start = AwakeTime.uptime
+            do {
+                _ = try client.getattr("/a", waiting: 1.5)
+                throw TestFailure("a service that is not there cannot answer")
+            } catch let error where !(error is TestFailure) {
+                return AwakeTime.uptime - start
+            }
+        }
+
+        try FileManager.default.removeItem(at: descriptor)
+        service.hangUp()
+        let first = try ask()
+        try require(first > 1.4, "the first request gives the service its time")
+        for _ in 0..<3 {
+            let later = try ask()
+            try require(later < 1.2, "a later request does not wait again")
+        }
+
+        try kept.write(to: descriptor)
+        try client.remove("/a", directory: false)
+        try FileManager.default.removeItem(at: descriptor)
+        service.hangUp()
+        let again = try ask()
+        try require(again > 1.4, "a service that came back gets its time again")
     }
 
     private static func testSlowChangeIsAskedForOnce() throws {
