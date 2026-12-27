@@ -36,7 +36,7 @@ class Mac(Crash):
         while self.up:
             self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
             self.service.wait()
-            time.sleep(0.3)
+            time.sleep(12 if MODE == "aimed" and self.up else 0.3)
 
     def run(self):
         self.stage = "a writer", self.end + 200
@@ -45,7 +45,12 @@ class Mac(Crash):
         writers = [threading.Thread(target=self.work, args=(n,)) for n in range(4)]
         for w in writers: w.start()
         while any(w.is_alive() for w in writers):
-            time.sleep(4 + rng.random() * 14)
+            if MODE == "aimed":
+                time.sleep(3)
+                asked.clear(); aim["kind"] = rng.choice(["truncate", "truncate", "replace", "unlink"])
+                asked.wait(20); time.sleep(rng.random() * 0.004)
+            else:
+                time.sleep(4 + rng.random() * 14)
             if time.time() < self.end and KILL:
                 self.service.kill(); self.kills += 1; self.killed.append(time.time())
         self.stage = "the last comparison", time.time() + 200
@@ -83,7 +88,19 @@ class Mac(Crash):
         os._exit(1)
 
 MODE = sys.argv[5]
-KILL = MODE == "kill"
+KILL = MODE in ("kill", "aimed")
+
+# "aimed" kills the service within milliseconds of a change being asked for, and
+# keeps it away for longer than the extension waits for most answers.
+asked, aim = threading.Event(), {"kind": ""}
+if MODE == "aimed":
+    def aimed(owner, name):
+        plain = getattr(owner, name)
+        def call(*arguments):
+            if aim["kind"] == name: asked.set()
+            return plain(*arguments)
+        setattr(owner, name, call)
+    aimed(os, "truncate"); aimed(os, "replace"); aimed(Path, "unlink")
 
 
 class Trace(Mac):
