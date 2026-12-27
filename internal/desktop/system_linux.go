@@ -138,8 +138,8 @@ func Remove() ([]string, error) {
 
 // Start runs the app on its own, so it outlives the terminal it was installed
 // from.
-func Start(program string) error {
-	command := exec.Command(program)
+func Start(program string, arguments ...string) error {
+	command := exec.Command(program, arguments...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return command.Start()
 }

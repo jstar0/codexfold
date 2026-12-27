@@ -29,6 +29,9 @@ var targets = []struct{ os, cgo, program string }{
 	{"windows", "0", "./cmd/codexfold"},
 	{"linux", "1", "./cmd/codexfold"},
 	{"linux", "0", "./cmd/codexfold-app"},
+	{"windows", "0", "./cmd/codexfold-service"},
+	{"windows", "0", "./cmd/codexfold-app"},
+	{"windows", "0", "./cmd/codexfold-setup"},
 }
 
 // Code that a library copied in without the license text that belongs to it.

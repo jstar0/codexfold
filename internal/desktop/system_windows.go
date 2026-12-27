@@ -31,6 +31,9 @@ func Prepare() {
 	}
 }
 
+// SystemLanguage is what this person has set Windows to.
+func SystemLanguage() Language { return systemLanguage() }
+
 func systemLanguage() Language {
 	var reads string
 	if languages, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME); err == nil && len(languages) > 0 {
@@ -60,7 +63,9 @@ func hideConsole(command *exec.Cmd) {
 }
 
 // Start runs the app.
-func Start(program string) error { return exec.Command(program).Start() }
+func Start(program string, arguments ...string) error {
+	return exec.Command(program, arguments...).Start()
+}
 
 const (
 	runKey  = `Software\Microsoft\Windows\CurrentVersion\Run`
