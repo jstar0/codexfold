@@ -14,6 +14,7 @@ import (
 // remain in use, but this is NOT a power-loss durability guarantee for directory
 // metadata. Windows remains a preview until its crash/power-loss gates pass.
 func Sync(directory *os.File) error {
+	Step()
 	info, err := directory.Stat()
 	if err != nil {
 		return err

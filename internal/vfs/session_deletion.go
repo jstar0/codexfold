@@ -409,7 +409,7 @@ func advanceSessionDeletionLocked(root string, tombstone SessionDeletion) (bool,
 			return false, err
 		}
 		tombstone = refreshed
-	} else if err := verifyDeletionState(activeSessionPath, tombstone); err != nil {
+	} else if err := errors.Join(verifyDeletionState(activeSessionPath, tombstone), RemoveWorkingFiles(activeSessionPath)); err != nil {
 		return false, err
 	}
 	deletionState, _, err := readSessionState(filepath.Join(activeSessionPath, "state.json"))

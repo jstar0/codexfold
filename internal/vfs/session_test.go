@@ -614,16 +614,16 @@ func TestRetireNativeSnapshotAfterTheFileWasTruncated(t *testing.T) {
 	}
 }
 
-func TestRemoveStaleNativeRetirementFilesTouchesNothingElse(t *testing.T) {
+func TestRemoveWorkingFilesTouchesNothingElse(t *testing.T) {
 	directory := t.TempDir()
-	stale := []string{".native-retirement-proof-1798134226586774925.jsonl", ".native-retirement-12.tmp", ".materialize-34.tmp"}
-	kept := []string{"state.json", NativeRetirementFilename, "delta-1.jsonl", ".backing-12.tmp", ".native-retirement-proof-.jsonl", ".native-retirement-proof-1x.jsonl"}
+	stale := []string{".native-retirement-proof-1798134226586774925.jsonl", ".native-retirement-12.tmp", ".materialize-34.tmp", ".backing-12.tmp"}
+	kept := []string{"state.json", NativeRetirementFilename, "delta-1.jsonl", ".backing-1x.tmp", ".native-retirement-proof-.jsonl", ".native-retirement-proof-1x.jsonl"}
 	for _, name := range append(append([]string{}, stale...), kept...) {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := RemoveStaleNativeRetirementFiles(directory); err != nil {
+	if err := RemoveWorkingFiles(directory); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(directory)

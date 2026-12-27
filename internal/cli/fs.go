@@ -253,7 +253,7 @@ func newFSRetireNativeCommand() *cobra.Command {
 			}
 			sessionDirectory := filepath.Join(store, "fs", "sessions", state.SessionID)
 			if apply {
-				if err := vfs.RemoveStaleNativeRetirementFiles(sessionDirectory); err != nil {
+				if err := vfs.RemoveWorkingFiles(sessionDirectory); err != nil {
 					return fmt.Errorf("remove what an interrupted retirement left: %w", err)
 				}
 			}

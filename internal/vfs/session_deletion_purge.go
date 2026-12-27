@@ -874,8 +874,13 @@ func validateDeletionPurgeCheckpointDirectory(tombstone SessionDeletion, chain s
 		if err == nil {
 			err = validateSessionStateForDirectory(checkpoint.State, tombstone.SessionPath)
 		}
-		_, belongsToLineage := chain.lineage[digest]
-		if err != nil || checkpoint.SessionID != tombstone.SessionID || entry.Name() != stateCheckpointFilename(checkpoint.State.Generation, checkpoint.Sequence, digest) || !belongsToLineage {
+		// A crash can leave a checkpoint that never became the current one, or one
+		// that was replaced but not yet removed. Recovery puts both aside. They
+		// describe this session and no other, and none is later than the next one
+		// after the current.
+		_, belongs := chain.lineage[digest]
+		belongs = belongs || checkpoint.Sequence <= chain.catalog.Sequence+1 && checkpoint.State.Generation <= chain.catalog.Generation+1
+		if err != nil || checkpoint.SessionID != tombstone.SessionID || entry.Name() != stateCheckpointFilename(checkpoint.State.Generation, checkpoint.Sequence, digest) || !belongs {
 			return fmt.Errorf("unknown nonempty checkpoint content prevents deleted session purge: %s", entry.Name())
 		}
 	}

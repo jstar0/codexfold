@@ -5,4 +5,7 @@ package dirsync
 
 import "os"
 
-func Sync(directory *os.File) error { return directory.Sync() }
+func Sync(directory *os.File) error {
+	Step()
+	return directory.Sync()
+}
