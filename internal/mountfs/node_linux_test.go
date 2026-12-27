@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -699,51 +698,51 @@ func TestMountAnswersItsOwnProcessWithoutTheKernel(t *testing.T) {
 	requireRealFuse3(t)
 	root := t.TempDir()
 	mount, native := filepath.Join(root, "mount"), filepath.Join(root, "native")
-	for _, directory := range []string{mount, filepath.Join(native, "sessions")} {
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err := errors.Join(os.Mkdir(mount, 0o700), os.MkdirAll(filepath.Join(native, "sessions"), 0o700)); err != nil {
+		t.Fatal(err)
 	}
 	write(t, filepath.Join(native, "sessions", "a.jsonl"), "content\n")
 	filesystem := NewCanonical()
 	filesystem.SetNativeRoot(native)
-	var asked atomic.Int64
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() {
-		done <- Mount(ctx, HostOptions{
-			MountPoint: mount, Filesystem: filesystem, Foreground: true,
-			OperationRecorder: func(string) { asked.Add(1) }, Ready: func() { close(ready) },
-		})
+		done <- Mount(t.Context(), HostOptions{MountPoint: mount, Filesystem: filesystem, Foreground: true, Ready: func() { close(ready) }})
 	}()
 	select {
 	case <-ready:
 	case err := <-done:
 		t.Fatal(err)
 	}
-	before := asked.Load()
+	path := filepath.Join(mount, "sessions", "a.jsonl")
+	seen, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Taken away while a file is open, the mount still answers, but no path
+	// leads to it any more.
+	open, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = open.Close()
+		<-done
+	}()
+	if err := unmount(mount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the path still leads somewhere: %v", err)
+	}
 	identity, err := mountid.Read(mount)
 	if err := errors.Join(err, mountid.Validate(identity)); err != nil {
 		t.Fatal(err)
 	}
-	info, err := mountid.Lookup(filepath.Join(mount, "sessions"))("a.jsonl")
-	if err != nil || info.Size() != 8 || !info.Mode().IsRegular() {
-		t.Fatal(info, err)
-	}
-	if now := asked.Load(); now != before {
-		t.Fatalf("the kernel asked %d times", now-before)
-	}
-	// The answers are the ones others get.
-	seen, err := os.Lstat(filepath.Join(mount, "sessions", "a.jsonl"))
-	if err != nil || seen.Size() != info.Size() || !seen.ModTime().Equal(info.ModTime()) || seen.Mode() != info.Mode() {
-		t.Fatal(seen, info, err)
-	}
-	if asked.Load() == before {
-		t.Fatal("nothing counts what the kernel asks")
-	}
-	cancel()
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+	info, err := mountid.Files()(path)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if info.Size() != seen.Size() || !info.ModTime().Equal(seen.ModTime()) || info.Mode() != seen.Mode() {
+		t.Fatalf("%v for itself, %v for others", info, seen)
 	}
 }

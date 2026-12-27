@@ -86,7 +86,6 @@ func TestTheServiceChoosesFilesWithoutItsOwnMount(t *testing.T) {
 			}
 			selected, _, err := enroll.Revalidate(t.Context(), plan, enroll.RevalidateOptions{
 				IsManaged: func(context.Context, string) (bool, error) { return false, nil },
-				Lstat:     lstatRollouts(home),
 			})
 			if err != nil || len(selected) != 1 {
 				t.Fatalf("%d are still the same, %v", len(selected), err)

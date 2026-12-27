@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -81,8 +82,6 @@ type Input struct {
 	// fit, so a nearly full disk can still take sessions whose content the
 	// store mostly holds already.
 	Price func(context.Context, codex.Session, os.FileInfo) (int64, error)
-	// Lstat describes a rollout. Without it, os.Lstat does.
-	Lstat func(string) (os.FileInfo, error)
 }
 
 type Decision struct {
@@ -113,10 +112,6 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 	if input.Policy.BatchSize <= 0 {
 		input.Policy.BatchSize = 1
 	}
-	lstat := input.Lstat
-	if lstat == nil {
-		lstat = os.Lstat
-	}
 	if input.Previous == nil {
 		input.Previous = make(Observations)
 	}
@@ -129,6 +124,7 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 		return sessions[i].UpdatedAt < sessions[j].UpdatedAt
 	})
 	var selectedPersistentBytes int64
+	lstat := mountid.Files()
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return Plan{}, err

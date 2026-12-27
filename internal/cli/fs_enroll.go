@@ -259,7 +259,6 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 			_, still := candidates[key]
 			return !still, nil
 		},
-		Lstat: lstatRollouts(home),
 	})
 	result := FSEnrollmentApplyResult{Plan: plan, Apply: applied}
 	if err != nil {
@@ -924,7 +923,6 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 			session.RolloutPath = candidates[session.ID].Native
 			return price(ctx, session, info)
 		},
-		Lstat: lstatRollouts(home),
 	}
 	plan, err := enroll.Build(ctx, input)
 	if err != nil || len(plan.Selected) == 0 {
