@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/nativezst"
+	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
 )
@@ -39,7 +43,10 @@ type FSRestoreAllResult struct {
 	Hidden      int      `json:"hidden_pending_deletion"`
 	Unresolved  []string `json:"unresolved,omitempty"`
 	ManagedLeft int      `json:"managed_states_left"`
-	Ready       bool     `json:"ready_to_deactivate"`
+	// StoredOnly names sessions folded by hand that have no ordinary file.
+	// They do not hold up deactivating, but deleting the store would lose them.
+	StoredOnly []string `json:"only_in_store,omitempty"`
+	Ready      bool     `json:"ready_to_deactivate"`
 }
 
 // hurryWhileRestoring wakes the service for each file that is written back. The
@@ -63,11 +70,6 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 		}
 	}
 }
-
-// restorePatience is how long restoring goes on without a single file coming
-// back, after at least three tries. The background work may hold a file for a
-// while when many were written. restorePause is how long it waits between tries.
-var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
 
 func newFSRestoreAllCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
@@ -94,14 +96,21 @@ func newFSRestoreAllCommand() *cobra.Command {
 				return err
 			}
 			result, err := restoreAll(command.Context(), home, store, mount, nativeRoot, apply)
+			// Said whatever became of the rest: the store may be deleted next.
+			stored, listErr := storedOnly(command.Context(), home, store, nativeRoot)
+			result.StoredOnly, err = stored, errors.Join(err, listErr)
 			if jsonOutput {
 				if writeErr := writeJSON(command, result); writeErr != nil {
 					return errors.Join(err, writeErr)
 				}
 				return err
 			}
-			_, printErr := fmt.Fprintf(command.OutOrStdout(), "dry_run=%t named=%d restored=%d failed=%d hidden=%d unresolved=%d managed_left=%d ready_to_deactivate=%t\n",
-				result.DryRun, len(result.Named), len(result.Restored), len(result.Failed), result.Hidden, len(result.Unresolved), result.ManagedLeft, result.Ready)
+			_, printErr := fmt.Fprintf(command.OutOrStdout(), "dry_run=%t named=%d restored=%d failed=%d hidden=%d unresolved=%d managed_left=%d only_in_store=%d ready_to_deactivate=%t\n",
+				result.DryRun, len(result.Named), len(result.Restored), len(result.Failed), result.Hidden, len(result.Unresolved), result.ManagedLeft, len(result.StoredOnly), result.Ready)
+			if len(result.StoredOnly) != 0 && printErr == nil {
+				_, printErr = fmt.Fprintf(command.OutOrStdout(), "These sessions were folded by hand and have no ordinary file. Before you delete %s, put back each one you want to keep with `codexfold materialize <session-id>`:\n%s\n",
+					store, strings.Join(result.StoredOnly, "\n"))
+			}
 			return errors.Join(err, printErr)
 		},
 	}
@@ -156,21 +165,10 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			return result, err
 		}
 		failed := make(map[string]string)
-		done := make(map[string]bool)
-		progress, tries := time.Now(), 0
-		restored := func(id string) {
-			delete(failed, id)
-			if !done[id] {
-				done[id] = true
-				result.Restored = append(result.Restored, id)
-				progress, tries = time.Now(), 0
-			}
-		}
 		// Files published while earlier ones were restored are picked up by
 		// the next round, and one that failed because the service was busy
-		// with it is tried again. This goes on for as long as it gets somewhere.
-		// What still fails after that is reported.
-		for {
+		// with it is tried again. One that keeps failing is reported once.
+		for round := 0; round < 4; round++ {
 			current, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
 			if err != nil {
 				return result, err
@@ -178,7 +176,8 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			for id := range failed {
 				if _, named := current.Routes[id]; !named {
 					// The service finished what the command had given up on.
-					restored(id)
+					delete(failed, id)
+					result.Restored = append(result.Restored, id)
 				}
 			}
 			pending := make([]string, 0)
@@ -187,17 +186,16 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 					pending = append(pending, id)
 				}
 			}
-			if len(pending) == 0 || tries >= 3 && time.Since(progress) > restorePatience {
+			if len(pending) == 0 || round == 3 {
 				break
 			}
 			sort.Strings(pending)
 			if len(failed) != 0 {
 				select {
 				case <-ctx.Done():
-				case <-time.After(restorePause):
+				case <-time.After(2 * time.Second):
 				}
 			}
-			tries++
 			for _, id := range pending {
 				if err := ctx.Err(); err != nil {
 					return result, err
@@ -210,7 +208,8 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 					failed[id] = err.Error()
 					continue
 				}
-				restored(id)
+				delete(failed, id)
+				result.Restored = append(result.Restored, id)
 			}
 		}
 		for id, reason := range failed {
@@ -273,6 +272,92 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 		return result, fmt.Errorf("not ready to deactivate: %d managed state(s), %d named file(s), %d deletion(s) and %d native step(s) left; keep `fs serve` running and retry", result.ManagedLeft, namedLeft, result.Hidden, nativeWork)
 	}
 	return result, nil
+}
+
+// storedOnly finds the sessions folded by hand, which the service never knew,
+// whose content is in no session file, as after `fold --remove-source`. Such a
+// file may also have been changed elsewhere or deleted on purpose since. That
+// cannot be told from here, so the person decides. A record that cannot be read
+// is listed as well.
+func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	var bySize map[int64][]string
+	for _, entry := range entries {
+		id, isManifest := strings.CutSuffix(entry.Name(), ".json")
+		if !isManifest || entry.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(store, "fs", "sessions", id)); err == nil {
+			continue // The service has this one and writes it back.
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		manifest, err := fold.LoadManifest(store, id)
+		if err != nil {
+			found = append(found, id)
+			continue
+		}
+		if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
+			continue
+		}
+		if bySize == nil {
+			if bySize, err = sessionFilesBySize(home, nativeRoot); err != nil {
+				return nil, err
+			}
+		}
+		moved := false
+		for _, path := range bySize[manifest.Source.Bytes] {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if sum, err := buildid.FileSHA256(path); err == nil && sum == manifest.Source.SHA256 {
+				moved = true
+				break
+			}
+		}
+		if !moved {
+			found = append(found, id)
+		}
+	}
+	return found, nil
+}
+
+// sessionFilesBySize lists the ordinary files in the session folders, which are
+// under the native root while CodexFold is on.
+func sessionFilesBySize(home, nativeRoot string) (map[int64][]string, error) {
+	files := make(map[int64][]string)
+	for _, root := range []string{home, nativeRoot} {
+		for _, name := range nsroots.Names() {
+			err := filepath.WalkDir(filepath.Join(root, name), func(path string, entry fs.DirEntry, err error) error {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				if err != nil || !entry.Type().IsRegular() {
+					return err
+				}
+				info, err := entry.Info()
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				files[info.Size()] = append(files[info.Size()], path)
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return files, nil
 }
 
 // Namespace operator commands. The daemon is the only writer of the

@@ -4,7 +4,7 @@
 
 **开始用**
 
-- [安装和更新](install.zh-CN.md)：Linux、macOS 和 Windows 怎么装，会往系统里加什么
+- [安装和更新](install.zh-CN.md)：Linux 和 macOS 怎么装，会往系统里加什么
 - [设置](settings.zh-CN.md)：多久开始折、折哪些、怎么暂停
 - [停用和删除](turn-off.zh-CN.md)：写回所有会话，移除 CodexFold
 

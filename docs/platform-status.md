@@ -8,7 +8,7 @@ Every platform is still a preview. This page says what has been tested on each s
 |---|---|---|
 | **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
 | **macOS 27** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
-| **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
+| **Windows** | Command line only. Codex cannot read folded sessions yet | Download |
 
 ## Linux
 
@@ -49,50 +49,6 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## Windows
 
-**Tested by hand from December 25 to 27, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
-
-| | Result |
-|---|---|
-| Installing, folding, appending, overwriting, truncating, killing the service and turning off, with the real Codex CLI | Works, files unchanged |
-| Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
-| The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
-| Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
-| Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
-| Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
-| Killing the program that keeps the mount running | The mount comes back by itself, within a minute |
-| Killing the service while it reads its own mount, 6 times | The mount is gone within about a second each time |
-| Updating with `fs service update-binary` and with `fs service install --binary-source` | Works, both programs are replaced, files unchanged |
-| Updating while Codex runs | Refused, nothing changed |
-| Updating to a program that does not work | The old one is put back, files unchanged |
-| Less than 5 GB free | Folding does not start, and continues by itself once there is room |
-| A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
-| Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
-| Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
-| Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |
-| The service hangs | `fs service status` says so after 4 seconds. Stopping it, or ending its task, takes the mount away too |
-| Signing in after turning off, simulated by running the task, with `fold-store` already deleted | The task and `.codexfold` are gone |
-
-Opening a folded session and reading its first 4 KB took about 0.5 ms, against 0.03 ms for an ordinary file. Reading all of a 50 MB one took 350 ms the first time and 36 ms after that, against 17 ms. Folding a file took about a second, with 100 folded files as with 3,000, and writing one back 0.9 seconds.
-
-| Folded sessions | After sign-in, readable after | Idle, share of one core | Memory |
-|---|---|---|---|
-| 1,000 | 3.2 s | 0.15% median, 0.6% on average | 46 to 62 MB |
-| 3,000 | 4.7 to 5.4 s, 7 s next to another test | 2.5% median, 5.9% on average | 80 to 113 MB |
-
-Idle means the default settings and 40 minutes in which nothing changed, while another test ran on the computer. The average leaves out one check that runs only once, 15 minutes after each start, and takes about 15 seconds of processor time with 1,000 sessions. With it, the first 40 minutes average 1.3%. The numbers for 3,000 sessions include it. After 1,500 sessions had been folded in one go, removing the originals took 6 to 7 minutes at about 80% of one core.
-
-**Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, folds, updates and removes it, and does it again on one that has WinFsp. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
-
-**The tray icon and window**: the pages, buttons and menus were used on the same machine, in light and dark, at 100, 125 and 150%, in English, Simplified and Traditional Chinese. A notification about a failure has not been seen there yet.
-
-**Known limits**
-
-- If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
-- Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
-- Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
-
-**Not tested**: saying no when Windows asks for permission, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, arm64 beyond opening the window, and the speed with Microsoft Defender turned on; the numbers above were measured with another antivirus program running. The race detector has not run on Windows.
-
-The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
+The commands are tested on every change. The tray icon and window are written too, and CI opens them on Windows 11 and Windows Server 2025. They will be in the download once Codex can read folded sessions on Windows. The first preview with a mount ended with v0.5.0-beta.1 and has been removed.
 
 Would you like to close one of these gaps? Start [here](../platform/README.md).

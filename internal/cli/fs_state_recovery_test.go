@@ -113,3 +113,25 @@ func TestRecoverManagedSessionStateIssuesSerializesWithDeletionPublication(t *te
 		t.Fatalf("serialized state recovery = %t, %v", recovered, recoveryErr)
 	}
 }
+
+func TestRecoverManagedSessionStateIssuesRemovesAnInterruptedPublication(t *testing.T) {
+	store := t.TempDir()
+	staging := filepath.Join(store, "fs", "sessions", ".codexfold-initial-7-session-cut")
+	if err := os.MkdirAll(filepath.Join(staging, "state-generations"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "delta.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
+	if err != nil || len(issues) != 1 || issues[0].Kind != vfs.SessionStateIssueStaging {
+		t.Fatalf("issues = %v, err = %v", issues, err)
+	}
+	// The session itself is not known: its file may be gone since.
+	if recovered, err := recoverManagedSessionStateIssues(store, nil, issues, nil); err != nil || !recovered {
+		t.Fatalf("recovered = %t, err = %v", recovered, err)
+	}
+	if _, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(store); err != nil || len(issues) != 0 {
+		t.Fatalf("issues after the recovery = %v, err = %v", issues, err)
+	}
+}

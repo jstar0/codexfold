@@ -34,7 +34,7 @@ func InspectBuild(platform Platform, definitionPath string, mountPoint string) B
 		status.Error = err.Error()
 		return status
 	}
-	identityBytes, err := readMountIdentity(mountPoint)
+	identityBytes, err := os.ReadFile(filepath.Join(mountPoint, mountid.Path))
 	if err != nil {
 		status.Error = fmt.Sprintf("read running mount build identity: %v", err)
 		return status
@@ -431,9 +431,6 @@ func DefinitionArguments(platform Platform, definitionPath string) ([]string, er
 		return launchdDefinitionArguments(definition)
 	case PlatformSystemd:
 		return systemdDefinitionArguments(definition)
-	case PlatformWindows:
-		parsed, err := parseWindowsDefinition(definition)
-		return append([]string{parsed.Program}, parsed.Arguments...), err
 	default:
 		return nil, ErrNotBuilt
 	}

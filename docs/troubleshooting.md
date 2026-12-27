@@ -2,7 +2,7 @@
 
 [简体中文](troubleshooting.zh-CN.md) · [All documentation](README.md)
 
-First check whether the service is running. The window of CodexFold says so too. On Windows, run `cd "$env:LOCALAPPDATA\Programs\CodexFold"` first and write `.\codexfold`. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` first and write `./codexfold`.
+First check whether the service is running. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` first and write `./codexfold`.
 
 ```bash
 codexfold fs service status
@@ -21,7 +21,7 @@ codexfold fs service start --apply
 If the folder is still empty:
 
 - **macOS**: a system update can turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
-- **Linux and Windows**: look at the log, `~/.codex/fold-store/service/logs/stderr.log`.
+- **Linux**: look at the log, `~/.codex/fold-store/service/logs/stderr.log`.
 
 ## Nothing gets folded
 

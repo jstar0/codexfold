@@ -13,13 +13,7 @@ type preparedManagedOpen struct {
 	managed  *vfs.Session
 	resolver *pack.Resolver
 	err      error
-	// written is what the last run wrote down about serving this session.
-	written mountAcknowledgement
 }
-
-// preopenWorkers is how many sessions are opened at once at the start. Opening
-// one is a few dozen small file operations, so it mostly waits.
-const preopenWorkers = 24
 
 // prepareManagedOpens overlaps independent per-session crash recovery during a
 // cold start. Publication still happens in the original single-threaded order,
@@ -29,7 +23,6 @@ func prepareManagedOpens(
 	states []vfs.SessionState,
 	selected func(vfs.SessionState) bool,
 	open func(vfs.SessionState) (*vfs.Session, *pack.Resolver, error),
-	written func(string) mountAcknowledgement,
 	workers int,
 ) []preparedManagedOpen {
 	prepared := make([]preparedManagedOpen, len(states))
@@ -44,19 +37,18 @@ func prepareManagedOpens(
 			defer group.Done()
 			for index := range queue {
 				state := states[index]
-				if !selected(state) {
-					continue
-				}
 				managed, resolver, err := open(state)
-				prepared[index] = preparedManagedOpen{state: state, managed: managed, resolver: resolver, err: err, written: written(state.SessionID)}
+				prepared[index] = preparedManagedOpen{state: state, managed: managed, resolver: resolver, err: err}
 			}
 		}()
 	}
-	for index := range states {
+	for index, state := range states {
 		if ctx.Err() != nil {
 			break
 		}
-		queue <- index
+		if selected(state) {
+			queue <- index
+		}
 	}
 	close(queue)
 	group.Wait()

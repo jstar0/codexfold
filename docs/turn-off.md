@@ -2,7 +2,7 @@
 
 [简体中文](turn-off.zh-CN.md) · [All documentation](README.md)
 
-On Windows, remove CodexFold under **Settings > Apps**: it writes every file back and takes everything away, and you can skip [to the end](#windows). Elsewhere, three commands write every file back in full. Your session folders become ordinary folders again, with every file in them. To only pause folding, see [Settings](settings.md#pause-folding).
+Three commands write every file back in full. Your session folders become ordinary folders again, with every file in them. To only pause folding, see [Settings](settings.md#pause-folding).
 
 ## Turn it off
 
@@ -32,6 +32,8 @@ If CodexFold had turned off Codex's own compression, the last command also puts 
 
 After that, `~/.codex/sessions` holds complete ordinary files, and the rest can go.
 
+**Look at `only_in_store` in the output of `restore-all` first.** If it is not 0, some sessions that were folded by hand, for example with `fold --remove-source`, have no ordinary file, and deleting `fold-store` would lose them. The lines below it list them. Put back each one you want to keep with `codexfold materialize <session-id>`.
+
 **Linux**
 
 ```bash
@@ -52,19 +54,4 @@ Quit CodexFold in the menu bar, then delete:
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` and `~/.codex/fold-native`
 
-### Windows
-
-**With the setup**: close Codex, then open **Settings > Apps**, choose CodexFold and **Uninstall**. It first writes every session back, for which you need as much free space as they take at their original size. If one cannot be written back, nothing is removed. Then everything CodexFold added goes, and the setting of WinFsp and Codex's own compression are as before. WinFsp itself goes only if the setup installed it and no other program uses it. Windows asks for permission if WinFsp or its setting has to be changed.
-
-**Without the setup**, turn it off as above, then run in PowerShell:
-
-```powershell
-schtasks /Delete /F /TN com.codexfold.fs
-Remove-Item -Recurse "$HOME\.codexfold", "$HOME\.codex\fold-store", "$HOME\.codex\fold-native"
-```
-
-Then delete `codexfold.exe` and `codexfold-service.exe`. If you skip the first line, the task and `.codexfold` remove themselves the next time you sign in, as long as the two programs are still there.
-
-If CodexFold turned on the setting `MountUseMountmgrFromFSD` of WinFsp, `fs namespace deactivate` puts it back, and Windows asks for permission. If you refuse, the command prints what to run later. If nothing else needs WinFsp, uninstall it under **Settings > Apps**.
-
-On every system, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them.
+On both systems, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them.

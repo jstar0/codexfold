@@ -31,7 +31,7 @@ codexfold fold <session-id> --apply     # store it in ~/.codex/fold-store
 codexfold unfold <session-id> --to restored.jsonl
 ```
 
-Folding leaves the original alone. To delete the original as well, add `--remove-source`, and `--allow-active` for a session that is not archived. The whole file is rebuilt and compared before anything is deleted. Codex cannot read the session after that; `codexfold materialize <session-id>` puts it back.
+Folding leaves the original alone. To delete the original as well, add `--remove-source`, and `--allow-active` for a session that is not archived. The whole file is rebuilt and compared before anything is deleted. Codex cannot read the session after that; `codexfold materialize <session-id>` puts it back. Do that before you delete `fold-store`, which holds the only copy.
 
 ## Compare and archive
 

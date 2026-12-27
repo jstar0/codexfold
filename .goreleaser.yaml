@@ -5,13 +5,10 @@ project_name: codexfold
 before:
   hooks:
     - go run scripts/third-party-licenses.go THIRD_PARTY_LICENSES.txt
-    # What most people on Windows download. It builds the programs once more.
-    - ./scripts/build-windows-setup.sh {{ .Version }} amd64 .setup/codexfold_{{ .Version }}_windows_x86_64_setup.exe
-    - ./scripts/build-windows-setup.sh {{ .Version }} arm64 .setup/codexfold_{{ .Version }}_windows_arm64_setup.exe
 
 builds:
   # The mount on macOS is the signed App, which scripts/build-macos.sh builds.
-  # WinFsp is loaded when a mount starts, so the one for Windows needs no cgo.
+  # Windows has no mount.
   - id: commands
     main: ./cmd/codexfold
     binary: codexfold
@@ -23,18 +20,6 @@ builds:
       - -trimpath
     ldflags: &ldflags
       - -s -w -X github.com/jstar0/codexfold/internal/cli.Version={{ .Version }}
-
-  # Keeps the mount running on Windows. It opens no window.
-  - id: windows-service
-    main: ./cmd/codexfold-service
-    binary: codexfold-service
-    env:
-      - CGO_ENABLED=0
-    goos: [windows]
-    goarch: [amd64, arm64]
-    flags: *flags
-    ldflags:
-      - -s -w -H=windowsgui
 
   # Only the bundled zstd needs a C compiler. The mount is written in Go.
   - id: linux
@@ -64,7 +49,7 @@ builds:
 
 archives:
   - id: codexfold
-    # Linux gets codexfold-app, and Windows codexfold-service.
+    # Only the Linux archive has codexfold-app until Windows has a mount.
     allow_different_binary_count: true
     formats: [tar.gz]
     format_overrides:
@@ -83,8 +68,6 @@ archives:
 
 checksum:
   name_template: checksums.txt
-  extra_files: &setups
-    - glob: .setup/*.exe
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
@@ -93,6 +76,5 @@ snapshot:
 # its changelog step, so the step must stay enabled or releases go out empty.
 release:
   prerelease: auto
-  extra_files: *setups
 
 report_sizes: true

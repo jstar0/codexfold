@@ -3,16 +3,18 @@ package service
 import (
 	"errors"
 	"os"
-
-	"github.com/jstar0/codexfold/internal/dirsync"
 )
+
+func replaceServiceBinary(source string, target string) error {
+	return os.Rename(source, target)
+}
 
 func syncServiceDirectory(path string) error {
 	directory, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	syncErr := dirsync.Sync(directory)
+	syncErr := directory.Sync()
 	closeErr := directory.Close()
 	return errors.Join(syncErr, closeErr)
 }

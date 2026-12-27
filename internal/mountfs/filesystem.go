@@ -22,7 +22,6 @@ import (
 	"github.com/jstar0/codexfold/internal/fskitproto"
 	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
-	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -1409,7 +1408,7 @@ func (f *Filesystem) openNative(name string, flags int, notFolded syscall.Errno)
 	}
 	// Every write arrives with its offset, so the descriptor must honour
 	// it: O_APPEND would send a resent page to the end of the file.
-	native, err := openNative(nativePath, flags&^os.O_APPEND)
+	native, err := os.OpenFile(nativePath, flags&^os.O_APPEND, 0o600)
 	if err != nil {
 		return 0, errnoFor(err)
 	}
@@ -1782,7 +1781,7 @@ func (f *Filesystem) fsync(handleID uint64, onlyWritten bool) syscall.Errno {
 	var err error
 	switch {
 	case handle.native != nil:
-		err = syncNative(handle.native)
+		err = handle.native.Sync()
 	case handle.write != nil:
 		err = handle.write.Sync()
 	}
@@ -1855,7 +1854,7 @@ func (f *Filesystem) handOverReadersLocked(sessionID, name string) {
 		if handle.sessionID != sessionID || handle.nativePath != "" || handle.write != nil {
 			continue
 		}
-		native, err := openNative(nativePath, os.O_RDONLY)
+		native, err := os.Open(nativePath)
 		if err != nil {
 			continue // there is none; what was folded stays readable
 		}
@@ -1967,7 +1966,7 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		if importTarget && namespaceFilePath(newPath) {
 			return f.importNativeRename(oldPath, newPath)
 		}
-		if err := renameNative(oldNative, newNative); err != nil {
+		if err := os.Rename(oldNative, newNative); err != nil {
 			return errnoFor(err)
 		}
 		f.mu.Lock()
@@ -2150,7 +2149,7 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 	if !ok {
 		return syscall.ENOENT
 	}
-	err := replacefile.Remove(nativePath)
+	err := os.Remove(nativePath)
 	if err == nil {
 		f.mu.Lock()
 		f.detachHandlesLocked(cleaned)
@@ -2226,11 +2225,9 @@ func (f *Filesystem) SyncAll() syscall.Errno {
 }
 
 // openFilesOutliveNames is true where a program keeps reading and writing a
-// file it has open after the name was deleted or given to another file. macOS
-// hides the name first and deletes it when the file is closed. Windows deletes
-// it when the last program closes it, but tells the mount about the closing
-// afterwards, and nobody hears about a deletion that is refused.
-const openFilesOutliveNames = runtime.GOOS != "darwin"
+// file it has open after the name was deleted or given to another file. The
+// other systems hide the name first and delete it when the file is closed.
+const openFilesOutliveNames = runtime.GOOS == "linux"
 
 func (f *Filesystem) nameInUseLocked(name string) bool {
 	return !openFilesOutliveNames && f.nativePathBusyLocked(name)
