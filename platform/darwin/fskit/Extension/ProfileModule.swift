@@ -1137,6 +1137,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         withKnownNumbers(try client.getattr(path))
     }
 
+    /// What a change has made of a file. The change is made, so this waits for
+    /// the service for as long as the change does.
+    private func getattr(afterChangeOf path: String) throws -> WireEntry {
+        withKnownNumbers(try client.getattr(path, waiting: changeTimeout))
+    }
+
     private func readDir(_ path: String) throws -> [WireEntry] {
         try client.readDir(path).map(withKnownNumbers)
     }
@@ -1212,7 +1218,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 throw POSIXError(.ENOTSUP)
             }
             try applyAttributes(newAttributes, path: itemPath, type: type)
-            let entry = try getattr(itemPath)
+            let entry = try getattr(afterChangeOf: itemPath)
             let item = item(for: entry)
             return (item, entry, try refresh(directory))
         } catch {
@@ -1255,7 +1261,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
         known.add(item, at: destinationPath)
-        let renamedEntry = (try? getattr(destinationPath)) ?? item.entry
+        let renamedEntry = (try? getattr(afterChangeOf: destinationPath)) ?? item.entry
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
         let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
@@ -1305,7 +1311,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         item.invalidateReadCache()
         try applyAttributes(newAttributes, path: item.entry.path, type: itemType(item.entry.type))
-        let entry = try getattr(item.entry.path)
+        let entry = try getattr(afterChangeOf: item.entry.path)
         item.update(entry)
         return entry
     }
@@ -1390,7 +1396,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let previousSize = item.entry.size
         let count = try writeWithRecovery(contents, to: item, offset: Int64(offset))
-        let entry = try getattr(item.entry.path)
+        let entry = try getattr(afterChangeOf: item.entry.path)
         let cacheIsStale = writeRequiresKernelCacheInvalidation(
             previousSize: previousSize,
             offset: Int64(offset),
@@ -1466,6 +1472,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             flags: flags,
             noLaterThan: deadline
         )
+        if writable { try binding.connection.setIdleTimeout(changeTimeout) }
         let io = CodexFoldIO(
             client: client,
             connection: binding.connection,
@@ -1521,21 +1528,24 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
 
     /// A write puts the same bytes at the same offset however often it runs, so
     /// one whose reply was lost is simply sent again.
+    /// Writes, and writes again at the same place when the service goes away
+    /// before it answers.
     private func writeWithRecovery(
         _ contents: Data,
         to item: CodexFoldItem,
         offset: Int64
     ) throws -> Int {
         guard !contents.isEmpty else { return 0 }
-        var recoveryDeadline: AwakeDeadline?
-        var attempts = 0
-
-        while attempts < 8 {
-            let io = try ensureIO(
-                item,
-                writable: true,
-                noLaterThan: recoveryDeadline
-            )
+        var deadline: AwakeDeadline?
+        for _ in 0..<8 where deadline?.hasPassed != true {
+            let io: CodexFoldIO
+            do {
+                io = try ensureIO(item, writable: true, noLaterThan: deadline)
+            } catch {
+                // Nothing was sent yet, or the service is still away.
+                guard deadline != nil, isWireTransportError(error) else { throw error }
+                continue
+            }
             io.invalidateReadCache()
 
             do {
@@ -1551,19 +1561,15 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 return count
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
-                recoveryDeadline = deadline
-                try client.recover(
-                    after: error,
-                    observedEpoch: io.clientEpoch,
-                    noLaterThan: deadline
-                )
                 closeIO(item.removeIO(ifSame: io))
-                guard !deadline.hasPassed else { throw POSIXError(.ETIMEDOUT) }
-                attempts += 1
+                // After a timeout the service is still at it, see `withChangeConnection`.
+                if (error as? POSIXError)?.code == .ETIMEDOUT { break }
+                let recoveryDeadline = deadline ?? .after(changeTimeout)
+                deadline = recoveryDeadline
+                try? client.recover(after: error, observedEpoch: io.clientEpoch, noLaterThan: recoveryDeadline)
             }
         }
-        throw POSIXError(.ETIMEDOUT)
+        throw POSIXError(.EIO)
     }
 
     private func isRecoverableBindingError(_ error: any Error) -> Bool {
