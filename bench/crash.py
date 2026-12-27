@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 source = (Path(__file__).parent / "bench.py").read_text()
 exec(compile(source.rsplit("\nmain()", 1)[0], "bench.py", "exec"))
-import shutil
+import shutil, signal
 
 class Mac(Crash):
     def __init__(self, binary, seed, minutes, resource):
@@ -35,8 +35,31 @@ class Mac(Crash):
     def serve(self):
         while self.up:
             self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
+            if MODE == "aimed": threading.Thread(target=self.slow_start, args=(self.service, time.time()), daemon=True).start()
             self.service.wait()
             time.sleep(12 if MODE == "aimed" and self.up else 0.3)
+
+    def slow_start(self, service, began):
+        """Nothing was finished 9 s after a start: both sides say where they wait."""
+        before = self.operations
+        time.sleep(9)
+        if self.operations != before or service.poll() is not None or not self.killed or getattr(self, "slow", 0) > 1: return
+        self.slow = getattr(self, "slow", 0) + 1
+        descriptor = (Path(self.resource) / "descriptor.bin").stat().st_mtime - began
+        extension = subprocess.run(["pgrep", "-x", "CodexFoldFSKitModule"], capture_output=True, text=True).stdout.split()
+        taken = {}
+        for name, pid in [("service", str(service.pid))] + [("extension", p) for p in extension]:
+            subprocess.run(["sudo", "sample", pid, "1", "-mayDie", "-file", f"sample-{name}.txt"], capture_output=True, timeout=60)
+            taken[name] = Path(f"sample-{name}.txt").read_text(errors="replace") if Path(f"sample-{name}.txt").exists() else "none"
+        mark = os.path.getsize("serve.log")
+        service.send_signal(signal.SIGQUIT); service.wait(30)
+        with open("serve.log", "rb") as f:
+            f.seek(mark); text = f.read().decode(errors="replace")
+        print(f"STUCK at {time.time() - self.start:.1f}, service started at {began - self.start:.1f}, descriptor written {descriptor:.2f} s after that")
+        for b in text.split("\n\n"):
+            head = b.split("\n")[0]
+            if "syscall" in head or head.startswith("goroutine 1 ") or "ServeNativeFSKit" in b or "refreshNative" in b: print("\n".join(b.split("\n")[:26]) + "\n")
+        print("--- extension"); print("\n".join(l for l in taken.get("extension", "").splitlines() if "CodexFoldFSKitModule" in l or "Thread_" in l)[:9000], flush=True)
 
     def run(self):
         self.stage = "a writer", self.end + 200

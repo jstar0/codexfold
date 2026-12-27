@@ -251,19 +251,23 @@ class Crash:
 
     def wait_read(self, path):
         """What the file holds once the service is there again, None if it is gone."""
-        until, missing = time.time() + 120, 0
+        until, missing, last = time.time() + 120, 0, None
         while time.time() < until:
             try:
                 return path.read_bytes()
             except FileNotFoundError:
+                if last != "missing":
+                    last = "missing"; self.history[path].append((time.time(), "waiting: missing"))
                 try:
                     missing = missing + 1 if (self.home.home / "sessions/2026").is_dir() else 0
                 except OSError:
                     missing = 0
                 if missing >= 10:
                     return None
-            except OSError:
+            except OSError as error:
                 missing = 0
+                if last != repr(error):
+                    last = repr(error); self.history[path].append((time.time(), f"waiting: {error!r}"))
             time.sleep(0.2)
         raise RuntimeError(f"cannot read {path} for 120 s")
 
