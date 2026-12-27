@@ -61,6 +61,41 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A crash or a full disk at the very moment a change inside a folded session is
   recorded no longer leaves the session unreadable after the next start. Its
   content was never lost, but CodexFold refused to open it.
+- A crash at the very moment a change makes CodexFold write a session out in full
+  no longer stands in the way of turning CodexFold off or of deleting that
+  session. The unfinished copy it left is removed.
+- The same is now true for a crash at any other step of changing or deleting a
+  folded session. The tests kill CodexFold at every single one of them.
+- A file that is changed again at the very moment CodexFold folds it no longer
+  leaves part of a fold behind that later could neither be removed nor let
+  CodexFold be turned off. The file itself was never touched.
+- A file no longer disappears from its folder after another file has replaced it,
+  was deleted, and a new one was created with the same name. The record of the
+  first file's removal hid the new one. Nothing was lost: such a file was still on
+  the disk, and is back in its folder once CodexFold is turned off.
+- If CodexFold is killed at the moment it changes to a newly written pack, and
+  another file is folded before the change is finished, folding goes on. Before,
+  nothing could be folded or packed any more and CodexFold could not be turned
+  off; in the worst case the folded files could not be read until it was repaired.
+  Nothing was lost.
+- A file that is changed twice within a few milliseconds, at the very moment it is
+  being folded, can no longer be folded with the content from before the second
+  change. Linux gives both changes the same time, so the second one could go
+  unnoticed. A later check caught every case the tests produced.
+- A file that replaced a folded one, and that is renamed away and back at the very
+  moment it is folded, keeps its content. Before, a file that had its name in
+  between could be folded in its place, and the right content was gone.
+- Deleting a folded file at the very moment CodexFold updates its own note about
+  that file works. Before, the program got an input/output error, about once in
+  600,000 changes in a test, and the file stayed.
+- On Linux, killing CodexFold while it looks for files to fold no longer leaves
+  every program that opens a session hanging until the computer restarts.
+- Turning CodexFold off works again after it was killed at the very moment the last
+  changes of a replaced file were saved. Such a file also no longer keeps the other
+  replaced files from being cleared away.
+- One session that cannot be written back, for example because its folder holds
+  something CodexFold does not know, no longer keeps the others from being written
+  back. It is named, and everything it has stays as it is.
 - An installation that was killed halfway no longer leaves a hidden copy of the
   program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an

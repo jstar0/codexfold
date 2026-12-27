@@ -397,7 +397,7 @@ func (s *sessionDeletionStoreRoot) captureStableRegularFile(path string) (Native
 		return NativeFile{}, err
 	}
 	if first != second {
-		return NativeFile{}, errors.New("file changed while its store-confined deletion proof was captured")
+		return NativeFile{}, fmt.Errorf("%w: file changed while its store-confined deletion proof was captured", ErrSessionDeletionBusy)
 	}
 	return first, nil
 }
@@ -454,7 +454,7 @@ func (s *sessionDeletionStoreRoot) captureRegularFile(path string) (NativeFile, 
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
 		_ = file.Close()
 		if err == nil {
-			err = errors.New("session deletion proof target changed while opening")
+			err = fmt.Errorf("%w: session deletion proof target changed while opening", ErrSessionDeletionBusy)
 		}
 		return NativeFile{}, err
 	}
@@ -473,7 +473,7 @@ func (s *sessionDeletionStoreRoot) captureRegularFile(path string) (NativeFile, 
 		return NativeFile{}, err
 	}
 	if !after.Mode().IsRegular() || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || bytes != after.Size() {
-		return NativeFile{}, errors.New("session deletion proof target changed while hashing")
+		return NativeFile{}, fmt.Errorf("%w: session deletion proof target changed while hashing", ErrSessionDeletionBusy)
 	}
 	return NativeFile{Path: filepath.Clean(path), Bytes: bytes, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
 }

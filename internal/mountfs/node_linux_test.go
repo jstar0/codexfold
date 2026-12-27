@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -690,4 +691,58 @@ func digest(content []byte, err error) (any, error) {
 		return nil, err
 	}
 	return fmt.Sprintf("%d bytes %x", len(content), sha256.Sum256(content)), nil
+}
+
+// The service never goes through its own mount; see mountid.Own.
+func TestMountAnswersItsOwnProcessWithoutTheKernel(t *testing.T) {
+	requireRealFuse3(t)
+	root := t.TempDir()
+	mount, native := filepath.Join(root, "mount"), filepath.Join(root, "native")
+	if err := errors.Join(os.Mkdir(mount, 0o700), os.MkdirAll(filepath.Join(native, "sessions"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(native, "sessions", "a.jsonl"), "content\n")
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- Mount(t.Context(), HostOptions{MountPoint: mount, Filesystem: filesystem, Foreground: true, Ready: func() { close(ready) }})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	path := filepath.Join(mount, "sessions", "a.jsonl")
+	seen, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Taken away while a file is open, the mount still answers, but no path
+	// leads to it any more.
+	open, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = open.Close()
+		<-done
+	}()
+	if err := unmount(mount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the path still leads somewhere: %v", err)
+	}
+	identity, err := mountid.Read(mount)
+	if err := errors.Join(err, mountid.Validate(identity)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := mountid.Files()(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != seen.Size() || !info.ModTime().Equal(seen.ModTime()) || info.Mode() != seen.Mode() {
+		t.Fatalf("%v for itself, %v for others", info, seen)
+	}
 }

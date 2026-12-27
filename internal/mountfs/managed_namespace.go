@@ -430,22 +430,17 @@ func (f *Filesystem) SetPreparedDiscard(discard func(id string) error) {
 	f.mu.Unlock()
 }
 
-// releasePreparedLocked gives up a reservation whose preparation is done:
-// the owner is retired, the prepared materials are discarded, and only then
-// is the reservation released. If the discard fails the reservation stays,
-// so the startup cleanup sets the materials aside.
+// releasePreparedLocked gives up a background fold. What was prepared for it
+// has to go at once: its snapshot is a hard link to the file that people go on
+// using, so it changes with that file and soon no longer matches its record.
 func (f *Filesystem) releasePreparedLocked(id, origin string, owner *sessionOwner) error {
-	retireErr := owner.retire()
-	n := f.cloneManagedNamespaceLocked()
 	if f.preparedDiscard == nil {
+		retireErr := owner.retire()
+		n := f.cloneManagedNamespaceLocked()
 		n.Names[id] = managedName{Origin: origin}
 		return errors.Join(retireErr, f.publishManagedNamespaceLocked(n))
 	}
-	if err := f.preparedDiscard(id); err != nil {
-		return errors.Join(retireErr, fmt.Errorf("discard prepared fold %s: %w", id, err))
-	}
-	delete(n.Names, id)
-	return errors.Join(retireErr, f.publishManagedNamespaceLocked(n))
+	return f.abandonReservationLocked(id, owner, f.preparedDiscard, nil)
 }
 
 // SetFoldPaused installs a check consulted under the namespace lock just
@@ -1110,6 +1105,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		if f.replacementFailedRecently(name, before) {
 			continue
 		}
+		if err := awaitFileClock(ctx, before.ModTime()); err != nil {
+			return err
+		}
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return err
@@ -1125,28 +1123,33 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		}
 		session, closer, prepareErr := prepare(ctx, source, id)
 		owner := newSessionOwner(session, closer)
+		// The file may have been renamed away and back, with another one here in
+		// between. It looks unchanged then, but the other one was folded.
+		var verified os.FileInfo
+		if prepareErr == nil && session != nil {
+			verified, _ = verifyNativeContent(source, session.State())
+		}
 		f.renameMu.Lock()
 		f.mu.Lock()
 		after, statErr := os.Lstat(source)
 		unchanged := statErr == nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+		folded := unchanged && verified != nil && NativeFileIdentity(verified) == NativeFileIdentity(after)
 		n = f.cloneManagedNamespaceLocked()
-		if prepareErr != nil || session == nil || !unchanged || !n.Native[name] || f.nativePathBusyLocked(name) {
+		if prepareErr != nil || session == nil || !folded || !n.Native[name] || f.nativePathBusyLocked(name) {
 			if prepareErr != nil && unchanged {
 				if f.failedReplacements == nil {
 					f.failedReplacements = make(map[string]failedNativeReplacement)
 				}
 				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now()}
 			}
-			n.Names[id] = managedName{Origin: name}
-			err = f.publishManagedNamespaceLocked(n)
+			err = f.releasePreparedLocked(id, name, owner)
 			f.mu.Unlock()
 			f.renameMu.Unlock()
-			owner.retire()
+			if prepareErr != nil && unchanged {
+				err = errors.Join(prepareErr, err)
+			}
 			if err != nil {
 				return err
-			}
-			if prepareErr != nil && unchanged {
-				return prepareErr
 			}
 			continue
 		}
@@ -1241,43 +1244,66 @@ func (f *Filesystem) RetireReplacedFiles(ctx context.Context) error {
 	if err := f.syncNamespaceDirectoryLocked(); err != nil {
 		return fmt.Errorf("namespace is not durable yet; replaced files wait: %w", err)
 	}
+	var failed []error
 	for id, entry := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		state, err := vfs.InspectSessionState(filepath.Join(store, "fs", "sessions", id, "state.json"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		guard, acquired, err := vfs.TryAcquireWriterLeaseGuard(store, id)
-		if err != nil {
-			return err
-		}
-		if !acquired {
-			continue
-		}
-		_, err = vfs.PublishSessionDeletion(store, state, entry.hiddenRoute())
-		guard.Close()
-		if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		f.mu.Lock()
-		f.deletedManagedSessions[id] = struct{}{}
-		owner := f.owners[id]
-		delete(f.sessions, id)
-		delete(f.owners, id)
-		f.mu.Unlock()
-		if err := owner.retire(); err != nil {
-			return err
+		if err := f.retireReplacedFile(ctx, store, id, entry); err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
+}
+
+func (f *Filesystem) retireReplacedFile(ctx context.Context, store, id string, entry managedName) error {
+	statePath := filepath.Join(store, "fs", "sessions", id, "state.json")
+	if _, err := os.Lstat(statePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	guard, acquired, err := vfs.TryAcquireWriterLeaseGuard(store, id)
+	if err != nil || !acquired {
+		return err
+	}
+	defer guard.Close()
+	f.mu.RLock()
+	_, opened := f.sessions[id]
+	f.mu.RUnlock()
+	inspect := vfs.InspectSessionState
+	if !opened {
+		// After a restart nobody opens this file again. So what a crash cut off
+		// in it is finished here, or its deletion would be refused every time.
+		inspect = func(path string) (vfs.SessionState, error) {
+			return vfs.RecoverSessionJournalWithWriterLease(ctx, path)
+		}
+	}
+	state, err := inspect(statePath)
+	if err == nil {
+		_, err = vfs.PublishSessionDeletion(store, state, deletionRoute(id, entry))
+	}
+	if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.deletedManagedSessions[id] = struct{}{}
+	owner := f.owners[id]
+	delete(f.sessions, id)
+	delete(f.owners, id)
+	f.mu.Unlock()
+	return owner.retire()
+}
+
+func deletionRoute(id string, entry managedName) string {
+	route := entry.hiddenRoute()
+	if entry.Removed {
+		return route
+	}
+	// It was replaced, and its name lives on. This deletion must not claim it:
+	// it would hide the next ordinary file there.
+	return path.Join(path.Dir(route), ".codexfold-"+id)
 }
 
 func (r *namespaceObjectReader) ReadAt(ctx context.Context, ref fold.ObjectRef, dest []byte, offset int64) (int, error) {

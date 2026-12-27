@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -51,7 +51,12 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 	defer owner.release()
 	state := current.State()
 
-	session, closer, cause := options.Prepare(ctx, current, id)
+	var session *vfs.Session
+	var closer io.Closer
+	cause := awaitFileClock(ctx, time.Unix(0, observed.ModTimeNs))
+	if cause == nil {
+		session, closer, cause = options.Prepare(ctx, current, id)
+	}
 	next := newSessionOwner(session, closer)
 	if cause == nil && session == nil {
 		cause = errors.New("no session")
@@ -105,11 +110,6 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 
 	n := f.cloneManagedNamespaceLocked()
 	hideManagedName(&n, old, route)
-	// The deletion of the old object must not claim the name, which lives on:
-	// it would hide an ordinary file there once this one is unfolded.
-	hidden := n.Names[old]
-	hidden.Last = path.Join(path.Dir(route), ".codexfold-"+old)
-	n.Names[old] = hidden
 	n.Names[id] = managedName{Origin: route, Path: route}
 	f.foldedNameLocked(&n, id, route)
 	if err := f.publishManagedNamespaceLocked(n); err != nil && f.managedNamespace.Names[id].Path != route {

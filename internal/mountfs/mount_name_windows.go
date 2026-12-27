@@ -21,12 +21,21 @@ const mountLabel = "CodexFold"
 // accepts that at first, but drops the mount from its records as soon as any
 // program lists the volumes of the computer; from then on it no longer tells
 // Codex the real path of a session, and Codex refuses to resume it.
+//
+// Windows learns where a volume is mounted a moment after the mount can be
+// read, so this also waits until it knows.
 func nameMount(mountPoint string, stop <-chan struct{}) error {
 	deadline := time.Now().Add(10 * time.Second)
+	var volume string
 	for {
-		err := tryNameMount(mountPoint)
+		var err error
+		if volume == "" {
+			volume, err = tryNameMount(mountPoint)
+		}
 		if err == nil {
-			return nil
+			if err = placeKnown(volume); err == nil {
+				return nil
+			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("give the mount its volume name: %w", err)
@@ -39,19 +48,42 @@ func nameMount(mountPoint string, stop <-chan struct{}) error {
 	}
 }
 
-func tryNameMount(mountPoint string) error {
+// tryNameMount returns the name that it gave the mount.
+func tryNameMount(mountPoint string) (string, error) {
 	target, _, err := junction.Get(mountPoint)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !isDeviceVolume(target) {
-		return fmt.Errorf("the mount point leads to %s", target)
+		return "", fmt.Errorf("the mount point leads to %s", target)
 	}
 	name, err := volumeName(strings.TrimSuffix(target, `\`))
 	if err != nil {
+		return "", err
+	}
+	if err := junction.Set(mountPoint, `\??\`+name+`\`, mountLabel); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// placeKnown asks Windows whether it knows where volume is mounted. WinFsp makes
+// a new volume for every mount, so it is in one place only. The question does
+// not go through the mount, which the service must not do.
+func placeKnown(volume string) error {
+	name, err := windows.UTF16PtrFromString(`\\?\` + volume + `\`)
+	if err != nil {
 		return err
 	}
-	return junction.Set(mountPoint, `\??\`+name+`\`, mountLabel)
+	places := make([]uint16, 1<<15)
+	var n uint32
+	if err := windows.GetVolumePathNamesForVolumeName(name, &places[0], uint32(len(places)), &n); err != nil {
+		return os.NewSyscallError("GetVolumePathNamesForVolumeName", err)
+	}
+	if places[0] == 0 {
+		return errors.New("Windows does not know where the mount is")
+	}
+	return nil
 }
 
 func isDeviceVolume(target string) bool {

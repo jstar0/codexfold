@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -11,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // A session folded by hand with its original removed is only in the store,
@@ -88,6 +91,66 @@ func TestRestoreAllNamesSessionsThatAreOnlyInTheStore(t *testing.T) {
 	}
 	if output := run("fs", "restore-all"); !strings.Contains(output, "only_in_store=0 ") || strings.Count(output, "\n") != 1 {
 		t.Fatalf("restore-all said %q", output)
+	}
+}
+
+// Whoever cancels turning off gets the files folded again, under new records.
+// The old ones are no sessions that would be lost.
+func TestRestoreAllDoesNotNameSessionsThatWereWrittenBack(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, "fold-store")
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"back", "back-2", "by-hand-since", "in-store", "in-store-old"} {
+		path := filepath.Join(home, "sessions", id+".jsonl")
+		if err := os.WriteFile(path, []byte("content of "+id+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fold.Fold(t.Context(), fold.Session{ID: id, RolloutPath: path}, fold.FoldOptions{
+			StoreDir: store, Apply: true, RemoveSource: true, AllowActive: true, FieldThreshold: 4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retire := func(id, record string) {
+		t.Helper()
+		directory := filepath.Join(store, "fs", "retired", id+"-1798372121552189801")
+		data, err := json.Marshal(vfs.SessionState{SessionID: id, ManifestSHA256: record})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.MkdirAll(directory, 0o700), os.WriteFile(filepath.Join(directory, "state.json"), data, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(id string) string {
+		t.Helper()
+		sum, err := buildid.FileSHA256(fold.ManifestPath(store, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	retire("back", record("back"))
+	// Neither another session's state nor an older record of the same one counts.
+	retire("back-2", record("back"))
+	retire("by-hand-since", strings.Repeat("0", 64))
+	// Nor does a copy that is in the store itself, where `fs rollback` puts it.
+	retire("in-store", record("in-store"))
+	retire("in-store-old", record("in-store-old"))
+	copies := filepath.Join(store, "fs", "fallbacks", "in-store")
+	if err := os.MkdirAll(copies, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, folder := range []string{copies, filepath.Join(store, "fs", "retired", "in-store-old-1798372121552189801")} {
+		if err := os.WriteFile(filepath.Join(folder, "fallback-current.jsonl"), []byte("the only file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := storedOnly(t.Context(), home, store, filepath.Join(home, "fold-native"))
+	if err != nil || !slices.Equal(found, []string{"back-2", "by-hand-since", "in-store-old", "in-store"}) {
+		t.Fatalf("only in the store: %q, %v", found, err)
 	}
 }
 
@@ -174,5 +237,33 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 	}
 	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
 		t.Fatalf("restored = %v", result.Restored)
+	}
+}
+
+// The service takes a deleted file away in steps. Turning off waits for that
+// instead of asking for another try, but not forever.
+func TestRestoreAllWaitsForADeletionUnderWay(t *testing.T) {
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
+	for finishes, patience := range map[bool]time.Duration{true: time.Minute, false: 50 * time.Millisecond} {
+		restorePatience, restorePause = patience, 10*time.Millisecond
+		home := t.TempDir()
+		store := filepath.Join(home, "fold-store")
+		deleted := filepath.Join(store, "fs", "sessions", "deleted")
+		if err := os.MkdirAll(deleted, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		names := `{"version":2,"names":{"deleted":{"path":"","origin":"/sessions/deleted.jsonl","last":"/sessions/deleted.jsonl"}},"complete":true}`
+		if err := os.WriteFile(filepath.Join(store, "fs", "namespace.json"), []byte(names), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if finishes {
+			time.AfterFunc(200*time.Millisecond, func() { _ = os.Remove(deleted) })
+		}
+		result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
+		if result.Ready != finishes || (err == nil) != finishes {
+			t.Fatalf("finishes %t: %+v, %v", finishes, result, err)
+		}
 	}
 }
