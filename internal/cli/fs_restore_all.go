@@ -152,22 +152,36 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 		}
 		failed := make(map[string]string)
 		// Files published while earlier ones were restored are picked up by
-		// the next round; a file that keeps failing is reported once.
-		for round := 0; round < 3; round++ {
+		// the next round, and one that failed because the service was busy
+		// with it is tried again. One that keeps failing is reported once.
+		for round := 0; round < 4; round++ {
 			current, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
 			if err != nil {
 				return result, err
 			}
+			for id := range failed {
+				if _, named := current.Routes[id]; !named {
+					// The service finished what the command had given up on.
+					delete(failed, id)
+					result.Restored = append(result.Restored, id)
+				}
+			}
 			pending := make([]string, 0)
 			for id, route := range current.Routes {
-				if _, alreadyFailed := failed[id]; route != "" && !alreadyFailed {
+				if route != "" {
 					pending = append(pending, id)
 				}
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 || round == 3 {
 				break
 			}
 			sort.Strings(pending)
+			if len(failed) != 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(2 * time.Second):
+				}
+			}
 			for _, id := range pending {
 				if err := ctx.Err(); err != nil {
 					return result, err
@@ -180,6 +194,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 					failed[id] = err.Error()
 					continue
 				}
+				delete(failed, id)
 				result.Restored = append(result.Restored, id)
 			}
 		}
