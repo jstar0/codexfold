@@ -4106,6 +4106,20 @@ func TestFSRetireNativeIsDryRunFirstAndKeepsPackOnlyRestartReadable(t *testing.T
 	if got, err := os.ReadFile(retained.Path); err != nil || !bytes.Equal(got, retainedBytes) {
 		t.Fatalf("already-completed retirement replay changed a canonical replacement: got=%q err=%v", got, err)
 	}
+	// The store is deleted when CodexFold is removed, so the file must not go there.
+	command := NewRootCommand()
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"fs", "rollback", "session", "--codex-home", home, "--store", storeDir, "--to", filepath.Join(storeDir, "mine", "a.jsonl"), "--apply"})
+	if err := command.Execute(); err == nil || !strings.Contains(err.Error(), "inside the store") {
+		t.Fatalf("rollback into the store: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(storeDir, "mine")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused rollback left something: %v", err)
+	}
+	if _, err := managedState(storeDir, "session"); err != nil {
+		t.Fatalf("the refused rollback changed the session: %v", err)
+	}
 	rollbackPath := filepath.Join(home, "rollback-after-native-retirement.jsonl")
 	executeFS(t, []string{"fs", "rollback", "session", "--codex-home", home, "--store", storeDir, "--to", rollbackPath, "--apply"})
 	rolledBack, err := hashPath(rollbackPath)
