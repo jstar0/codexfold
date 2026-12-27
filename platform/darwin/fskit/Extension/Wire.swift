@@ -15,10 +15,13 @@ private let nativeReadFDMarker: UInt8 = 0x46
 private let sharedReadFDMarker: UInt8 = 0x53
 private let socketBufferBytes: Int32 = 4 * 1024 * 1024
 private let socketIdleTimeout: TimeInterval = 2
-private let changeTimeout: TimeInterval = 60
 private let frontendAppGroupIdentifier = "group.vip.jstar.codexfold"
 private let frontendRuntimeScopeEnvironmentKey = "CODEXFOLD_RUNTIME_SCOPE"
 let frontendRecoveryTimeout: TimeInterval = 10
+/// A change that is made but not answered leaves the kernel with the old length
+/// or the old file under a name, and it would read wrong content. So changes and
+/// writes wait much longer for the service than a question does.
+let changeTimeout: TimeInterval = 60
 
 enum FrontendRuntimeLocation {
     static func containerURL(
@@ -1296,10 +1299,10 @@ final class DaemonClient {
         recovery.markHealthy()
     }
 
-    func getattr(_ path: String) throws -> WireEntry {
+    func getattr(_ path: String, waiting timeout: TimeInterval = frontendRecoveryTimeout) throws -> WireEntry {
         var writer = WireWriter()
         writer.string(path)
-        return try withReadOnlyControl { control in
+        return try withReadOnlyControl(waiting: timeout) { control in
             var reader = WireReader(try control.request(.getattr, payload: writer.data))
             let entry = try WireEntry(
                 reader: &reader,
@@ -1448,9 +1451,7 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.int64(Int64(size))
-        // Without an answer the kernel goes on with the old length and reads
-        // wrong content, so this waits longer for the service to come back.
-        try withChangeConnection(waiting: 60) { connection in
+        try withChangeConnection { connection in
             _ = try connection.request(.truncate, payload: writer.data)
         }
     }
@@ -1583,9 +1584,10 @@ final class DaemonClient {
     }
 
     private func withReadOnlyControl<T>(
+        waiting timeout: TimeInterval = frontendRecoveryTimeout,
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
-        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
+        let deadline = AwakeDeadline.after(timeout)
         var attempts = 0
         var lastTransportError: (any Error)?
         while attempts < 8, !deadline.hasPassed {
@@ -1600,7 +1602,11 @@ final class DaemonClient {
             } catch {
                 guard isWireTransportError(error) else { throw error }
                 lastTransportError = error
-                try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+                do {
+                    try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+                } catch {
+                    if deadline.hasPassed { throw error }
+                }
                 attempts += 1
             }
         }
@@ -1615,13 +1621,12 @@ final class DaemonClient {
     /// A change can take a while, for example when a whole session is written
     /// out. It has a connection of its own, so that nothing else waits for it.
     private func withChangeConnection(
-        waiting timeout: TimeInterval = frontendRecoveryTimeout,
         isDone: (POSIXErrorCode) -> Bool = { _ in false },
         _ operation: (WireConnection) throws -> Void
     ) throws {
-        let deadline = AwakeDeadline.after(timeout)
+        let deadline = AwakeDeadline.after(changeTimeout)
         var sent = false
-        while !deadline.hasPassed {
+        for _ in 0..<8 where !deadline.hasPassed {
             let current: (connection: WireConnection, epoch: UInt64)
             do {
                 current = try makeConnection(noLaterThan: deadline)
