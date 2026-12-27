@@ -1252,7 +1252,13 @@ func (f *Filesystem) RetireReplacedFiles(ctx context.Context) error {
 		if !acquired {
 			continue
 		}
-		_, err = vfs.PublishSessionDeletion(store, state, entry.hiddenRoute())
+		route := entry.hiddenRoute()
+		if !entry.Removed {
+			// It was replaced, and its name lives on. This deletion must not
+			// claim it: it would hide the next ordinary file there.
+			route = path.Join(path.Dir(route), ".codexfold-"+id)
+		}
+		_, err = vfs.PublishSessionDeletion(store, state, route)
 		guard.Close()
 		if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
 			continue

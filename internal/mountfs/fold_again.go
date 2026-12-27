@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/jstar0/codexfold/internal/storage"
@@ -105,11 +104,6 @@ func (f *Filesystem) FoldAgain(ctx context.Context, id, route string, observed N
 
 	n := f.cloneManagedNamespaceLocked()
 	hideManagedName(&n, old, route)
-	// The deletion of the old object must not claim the name, which lives on:
-	// it would hide an ordinary file there once this one is unfolded.
-	hidden := n.Names[old]
-	hidden.Last = path.Join(path.Dir(route), ".codexfold-"+old)
-	n.Names[old] = hidden
 	n.Names[id] = managedName{Origin: route, Path: route}
 	f.foldedNameLocked(&n, id, route)
 	if err := f.publishManagedNamespaceLocked(n); err != nil && f.managedNamespace.Names[id].Path != route {

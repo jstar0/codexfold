@@ -149,6 +149,82 @@ func TestNamespaceReplacementHonorsDisabledPolicy(t *testing.T) {
 	}
 }
 
+// A file that was replaced is deleted for good later, in the background. By then
+// its name belongs to another file, which that must not hide.
+func TestTheDeletionOfAReplacedFileLeavesItsNameAlone(t *testing.T) {
+	name, content := "/sessions/rollout.jsonl.bak", []byte("{\"new\":true}\n")
+	create := func(t *testing.T, filesystem *mountfs.Filesystem, name string) {
+		t.Helper()
+		handle, errno := filesystem.Open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL)
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		if _, errno := filesystem.Write(handle, content, 0); errno != 0 {
+			t.Fatal(errno)
+		}
+		if errno := filesystem.Release(handle); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	for title, use := range map[string]func(*testing.T, *mountfs.Filesystem, string, string){
+		"used by a new file": func(t *testing.T, filesystem *mountfs.Filesystem, _, _ string) {
+			if errno := filesystem.Unlink(name); errno != 0 {
+				t.Fatal(errno)
+			}
+			create(t, filesystem, name)
+		},
+		"used by a file that was folded and unfolded": func(t *testing.T, filesystem *mountfs.Filesystem, store, native string) {
+			folded := ""
+			if err := filesystem.FoldNativeReplacements(t.Context(), func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+				if filepath.Base(source) == filepath.Base(name) {
+					folded = id
+				}
+				return prepareNamespaceReplacement(ctx, store, source, id)
+			}); err != nil || folded == "" {
+				t.Fatalf("folded=%q err=%v", folded, err)
+			}
+			if err := filesystem.RemoveSession(folded); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(native, name), content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := filesystem.ForgetManagedName(folded); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			filesystem, store, native, _ := namespaceReplacementFixture(t)
+			create(t, filesystem, "/sessions/.next")
+			if errno := filesystem.Rename("/sessions/.next", name); errno != 0 {
+				t.Fatal(errno)
+			}
+			use(t, filesystem, store, native)
+			if err := filesystem.RetireReplacedFiles(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			deletions, err := vfs.DiscoverSessionDeletions(store)
+			if err != nil || len(deletions) != 1 || deletions[0].SessionID != "logical" {
+				t.Fatalf("deletions=%+v err=%v", deletions, err)
+			}
+			restarted := mountfs.NewCanonical()
+			restarted.SetNativeRoot(native)
+			if err := restarted.SetManagedStore(store); err != nil {
+				t.Fatal(err)
+			}
+			for when, filesystem := range map[string]*mountfs.Filesystem{"before": filesystem, "after": restarted} {
+				if err := filesystem.HideDeletedSessionAt("logical", deletions[0].Route); err != nil {
+					t.Fatal(err)
+				}
+				if attribute, errno := filesystem.Getattr(name); errno != 0 || attribute.Size != int64(len(content)) {
+					t.Errorf("%s a restart: %+v %v", when, attribute, errno)
+				}
+			}
+		})
+	}
+}
+
 // The snapshot of a fold is a hard link to the file. If the fold is given up,
 // people go on writing to that file, and the snapshot would change with it.
 func TestAReplacementThatChangesWhileItIsFoldedLeavesNothingBehind(t *testing.T) {
