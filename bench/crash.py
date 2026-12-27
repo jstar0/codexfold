@@ -95,6 +95,8 @@ class Mac(Crash):
             if time.time() < self.end and KILL:
                 self.service.kill(); self.kills += 1; self.killed.append(time.time())
         self.stage = "the last comparison", time.time() + 200
+        used = subprocess.run(["ps", "-o", "time=,etime=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.split()
+        print(f"RESULT service: processor time and age since its last start {used}", flush=True)
         for path, data in self.content.items():
             now = self.wait_read(path)
             if now != data:
