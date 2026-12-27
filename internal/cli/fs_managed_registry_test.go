@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,6 @@ import (
 )
 
 func TestManagedSessionRegistryBootstrapAndRoundTrip(t *testing.T) {
-	needsMount(t)
 	store := newManagedSessionRegistryStore(t)
 	if _, err := LoadManagedSessionRegistry(store); !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrManagedSessionRegistryCorrupt) {
 		t.Fatalf("missing registry error = %v", err)
@@ -47,7 +47,7 @@ func TestManagedSessionRegistryBootstrapAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	if !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("registry mode = %v", info.Mode())
 	}
 	data, err := os.ReadFile(ManagedSessionRegistryPath(store))

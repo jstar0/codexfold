@@ -70,6 +70,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The sizes no longer go missing for up to 15 minutes when they are counted at
   the moment a file is being folded. Files that come and go meanwhile are not
   counted, and a count that fails is repeated within seconds.
+- When turning CodexFold on or off is cut off and Codex has made its session
+  folder again meanwhile, the next try no longer gets stuck. An empty folder
+  gives way to the files; one that has files stops it, names both folders, and
+  can be tried again once they are sorted out.
 - `fs restore-all` lists the sessions that exist only in `fold-store` because they
   were folded by hand and their original was removed. Whoever followed the steps
   for removing CodexFold deleted them without a warning.
