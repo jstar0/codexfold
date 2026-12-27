@@ -176,3 +176,31 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 		t.Fatalf("restored = %v", result.Restored)
 	}
 }
+
+// The service takes a deleted file away in steps. Turning off waits for that
+// instead of asking for another try, but not forever.
+func TestRestoreAllWaitsForADeletionUnderWay(t *testing.T) {
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
+	for finishes, patience := range map[bool]time.Duration{true: time.Minute, false: 50 * time.Millisecond} {
+		restorePatience, restorePause = patience, 10*time.Millisecond
+		home := t.TempDir()
+		store := filepath.Join(home, "fold-store")
+		deleted := filepath.Join(store, "fs", "sessions", "deleted")
+		if err := os.MkdirAll(deleted, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		names := `{"version":2,"names":{"deleted":{"path":"","origin":"/sessions/deleted.jsonl","last":"/sessions/deleted.jsonl"}},"complete":true}`
+		if err := os.WriteFile(filepath.Join(store, "fs", "namespace.json"), []byte(names), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if finishes {
+			time.AfterFunc(200*time.Millisecond, func() { _ = os.Remove(deleted) })
+		}
+		result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
+		if result.Ready != finishes || (err == nil) != finishes {
+			t.Fatalf("finishes %t: %+v, %v", finishes, result, err)
+		}
+	}
+}
