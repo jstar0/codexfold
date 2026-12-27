@@ -530,6 +530,93 @@ func TestRecoverCurrentRollsForwardUniqueMarkerSuccessor(t *testing.T) {
 	}
 }
 
+// A crash can stop the switch to a new generation at two places. Files that are
+// folded before it is finished have only loose objects. They must stop neither
+// the switch nor reading.
+func TestFilesFoldedAfterAStoppedSwitchDoNotBlockIt(t *testing.T) {
+	stop := errors.New("stop during the switch")
+	stopped := func(t *testing.T, root string, headPublished bool) (first, next string) {
+		t.Helper()
+		writeManifest(t, root, "before", putObjects(t, root, []byte("folded before the switch")))
+		build, err := Build(context.Background(), root, BuildOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := BuildOptions{AfterPublicationHead: func() error { return stop }}
+		if !headPublished {
+			options = BuildOptions{BeforePublish: func() error { return stop }}
+		}
+		if _, err := Build(context.Background(), root, options); !errors.Is(err, stop) {
+			t.Fatalf("the build was not stopped: %v", err)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, "packs"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() && safeGeneration(entry.Name()) && entry.Name() != build.Generation {
+				next = entry.Name()
+			}
+		}
+		if !headPublished {
+			if _, err := markGenerationPublished(filepath.Join(root, "packs", next), 2, build.Generation); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if current, err := CurrentGeneration(root); err != nil || current != build.Generation {
+			t.Fatalf("CURRENT is %s, %v", current, err)
+		}
+		return build.Generation, next
+	}
+	for name, headPublished := range map[string]bool{"before the head": false, "after the head": true} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			_, next := stopped(t, root, headPublished)
+			writeManifest(t, root, "after", putObjects(t, root, []byte("folded after the crash")))
+			resolver, err := Open(root, OpenOptions{})
+			if err != nil {
+				t.Fatalf("folded files cannot be read: %v", err)
+			}
+			opened := resolver.Generation()
+			_ = resolver.Close()
+			if headPublished && opened != next {
+				t.Errorf("the switch to %s was not finished, %s is served", next, opened)
+			}
+			result, err := Build(context.Background(), root, BuildOptions{})
+			if err != nil {
+				t.Fatalf("nothing can be packed any more: %v", err)
+			}
+			head, marker, err := readPublicationHead(filepath.Join(root, "packs"))
+			if err != nil || head.Generation != result.Generation || marker.PreviousGeneration != next {
+				t.Fatalf("head %+v, marker %+v, %v", head, marker, err)
+			}
+			if result.ObjectCount != 2 {
+				t.Fatalf("%d objects are packed, want 2", result.ObjectCount)
+			}
+		})
+	}
+	t.Run("an object is missing", func(t *testing.T) {
+		root := t.TempDir()
+		first, _ := stopped(t, root, true)
+		refs := putObjects(t, root, []byte("folded after the crash"))
+		writeManifest(t, root, "after", refs)
+		if err := os.Remove(fold.NewObjectStore(root).ObjectPath(refs[0].SHA256)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Build(context.Background(), root, BuildOptions{}); err == nil {
+			t.Fatal("the switch was finished although a file cannot be rebuilt")
+		}
+		resolver, err := Open(root, OpenOptions{})
+		if err != nil {
+			t.Fatalf("the other files cannot be read: %v", err)
+		}
+		defer resolver.Close()
+		if resolver.Generation() != first {
+			t.Fatalf("%s is served, want %s", resolver.Generation(), first)
+		}
+	})
+}
+
 func TestBuildContinuesAfterRecoveringUniqueMarkerSuccessor(t *testing.T) {
 	root := t.TempDir()
 	refs := putObjects(t, root, []byte("build-after-successor-recovery"))

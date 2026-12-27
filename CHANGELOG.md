@@ -73,6 +73,11 @@ pre-1.0, so a minor version may contain compatibility changes.
   was deleted, and a new one was created with the same name. The record of the
   first file's removal hid the new one. Nothing was lost: such a file was still on
   the disk, and is back in its folder once CodexFold is turned off.
+- If CodexFold is killed at the moment it changes to a newly written pack, and
+  another file is folded before the change is finished, folding goes on. Before,
+  nothing could be folded or packed any more and CodexFold could not be turned
+  off; in the worst case the folded files could not be read until it was repaired.
+  Nothing was lost.
 - A file that is changed twice within a few milliseconds, at the very moment it is
   being folded, can no longer be folded with the content from before the second
   change. Linux gives both changes the same time, so the second one could go

@@ -541,10 +541,29 @@ func verifyRecoveryManifestArchive(ctx context.Context, generationDir string, ca
 	return verified, nil
 }
 
+// packedOrLooseReader reads an object from a generation, and one that the
+// generation does not hold from the loose objects.
+type packedOrLooseReader struct {
+	packed *Resolver
+	loose  *fold.ObjectStore
+}
+
+func (r packedOrLooseReader) OpenObject(ctx context.Context, ref fold.ObjectRef) (io.ReadCloser, error) {
+	if !r.packed.HasObject(ref) && r.loose.HasObject(ref) {
+		return r.loose.OpenObject(ctx, ref)
+	}
+	return r.packed.OpenObject(ctx, ref)
+}
+
+func (r packedOrLooseReader) HasObject(ref fold.ObjectRef) bool {
+	return r.packed.HasObject(ref) || r.loose.HasObject(ref)
+}
+
 // verifyRecoveryAndLiveManifests proves that generationDir alone rebuilds every
-// archived, live and managed manifest. proven names manifests already rebuilt
-// from this generation; a live file counts as proven only while it is unchanged.
-func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, generationDir string, catalog RecoveryCatalog, reader fold.ObjectReader, proven map[string]provenManifest) error {
+// archived manifest, and that reader rebuilds every live and managed one. proven
+// names manifests already rebuilt from this generation; a live file counts as
+// proven only while it is unchanged.
+func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, generationDir string, catalog RecoveryCatalog, generation *Resolver, reader fold.ObjectReader, proven map[string]provenManifest) error {
 	provenAt := func(path string) (provenManifest, bool) {
 		name, err := recoveryManifestName(storeDir, path)
 		if err != nil {
@@ -565,7 +584,7 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 			covered[name] = known
 		}
 	}
-	archived, err := verifyRecoveryManifestArchive(ctx, generationDir, catalog, reader, covered)
+	archived, err := verifyRecoveryManifestArchive(ctx, generationDir, catalog, generation, covered)
 	if err != nil {
 		return err
 	}
@@ -581,6 +600,9 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 			return nil
 		}
 		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // removed meanwhile
+		}
 		if err != nil {
 			return err
 		}
@@ -594,6 +616,9 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 			return nil
 		}
 		manifest, err := fold.LoadManifestPath(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // removed meanwhile
+		}
 		if err != nil {
 			return err
 		}
@@ -602,7 +627,7 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return err
 	}
 	states, issues, err := vfs.DiscoverSessionStatesDetailed(storeDir)
@@ -1527,7 +1552,10 @@ func promotePublishedGenerationLocked(ctx context.Context, storeDir string, mark
 	if err != nil {
 		return "", fmt.Errorf("open authoritative pack generation: %w", err)
 	}
-	verifyErr := verifyRecoveryAndLiveManifests(ctx, storeDir, directory, catalog, resolver, nil)
+	// Files may have been folded since this generation was built. Their objects
+	// are still loose, as they are after every build until the next one.
+	reader := packedOrLooseReader{packed: resolver, loose: fold.NewObjectStore(storeDir)}
+	verifyErr := verifyRecoveryAndLiveManifests(ctx, storeDir, directory, catalog, resolver, reader, nil)
 	closeErr := resolver.Close()
 	if err := errors.Join(verifyErr, closeErr); err != nil {
 		return "", err
@@ -1598,7 +1626,14 @@ func currentOrRecoveredGeneration(ctx context.Context, storeDir string) (string,
 		if currentErr != nil || currentHeadErr != nil || currentMarker.PreviousGeneration != current {
 			return generation, nil
 		}
-		return recoverCurrentGenerationLocked(ctx, storeDir)
+		recovered, recoverErr := recoverCurrentGenerationLocked(ctx, storeDir)
+		if recoverErr != nil {
+			// CURRENT still names a complete generation. A switch that cannot be
+			// finished must not keep anyone from reading; the next build
+			// reports why.
+			return current, nil
+		}
+		return recovered, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, ErrInvalidCurrent) {
 		return "", err

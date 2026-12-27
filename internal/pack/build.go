@@ -414,7 +414,7 @@ func Build(ctx context.Context, storeDir string, options BuildOptions) (BuildRes
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("open candidate pack generation: %w", err)
 	}
-	verifyManifestErr := verifyRecoveryAndLiveManifests(ctx, storeDir, temporaryDir, recoveryCatalog, candidateResolver, manifests)
+	verifyManifestErr := verifyRecoveryAndLiveManifests(ctx, storeDir, temporaryDir, recoveryCatalog, candidateResolver, candidateResolver, manifests)
 	closeCandidateErr := candidateResolver.Close()
 	if err := errors.Join(verifyManifestErr, closeCandidateErr); err != nil {
 		return BuildResult{}, fmt.Errorf("verify candidate recovery manifests: %w", err)
