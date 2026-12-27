@@ -159,6 +159,17 @@ private func testNamespaceRefreshRetainsOnlyUnchangedFileData() throws {
     )
 }
 
+private func testAListingStaysAsItWasUntilItIsReadToTheEnd() throws {
+    let listings = DirectoryListings<String>(limit: 6)
+    let first = listings.add(["a", "b", "c"])
+    let second = listings.add(["b", "c"])
+    try require(first != 0 && first != second, "two readings share a listing")
+    try require(listings[first] == ["a", "b", "c"], "a later reading changed the first listing")
+    let large = listings.add(["1", "2", "3", "4", "5", "6", "7"])
+    try require(listings[first] == nil && listings[second] == nil, "old listings are kept without a limit")
+    try require(listings[large]?.count == 7, "the only reading of a large folder lost its listing")
+}
+
 private func testNormalizedWriteInvalidatesOnlyWhenVisibleLayoutDiverges() throws {
     try require(
         !writeRequiresKernelCacheInvalidation(
@@ -382,6 +393,7 @@ private struct ReadCacheTests {
         try testOnlyAScanWaitsForWholeBlocks()
         try testReadAheadPolicyKeepsEightBlockHorizonWithEightWorkers()
         try testNamespaceRefreshRetainsOnlyUnchangedFileData()
+        try testAListingStaysAsItWasUntilItIsReadToTheEnd()
         try testNormalizedWriteInvalidatesOnlyWhenVisibleLayoutDiverges()
         try testLateReplyDoesNotPoisonTheConnection()
         try testMismatchedReplyIsATransportFailure()
