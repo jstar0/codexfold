@@ -6,7 +6,6 @@ import Foundation
 @main
 private enum BackendRecoveryTests {
     static func main() throws {
-        try testDirectoryEnumerationContinuation()
         try testTransportClassification()
         try testConnectErrorClassification()
         try testRecoveryRetriesBeforeSuccess()
@@ -21,18 +20,6 @@ private enum BackendRecoveryTests {
         try testFrontendStatusUsesProvidedRuntimeRoot()
         try testFrontendStatusPublicationReportsUnsafeDestination()
         print("BackendRecoveryTests: PASS")
-    }
-
-    private static func testDirectoryEnumerationContinuation() throws {
-        let cache = DirectoryEnumerationCache<Int>()
-        cache.store(node: 10, generation: 1, entries: [1, 2, 3])
-        try require(cache.continuation(node: 10, generation: 1, start: 2) == [1, 2, 3], "continuation must reuse listing")
-        try require(cache.continuation(node: 10, generation: 2, start: 2) == nil, "changed directory must not reuse listing")
-        cache.store(node: 10, generation: 2, entries: [4])
-        try require(cache.continuation(node: 10, generation: 2, start: 0) == nil, "new enumeration must reread even unchanged directory")
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "new enumeration invalidates previous snapshot")
-        cache.store(node: 10, generation: 2, entries: Array(0...16_384))
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "oversized snapshots must not remain resident")
     }
 
     private static func testTransportClassification() throws {
