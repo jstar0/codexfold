@@ -884,6 +884,51 @@ func TestNativeFSKitServerWritesAtTheGivenOffset(t *testing.T) {
 	}
 }
 
+// The service never goes through its own mount; see mountid.Own. There is none
+// here, so only the service itself can answer.
+func TestNativeFSKitServerAnswersItsOwnProcessWithoutTheMount(t *testing.T) {
+	root := t.TempDir()
+	mount, native := filepath.Join(root, "mount"), filepath.Join(root, "native")
+	if err := os.MkdirAll(filepath.Join(native, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(native, "sessions", "a.jsonl"), []byte("content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, done := make(chan struct{}), make(chan error, 1)
+	socket := filepath.Join(shortNativeFSKitTestDir(t, "cfs-"), "daemon.sock")
+	go func() {
+		done <- ServeNativeFSKit(ctx, filesystem, NativeFSKitServerOptions{
+			SocketPath: socket, ResourcePath: filepath.Join(root, "resource.bin"),
+			Token: bytes.Repeat([]byte{0x42}, 32), Generation: 1, BuildSHA256: strings.Repeat("a", 64),
+			MountPoint: mount, OnReady: func() { close(ready) },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	if identity, err := mountid.Read(mount); err != nil || mountid.Validate(identity) != nil {
+		t.Errorf("identity %q: %v", identity, err)
+	}
+	if info, err := mountid.Lookup(mount)("sessions"); err != nil || !info.IsDir() {
+		t.Errorf("folder: %v", err)
+	}
+	if info, err := mountid.Files()(filepath.Join(mount, "sessions", "a.jsonl")); err != nil || !info.Mode().IsRegular() || info.Size() != 8 {
+		t.Errorf("file: %v", err)
+	}
+	cancel()
+	<-done
+	if _, err := mountid.Read(mount); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a service that ended still answers: %v", err)
+	}
+}
+
 func startNativeFSKitTestServer(t *testing.T, filesystem *Filesystem, root string) (*fskitproto.Client, func()) {
 	return startNativeFSKitTestServerWithActivity(t, filesystem, root, nil)
 }

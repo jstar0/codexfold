@@ -14,8 +14,8 @@ import (
 // A process that is killed while it reads through its own mount cannot end: the
 // thread waits for the mount to answer, and the mount lasts until the thread is
 // gone. Everybody who uses the mount then hangs too, and no new service starts.
-// Read, Lookup and Files therefore ask the filesystem directly. The mounts of Linux and
-// Windows call Serve; elsewhere they are ordinary file operations.
+// Read, Lookup and Files therefore ask the filesystem directly. The FUSE-T mount
+// of macOS does not call Serve; there they are ordinary file operations.
 type Own struct {
 	MountPoint string
 	// Identity returns what a read of Path in the mount returns.
