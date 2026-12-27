@@ -55,6 +55,13 @@ func recoverManagedSessionStateIssues(
 	seen := make(map[string]struct{}, len(issues))
 	for _, issue := range issues {
 		if issue.Kind == vfs.SessionStateIssueStaging {
+			// One unfinished publication would keep every other session from
+			// being folded or restored.
+			removed, err := vfs.RemoveInterruptedInitialSession(store, issue.SessionID)
+			if err != nil {
+				return recovered, fmt.Errorf("remove interrupted publication of %s: %w", issue.SessionID, err)
+			}
+			recovered = recovered || removed
 			continue
 		}
 		if _, exists := current[issue.SessionID]; !exists {
