@@ -10,6 +10,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 const (
@@ -60,7 +61,7 @@ func Inspect(options Options) (Result, error) {
 			// The client has not made this directory yet.
 		} else if err != nil {
 			return Result{}, fmt.Errorf("inspect %s: %w", homePath, err)
-		} else if info.Mode()&os.ModeSymlink != 0 {
+		} else if isNamespaceLink(info) {
 			target, err := os.Readlink(homePath)
 			if err != nil || filepath.Clean(target) != filepath.Join(options.Mount, name) {
 				return Result{}, fmt.Errorf("unexpected namespace link %s", homePath)
@@ -139,10 +140,10 @@ func Activate(options Options) (Result, error) {
 	for _, name := range names {
 		homePath := filepath.Join(options.Home, name)
 		nativePath := filepath.Join(options.NativeRoot, name)
-		if err := os.Rename(homePath, nativePath); err != nil {
+		if err := replacefile.Move(homePath, nativePath); err != nil {
 			return rollbackAfterError(options, err)
 		}
-		if err := os.Symlink(filepath.Join(options.Mount, name), homePath); err != nil {
+		if err := createNamespaceLink(filepath.Join(options.Mount, name), homePath); err != nil {
 			return rollbackAfterError(options, err)
 		}
 	}
@@ -172,10 +173,10 @@ func Deactivate(options Options) (Result, error) {
 			continue
 		}
 		homePath := filepath.Join(options.Home, name)
-		if err := os.Remove(homePath); err != nil {
+		if err := replacefile.Remove(homePath); err != nil {
 			return finishAfterError(options, err)
 		}
-		if err := os.Rename(filepath.Join(options.NativeRoot, name), homePath); err != nil {
+		if err := replacefile.Move(filepath.Join(options.NativeRoot, name), homePath); err != nil {
 			return finishAfterError(options, err)
 		}
 	}
@@ -211,16 +212,23 @@ func Recover(options Options) (Result, error) {
 	for _, name := range names {
 		homePath := filepath.Join(options.Home, name)
 		nativePath := filepath.Join(options.NativeRoot, name)
-		if info, err := os.Lstat(homePath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(homePath); err != nil {
+		if err := removeUnfinishedLink(homePath); err != nil {
+			return Result{}, err
+		}
+		if info, err := os.Lstat(homePath); err == nil && isNamespaceLink(info) {
+			if err := replacefile.Remove(homePath); err != nil {
 				return Result{}, err
 			}
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		} else if err == nil {
+			if err := makeWayForNative(homePath, nativePath); err != nil {
+				return Result{}, err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
 		if _, err := os.Lstat(homePath); errors.Is(err, os.ErrNotExist) {
 			if info, nativeErr := os.Stat(nativePath); nativeErr == nil && info.IsDir() {
-				if err := os.Rename(nativePath, homePath); err != nil {
+				if err := replacefile.Move(nativePath, homePath); err != nil {
 					return Result{}, err
 				}
 			} else if nativeErr != nil && !errors.Is(nativeErr, os.ErrNotExist) {
@@ -241,6 +249,25 @@ func Recover(options Options) (Result, error) {
 	}
 	result.Recovered = true
 	return result, nil
+}
+
+// makeWayForNative handles a plain directory at homePath while a step is being
+// undone. If nativePath still holds files, that directory only takes their
+// place: an empty one goes, so that they can move back. One that has files too
+// stays, and so does the journal: which of them belong there is not for this
+// program to guess, and the next Recover goes on from here.
+func makeWayForNative(homePath, nativePath string) error {
+	entries, err := os.ReadDir(nativePath)
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(entries) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := replacefile.Remove(homePath); err != nil {
+		return fmt.Errorf("files are both in %s and in %s; move those of the first one away, then try again: %w", homePath, nativePath, err)
+	}
+	return nil
 }
 
 // finishDeactivation runs once every file is back in its plain directory, so
@@ -319,14 +346,14 @@ func writeJournal(options Options, transaction journal) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(temporaryPath, journalPath(options)); err != nil {
+	if err := replacefile.Replace(temporaryPath, journalPath(options)); err != nil {
 		return err
 	}
 	return syncDirectory(options.Home)
 }
 
 func removeJournal(options Options) error {
-	if err := os.Remove(journalPath(options)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := replacefile.Remove(journalPath(options)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return syncDirectory(options.Home)

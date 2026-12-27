@@ -827,6 +827,9 @@ func TestNativeFSKitHelloNegotiatesContentGenerationWithoutBreakingLegacyPeers(t
 }
 
 func TestNativeFSKitServerObjectIDsFollowNativeIdentityNotNamespaceVersion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("macOS only: Windows does not replace a file that is open")
+	}
 	root := t.TempDir()
 	for _, namespace := range []string{"sessions", "archived_sessions"} {
 		if err := os.MkdirAll(filepath.Join(root, namespace), 0o700); err != nil {

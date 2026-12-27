@@ -34,7 +34,7 @@ func InspectBuild(platform Platform, definitionPath string, mountPoint string) B
 		status.Error = err.Error()
 		return status
 	}
-	identityBytes, err := os.ReadFile(filepath.Join(mountPoint, mountid.Path))
+	identityBytes, err := readMountIdentity(mountPoint)
 	if err != nil {
 		status.Error = fmt.Sprintf("read running mount build identity: %v", err)
 		return status

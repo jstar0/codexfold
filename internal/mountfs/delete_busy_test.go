@@ -3,6 +3,7 @@ package mountfs
 import (
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -35,7 +36,7 @@ func TestDeletingWhileTheStoreIsBusy(t *testing.T) {
 				if _, errno := filesystem.Getattr(route); errno != syscall.ENOENT {
 					t.Fatalf("the deleted file is still there: %v", errno)
 				}
-				if names, errno := filesystem.ReadDir(filepath.Dir(route)); errno != 0 || len(names) != 0 {
+				if names, errno := filesystem.ReadDir(path.Dir(route)); errno != 0 || len(names) != 0 {
 					t.Fatalf("the folder lists %v %v", names, errno)
 				}
 				if !filesystem.DeletionsWaiting() {
@@ -92,7 +93,7 @@ func TestDeletingAnOpenFileOnMacOSWhileTheStoreIsBusy(t *testing.T) {
 		t.Fatal(errno)
 	}
 	// FSKit renames an open file first, and deletes it once it is closed.
-	aside := filepath.Dir(route) + "/.nfs.1"
+	aside := path.Dir(route) + "/.nfs.1"
 	if errno := filesystem.Rename(route, aside); errno != 0 {
 		t.Fatalf("rename: %v", errno)
 	}
