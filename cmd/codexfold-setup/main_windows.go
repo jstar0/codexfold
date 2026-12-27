@@ -34,8 +34,8 @@ const quietFlag = "--quiet"
 func main() {
 	runtime.LockOSThread() // the window belongs to the first thread
 	payload, _ := fs.Sub(embedded, "payload")
-	if len(os.Args) == 3 && os.Args[1] == setup.AdministratorFlag {
-		os.Exit(setup.Administrator(os.Args[2], payload))
+	if len(os.Args) == 4 && os.Args[1] == setup.AdministratorFlag {
+		os.Exit(setup.Administrator(os.Args[2], os.Args[3], payload))
 	}
 	desktop.Prepare()
 	quiet := len(os.Args) == 2 && os.Args[1] == quietFlag
@@ -46,8 +46,10 @@ func main() {
 	_, err := fs.Stat(payload, "codexfold.exe.gz")
 	removing := err != nil
 	if removing {
-		if moved, err := continueElsewhere(); err != nil || moved {
+		if code, moved, err := continueElsewhere(); err != nil {
 			exit(err)
+		} else if moved {
+			os.Exit(code)
 		}
 	}
 
@@ -56,7 +58,7 @@ func main() {
 	if err != nil {
 		exit(err)
 	}
-	s := &setup.Setup{Version: Version, Payload: payload, Words: setup.WordsFor(desktop.SystemLanguage().Tag), Log: log}
+	s := &setup.Setup{Version: Version, Payload: payload, Words: setup.WordsFor(desktop.SystemLanguage().Tag), Log: log, Silent: quiet}
 	if quiet {
 		s.UI, s.Log = silent{}, io.MultiWriter(log, os.Stdout)
 		if removing {
@@ -76,7 +78,7 @@ func main() {
 	}
 	_ = log.Close()
 	if removing {
-		removeThisCopy()
+		removeThisCopy(s.Moved)
 	}
 	exit(err)
 }
@@ -97,8 +99,7 @@ func converse(s *setup.Setup, removing bool, logPath string) error {
 		return setup.ErrStopped
 	}
 	work, failed := s.Install, "failedInstall"
-	done := setup.Page{Title: words.Text("installedTitle"), Text: words.Text("installedText"), Note: words.Text("winFspNote")}
-	var first setup.Page
+	var first, done setup.Page // after installing, the window of CodexFold goes on
 	switch {
 	case removing:
 		work, failed = s.Remove, "failedRemove"
@@ -107,7 +108,7 @@ func converse(s *setup.Setup, removing bool, logPath string) error {
 	case setup.InstalledVersion() != "":
 		failed = "failedUpdate"
 		first = setup.Page{Title: words.Text("updateTitle", s.Version), Text: words.Text("updateText"), Button: words.Text("update"), Note: words.Text("winFspNote")}
-		done.Title, done.Text = words.Text("updatedTitle"), words.Text("updatedText")
+		done = setup.Page{Title: words.Text("updatedTitle"), Text: words.Text("updatedText"), Note: words.Text("winFspNote")}
 	default:
 		programs, folded := setup.Places()
 		first = setup.Page{Title: words.Text("installTitle", s.Version), Text: words.Text("installText"), Button: words.Text("install"),
@@ -124,7 +125,9 @@ func converse(s *setup.Setup, removing bool, logPath string) error {
 		var problem setup.Problem
 		switch {
 		case err == nil:
-			s.UI.Ask(done)
+			if done.Title != "" {
+				s.UI.Ask(done)
+			}
 			return nil
 		case errors.Is(err, setup.ErrStopped):
 			continue // Nothing has changed, so the first page is still true.
@@ -162,35 +165,47 @@ func startedAsAdministrator() bool {
 }
 
 // continueElsewhere lets a copy do the work when this program is in the folder
-// that is about to go.
-func continueElsewhere() (bool, error) {
+// that is about to go. It waits for the copy, so that whoever started this one
+// knows when everything is done, and how it went.
+func continueElsewhere() (code int, moved bool, err error) {
 	program, err := os.Executable()
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	programs, _ := setup.Places()
 	if !strings.EqualFold(filepath.Dir(program), programs) {
-		return false, nil
+		return 0, false, nil
 	}
 	folder, err := os.MkdirTemp("", copyFolder)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	content, err := os.ReadFile(program)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	other := filepath.Join(folder, setup.RemoverProgram)
 	if err := os.WriteFile(other, content, 0o700); err != nil {
-		return false, err
+		return 0, false, err
 	}
-	return true, exec.Command(other, os.Args[1:]...).Start()
+	// Windows does not delete the folder a program works in.
+	if err := os.Chdir(filepath.Dir(folder)); err != nil {
+		return 0, false, err
+	}
+	command := exec.Command(other, os.Args[1:]...)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	err = command.Run()
+	if command.ProcessState == nil {
+		return 0, false, err
+	}
+	return command.ProcessState.ExitCode(), true, nil
 }
 
 const copyFolder = "codexfold-uninstall-"
 
-// removeThisCopy deletes the copy continueElsewhere made, once it has ended.
-func removeThisCopy() {
+// removeThisCopy deletes the copy continueElsewhere made, and the original that
+// was moved out of its folder, once both have ended.
+func removeThisCopy(moved string) {
 	program, err := os.Executable()
 	folder := filepath.Dir(program)
 	if err != nil || !strings.HasPrefix(filepath.Base(folder), copyFolder) {
@@ -200,9 +215,13 @@ func removeThisCopy() {
 	if err != nil {
 		return
 	}
+	also := ""
+	if moved != "" && !strings.EqualFold(filepath.Dir(moved), folder) {
+		also = ` & del /f /q "` + moved + `"`
+	}
 	command := exec.Command(filepath.Join(system, "cmd.exe"))
 	command.Dir = system
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW,
-		CmdLine: `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q "` + folder + `"`}
+		CmdLine: `cmd.exe /d /c ping -n 3 127.0.0.1 >nul & rmdir /s /q "` + folder + `"` + also}
 	_ = command.Start()
 }

@@ -13,11 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/service"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -31,7 +31,12 @@ const (
 	// RemoverProgram is this program again without the programs it installs.
 	RemoverProgram = "codexfold-uninstall.exe"
 	licenses       = "LICENSES.txt"
-	uninstallKey   = `Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold`
+)
+
+// Tests replace these.
+var (
+	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold`
+	mounted      = func(mount string) bool { return service.ProbeMount(mount) == nil }
 )
 
 // UI is how the setup talks to the person.
@@ -52,6 +57,9 @@ type Setup struct {
 	Words   Words
 	UI      UI
 	Log     io.Writer
+	Silent  bool // nobody is there to see a window
+	// Moved is a program that could not be deleted because it still runs.
+	Moved string
 
 	folder string
 	home   string
@@ -73,7 +81,7 @@ func (s *Setup) prepare() error {
 	if s.Log == nil {
 		s.Log = io.Discard
 	}
-	return nil
+	return nsroots.Load(s.home)
 }
 
 // Places returns where the programs and the folded copies go.
@@ -132,7 +140,9 @@ func InstalledVersion() string {
 	return version
 }
 
-// Install installs CodexFold, or brings what is installed to this version.
+// Install copies the programs and opens CodexFold, whose first window asks for
+// the rest and turns it on. One that is in use already is brought to this
+// version instead.
 func (s *Setup) Install(ctx context.Context) error {
 	release, err := s.alone()
 	if err != nil {
@@ -146,61 +156,70 @@ func (s *Setup) Install(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.codexClosed(); err != nil {
-		return err
+	inUse := s.linked()
+	if inUse {
+		if err := s.codexClosed(); err != nil {
+			return err
+		}
 	}
+	known := InstalledVersion() != ""
 	s.UI.Busy(s.Words.Text("busyWinFsp"))
 	if err := s.allowWinFsp(); err != nil {
 		return err
 	}
-	if program != "" && strings.EqualFold(filepath.Dir(program), s.folder) {
-		err = s.update(ctx, program)
+	if inUse && strings.EqualFold(filepath.Dir(program), s.folder) {
+		err = s.update(ctx)
 	} else {
-		err = s.install(ctx, program == "")
+		err = s.install(ctx, program != "", inUse)
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = s.register()
 	}
-	return s.register()
+	if err != nil && !known && !inUse {
+		// No session is touched yet, so only what was copied has to go.
+		err = errors.Join(err, s.removeInstalled(context.WithoutCancel(ctx)))
+	}
+	return err
 }
 
-func (s *Setup) install(ctx context.Context, fresh bool) (result error) {
+// install puts the programs into their folder. A service that somebody set up by
+// command goes on with them if its folders are in use, or ends if they are not.
+func (s *Setup) install(ctx context.Context, hasService, inUse bool) error {
 	s.UI.Busy(s.Words.Text("busyPrograms"))
-	_ = s.run(ctx, appProgram, "quit")
-	if fresh {
-		defer func() {
-			if result != nil {
-				// The person's folders are back before this returns, or it says so.
-				result = errors.Join(result, s.takeAway(context.WithoutCancel(ctx)))
-			}
-		}()
+	if exists(filepath.Join(s.folder, appProgram)) {
+		_ = s.run(ctx, appProgram, "quit")
+	}
+	if hasService && !inUse {
+		if err := s.endService(ctx); err != nil {
+			return err
+		}
 	}
 	for _, name := range []string{commandProgram, keeperProgram, appProgram, RemoverProgram, licenses} {
 		if err := s.unpack(name, filepath.Join(s.folder, name)); err != nil {
 			return err
 		}
 	}
-	s.UI.Busy(s.Words.Text("busyStart"))
-	if err := os.MkdirAll(s.home, 0o700); err != nil {
-		return err
+	if inUse {
+		s.UI.Busy(s.Words.Text("busyStart"))
+		if err := s.run(ctx, commandProgram, "fs", "service", "install", "--apply", "--canonical-namespace"); err != nil {
+			return err
+		}
 	}
-	if err := s.run(ctx, commandProgram, "fs", "service", "install", "--apply", "--canonical-namespace"); err != nil {
-		return err
-	}
-	if err := s.run(ctx, commandProgram, "fs", "namespace", "activate", "--apply"); err != nil {
-		return err
-	}
-	if fresh {
-		// It is no reason to undo everything: the log says it, and the window
-		// has the switch. Removing CodexFold puts back what was there.
-		_ = s.run(ctx, commandProgram, "codex-compression", "off")
+	return s.openApp(ctx)
+}
+
+// openApp adds the app to the Start menu and opens its window. A silent
+// installation only gets the tray icon.
+func (s *Setup) openApp(ctx context.Context) error {
+	if s.Silent {
+		return s.run(ctx, appProgram, "install", "--hidden")
 	}
 	return s.run(ctx, appProgram, "install")
 }
 
 // update leaves the service to the command that also puts the old programs back
 // if the new ones do not start.
-func (s *Setup) update(ctx context.Context, program string) error {
+func (s *Setup) update(ctx context.Context) error {
 	s.UI.Busy(s.Words.Text("busyUpdate"))
 	next := filepath.Join(s.folder, "update")
 	if err := os.RemoveAll(next); err != nil {
@@ -216,17 +235,13 @@ func (s *Setup) update(ctx context.Context, program string) error {
 	if err := s.runProgram(ctx, candidate, "fs", "service", "update-binary", candidate, "--apply"); err != nil {
 		return err
 	}
-	// One that was turned off by command comes back with its next setup.
-	if err := s.run(ctx, commandProgram, "fs", "namespace", "activate", "--apply"); err != nil {
-		return err
-	}
 	_ = s.run(ctx, appProgram, "quit")
 	for _, name := range []string{appProgram, RemoverProgram, licenses} {
 		if err := replaceProgram(filepath.Join(next, name), filepath.Join(s.folder, name)); err != nil {
 			return err
 		}
 	}
-	return s.run(ctx, appProgram, "install")
+	return s.openApp(ctx)
 }
 
 // replaceProgram waits for the old program to end.
@@ -256,21 +271,25 @@ func (s *Setup) Remove(ctx context.Context) error {
 	return s.takeAway(ctx)
 }
 
+// takeAway can be repeated after it failed or was cut off at any point.
 func (s *Setup) takeAway(ctx context.Context) error {
+	if err := s.nothingOnlyHere(); err != nil {
+		return err
+	}
 	s.UI.Busy(s.Words.Text("busyRestore"))
-	if s.active() {
-		// Only the running service can write a session back.
-		if mount := filepath.Join(s.home, "fold-fs"); service.ProbeMount(mount) != nil {
-			definition, err := definitionPath()
-			if err == nil {
-				err = service.WindowsAdapter{}.Start(ctx, definition, mount)
-			}
-			if err != nil {
-				return err
-			}
+	if s.linked() || s.interrupted() {
+		// Turning on or off may have been cut off with some folders moved.
+		if err := s.run(ctx, commandProgram, "fs", "namespace", "recover", "--apply"); err != nil {
+			return err
 		}
-		if err := s.run(ctx, commandProgram, "fs", "restore-all", "--apply"); err != nil {
-			return errors.Join(err, s.run(ctx, commandProgram, "fs", "restore-all", "--cancel"))
+	}
+	folded, err := s.folded()
+	if err != nil {
+		return err
+	}
+	if s.linked() || len(folded) != 0 {
+		if err := s.restore(ctx); err != nil {
+			return err
 		}
 	}
 	s.UI.Busy(s.Words.Text("busyRemove"))
@@ -278,84 +297,118 @@ func (s *Setup) takeAway(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	installed := exists(definition)
-	if installed {
+	if exists(definition) {
 		if err := s.run(ctx, commandProgram, "fs", "service", "stop", "--apply"); err != nil {
 			return err
 		}
 	}
-	if s.active() {
+	if s.linked() {
 		if err := s.run(ctx, commandProgram, "fs", "namespace", "deactivate", "--apply", "--keep-winfsp-setting"); err != nil {
-			return err
+			return errors.Join(err, s.serveAgain(ctx, definition))
 		}
 	}
-	// From here on Codex has its ordinary folders, and what fails is only left over.
+	// From here on Codex has its ordinary folders. The app reads what is in the
+	// store. The store goes next: should it have to stay, so do the programs
+	// that can read it, and the list of apps still has CodexFold to try again.
+	if exists(filepath.Join(s.folder, appProgram)) {
+		_ = s.run(ctx, appProgram, "quit")
+	}
+	if err := s.removeStore(); err != nil {
+		return err
+	}
 	var left error
-	if installed {
+	if exists(definition) {
 		left = errors.Join(left, service.RemoveWindowsService(definition))
 	}
+	return errors.Join(left, s.removeInstalled(ctx))
+}
+
+// removeInstalled takes away everything that no session needs.
+func (s *Setup) removeInstalled(ctx context.Context) error {
+	var left error
 	if exists(filepath.Join(s.folder, appProgram)) {
-		left = errors.Join(left, s.run(ctx, appProgram, "remove"))
+		left = s.run(ctx, appProgram, "remove")
 	}
-	left = errors.Join(left, s.removeStore())
-	if err := s.restoreWinFsp(); err != nil {
-		left = errors.Join(left, err)
-	}
+	left = errors.Join(left, s.restoreWinFsp())
 	if err := registry.DeleteKey(registry.CURRENT_USER, uninstallKey); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		left = errors.Join(left, err)
 	}
 	return errors.Join(left, s.removePrograms())
 }
 
-// active reports whether the session folders of Codex lead into the mount.
-func (s *Setup) active() bool {
-	target, err := os.Readlink(filepath.Join(s.home, "sessions"))
-	return err == nil && strings.EqualFold(filepath.Clean(target), filepath.Join(s.home, "fold-fs", "sessions"))
-}
-
-// removeStore deletes the folded copies. It runs only after every file is back,
-// and keeps files that were never folded, should any be left there.
-func (s *Setup) removeStore() error {
-	if s.active() {
-		return errors.New("the session folders still lead into CodexFold")
-	}
-	native := filepath.Join(s.home, "fold-native")
-	left := ""
-	var folders []string
-	err := filepath.WalkDir(native, func(path string, entry fs.DirEntry, err error) error {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+// restore writes every session back. Only the running service can do that.
+func (s *Setup) restore(ctx context.Context) error {
+	if mount := filepath.Join(s.home, "fold-fs"); !mounted(mount) {
+		definition, err := definitionPath()
+		if err == nil {
+			err = service.WindowsAdapter{}.Start(ctx, definition, mount)
 		}
-		if err == nil && !entry.IsDir() {
-			left = path
-			return fs.SkipAll
-		}
-		folders = append(folders, path)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if left != "" {
-		return fmt.Errorf("%s still holds a session, so it and fold-store stay", left)
-	}
-	// Only empty folders go, so a file that arrives now stays too.
-	for _, folder := range slices.Backward(folders) {
-		if err := os.Remove(folder); err != nil {
+		if err != nil {
 			return err
 		}
 	}
-	return os.RemoveAll(filepath.Join(s.home, "fold-store"))
+	err := s.run(ctx, commandProgram, "fs", "restore-all", "--apply")
+	if err == nil {
+		// That takes a while, long enough to open Codex again. It would lose
+		// its sessions with the service.
+		err = s.codexClosed()
+	}
+	if err != nil {
+		return errors.Join(err, s.run(context.WithoutCancel(ctx), commandProgram, "fs", "restore-all", "--cancel"))
+	}
+	return nil
 }
 
-// removePrograms deletes the programs. One that is just ending is waited for.
+// serveAgain starts the service again if Codex still needs it.
+func (s *Setup) serveAgain(ctx context.Context, definition string) error {
+	if !s.linked() {
+		return nil
+	}
+	return errors.Join(service.WindowsAdapter{}.Start(ctx, definition, filepath.Join(s.home, "fold-fs")),
+		s.run(ctx, commandProgram, "fs", "restore-all", "--cancel"))
+}
+
+// endService takes away a service that no session folder leads to.
+func (s *Setup) endService(ctx context.Context) error {
+	definition, err := definitionPath()
+	if err != nil {
+		return err
+	}
+	return errors.Join(service.WindowsAdapter{}.Stop(ctx, definition), service.RemoveWindowsService(definition))
+}
+
+// removePrograms deletes the programs. One that is just ending is waited for. The
+// uninstaller waits for this copy of itself and so still runs: Windows does not
+// delete it, but lets it be moved out of the way.
 func (s *Setup) removePrograms() error {
+	remover := filepath.Join(s.folder, RemoverProgram)
+	if err := os.Remove(remover); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if s.Moved, err = moveAside(remover); err != nil {
+			return err
+		}
+	}
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 		err := os.RemoveAll(s.folder)
 		if err == nil || time.Now().After(deadline) {
 			return err
 		}
 	}
+}
+
+// moveAside puts a program that runs next to this one, where it is deleted with
+// it, or next to its folder if that is on another drive.
+func moveAside(program string) (string, error) {
+	const name = "codexfold-uninstall-old.exe"
+	own, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	moved := filepath.Join(filepath.Dir(own), name)
+	if os.Rename(program, moved) == nil {
+		return moved, nil
+	}
+	moved = filepath.Join(filepath.Dir(filepath.Dir(program)), name)
+	return moved, os.Rename(program, moved)
 }
 
 // register puts CodexFold in the list of installed apps, where it is removed.
