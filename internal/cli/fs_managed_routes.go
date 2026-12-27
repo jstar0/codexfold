@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +15,7 @@ import (
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -153,6 +155,23 @@ func managedObjectGone(store, id string, hidden, registered bool) bool {
 
 func homeRolloutPath(home, route string) string {
 	return filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(route, "/")))
+}
+
+// lstatRollouts describes the files below home as Codex sees them. The service
+// must not go through its own mount for that; see mountid.Own.
+func lstatRollouts(home string) func(string) (os.FileInfo, error) {
+	lookups := make(map[string]func(string) (fs.FileInfo, error))
+	return func(rollout string) (os.FileInfo, error) {
+		relative, err := filepath.Rel(home, rollout)
+		if err != nil {
+			return nil, err
+		}
+		top, below, _ := strings.Cut(relative, string(filepath.Separator))
+		if lookups[top] == nil {
+			lookups[top] = mountid.Lookup(filepath.Join(home, top))
+		}
+		return lookups[top](below)
+	}
 }
 
 // managedRouteSessions describes managed sessions in the shape the recovery and

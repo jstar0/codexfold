@@ -14,12 +14,14 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -690,4 +692,58 @@ func digest(content []byte, err error) (any, error) {
 		return nil, err
 	}
 	return fmt.Sprintf("%d bytes %x", len(content), sha256.Sum256(content)), nil
+}
+
+// The service never goes through its own mount; see mountid.Own.
+func TestMountAnswersItsOwnProcessWithoutTheKernel(t *testing.T) {
+	requireRealFuse3(t)
+	root := t.TempDir()
+	mount, native := filepath.Join(root, "mount"), filepath.Join(root, "native")
+	for _, directory := range []string{mount, filepath.Join(native, "sessions")} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(native, "sessions", "a.jsonl"), "content\n")
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	var asked atomic.Int64
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- Mount(ctx, HostOptions{
+			MountPoint: mount, Filesystem: filesystem, Foreground: true,
+			OperationRecorder: func(string) { asked.Add(1) }, Ready: func() { close(ready) },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	before := asked.Load()
+	identity, err := mountid.Read(mount)
+	if err := errors.Join(err, mountid.Validate(identity)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := mountid.Lookup(filepath.Join(mount, "sessions"))("a.jsonl")
+	if err != nil || info.Size() != 8 || !info.Mode().IsRegular() {
+		t.Fatal(info, err)
+	}
+	if now := asked.Load(); now != before {
+		t.Fatalf("the kernel asked %d times", now-before)
+	}
+	// The answers are the ones others get.
+	seen, err := os.Lstat(filepath.Join(mount, "sessions", "a.jsonl"))
+	if err != nil || seen.Size() != info.Size() || !seen.ModTime().Equal(info.ModTime()) || seen.Mode() != info.Mode() {
+		t.Fatal(seen, info, err)
+	}
+	if asked.Load() == before {
+		t.Fatal("nothing counts what the kernel asks")
+	}
+	cancel()
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
 }

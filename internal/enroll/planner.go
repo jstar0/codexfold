@@ -81,6 +81,8 @@ type Input struct {
 	// fit, so a nearly full disk can still take sessions whose content the
 	// store mostly holds already.
 	Price func(context.Context, codex.Session, os.FileInfo) (int64, error)
+	// Lstat describes a rollout. Without it, os.Lstat does.
+	Lstat func(string) (os.FileInfo, error)
 }
 
 type Decision struct {
@@ -110,6 +112,10 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 	}
 	if input.Policy.BatchSize <= 0 {
 		input.Policy.BatchSize = 1
+	}
+	lstat := input.Lstat
+	if lstat == nil {
+		lstat = os.Lstat
 	}
 	if input.Previous == nil {
 		input.Previous = make(Observations)
@@ -168,7 +174,7 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 			plan.Decisions = append(plan.Decisions, decision)
 			continue
 		}
-		info, err := os.Lstat(session.RolloutPath)
+		info, err := lstat(session.RolloutPath)
 		if err != nil || !info.Mode().IsRegular() {
 			decision.Reasons = append(decision.Reasons, ReasonInvalidPath)
 			plan.Decisions = append(plan.Decisions, decision)

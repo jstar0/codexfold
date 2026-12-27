@@ -16,6 +16,8 @@ type ApplyOptions struct {
 type RevalidateOptions struct {
 	Limit     int
 	IsManaged func(context.Context, string) (bool, error)
+	// Lstat describes a rollout. Without it, os.Lstat does.
+	Lstat func(string) (os.FileInfo, error)
 }
 
 type ApplyResult struct {
@@ -51,6 +53,10 @@ func Revalidate(ctx context.Context, plan Plan, options RevalidateOptions) ([]De
 	if options.IsManaged == nil {
 		return nil, ApplyResult{}, errors.New("enrollment managed-state callback is required")
 	}
+	lstat := options.Lstat
+	if lstat == nil {
+		lstat = os.Lstat
+	}
 	limit := options.Limit
 	if limit <= 0 || limit > len(plan.Selected) {
 		limit = len(plan.Selected)
@@ -69,7 +75,7 @@ func Revalidate(ctx context.Context, plan Plan, options RevalidateOptions) ([]De
 			result.SkippedManaged++
 			continue
 		}
-		info, err := os.Lstat(decision.RolloutPath)
+		info, err := lstat(decision.RolloutPath)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != decision.Fingerprint.Size || info.ModTime().UnixNano() != decision.Fingerprint.ModTimeUnixNano {
 			result.SkippedChanged++
 			continue

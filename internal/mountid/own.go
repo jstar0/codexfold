@@ -10,11 +10,11 @@ import (
 
 // Own is the mount this process serves itself.
 //
-// A process on Windows that reads through its own mount cannot end while such a
-// read waits for an answer: the thread waits for the mount, and the mount lasts
-// until the thread is gone. Everything that lists the volumes of the computer
-// then hangs too. Read and Lookup therefore ask the filesystem directly. Only
-// the Windows mount calls Serve; elsewhere they are ordinary file operations.
+// A process that is killed while it reads through its own mount cannot end: the
+// thread waits for the mount to answer, and the mount lasts until the thread is
+// gone. Everybody who uses the mount then hangs too, and no new service starts.
+// Read and Lookup therefore ask the filesystem directly. The mounts of Linux and
+// Windows call Serve; elsewhere they are ordinary file operations.
 type Own struct {
 	MountPoint string
 	// Identity returns what a read of Path in the mount returns.

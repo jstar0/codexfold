@@ -6,14 +6,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
-	"golang.org/x/sys/unix"
 
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/mountid"
@@ -51,6 +52,27 @@ func mountHost(ctx context.Context, options HostOptions) error {
 	if statRoot == "" {
 		statRoot = filepath.Dir(options.MountPoint)
 	}
+
+	var ready atomic.Bool
+	end, err := mountid.Serve(mountid.Own{
+		MountPoint: options.MountPoint,
+		Identity: func() ([]byte, error) {
+			if !ready.Load() {
+				return nil, os.ErrNotExist
+			}
+			return []byte(identity), nil
+		},
+		Lstat: func(relative string) (os.FileInfo, error) {
+			if !ready.Load() {
+				return nil, os.ErrNotExist
+			}
+			return ownLstat(options.Filesystem, path.Join("/", relative))
+		},
+	})
+	if err != nil {
+		return err
+	}
+	defer end()
 
 	// The folder under the mount is read-only whenever nothing is mounted, so
 	// that Codex gets an error instead of writing where no one will look. Only
@@ -108,6 +130,7 @@ func mountHost(ctx context.Context, options HostOptions) error {
 		Mode: 0o400, Nlink: 1, Owner: fuse.Owner{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())},
 	}}
 	root.AddChild(mountid.Path, root.NewPersistentInode(ctx, health, fs.StableAttr{Ino: 3}), true)
+	ready.Store(true)
 	if options.Ready != nil {
 		options.Ready()
 	}
@@ -122,8 +145,7 @@ func mountHost(ctx context.Context, options HostOptions) error {
 // detach takes the mount away at once, also while programs have files open in
 // it, and then gives them a moment to finish.
 func detach(mountPoint string, ended <-chan struct{}) error {
-	var root unix.Stat_t
-	statErr := unix.Lstat(mountPoint, &root)
+	mount, _ := findMount(mountPoint)
 	if err := unmount(mountPoint); err != nil {
 		return err
 	}
@@ -134,9 +156,8 @@ func detach(mountPoint string, ended <-chan struct{}) error {
 	}
 	// Someone still has a file open. The kernel now answers for us, as it
 	// would if this process ended.
-	if statErr == nil {
-		abort := fmt.Sprintf("/sys/fs/fuse/connections/%d/abort", unix.Minor(root.Dev))
-		if os.WriteFile(abort, []byte("1"), 0) == nil {
+	if _, connection, known := strings.Cut(mount.device, ":"); known {
+		if os.WriteFile("/sys/fs/fuse/connections/"+connection+"/abort", []byte("1"), 0) == nil {
 			<-ended
 		}
 	}
@@ -168,12 +189,12 @@ func unmount(mountPoint string) error {
 // right: an empty folder would look like deleted sessions.
 func recoverStaleMount(mountPoint string) error {
 	for {
-		filesystem, source, mounted := findMount(mountPoint)
+		mount, mounted := findMount(mountPoint)
 		if !mounted {
 			return nil
 		}
-		if !strings.HasPrefix(filesystem, "fuse") || !strings.Contains(strings.ToLower(source), "codexfold") {
-			return fmt.Errorf("mount point is already used by %s source %s", filesystem, source)
+		if !strings.HasPrefix(mount.filesystem, "fuse") || !strings.Contains(strings.ToLower(mount.source), "codexfold") {
+			return fmt.Errorf("mount point is already used by %s source %s", mount.filesystem, mount.source)
 		}
 		_, err := os.ReadFile(filepath.Join(mountPoint, mountid.Path))
 		if err == nil {
@@ -188,20 +209,22 @@ func recoverStaleMount(mountPoint string) error {
 	}
 }
 
-func findMount(mountPoint string) (filesystem, source string, mounted bool) {
+type mountEntry struct{ device, filesystem, source string }
+
+func findMount(mountPoint string) (mount mountEntry, mounted bool) {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
-		return "", "", false
+		return mount, false
 	}
 	want := filepath.Clean(mountPoint)
 	for line := range strings.Lines(string(data)) {
 		place, device, _ := strings.Cut(line, " - ")
 		fields, about := strings.Fields(place), strings.Fields(device)
 		if len(fields) >= 5 && len(about) >= 2 && filepath.Clean(unescapeMountField(fields[4])) == want {
-			filesystem, source, mounted = about[0], unescapeMountField(about[1]), true // the last one is on top
+			mount, mounted = mountEntry{fields[2], about[0], unescapeMountField(about[1])}, true // the last one is on top
 		}
 	}
-	return filesystem, source, mounted
+	return mount, mounted
 }
 
 func unescapeMountField(value string) string {

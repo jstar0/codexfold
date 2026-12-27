@@ -477,6 +477,6 @@ func waitForRealFuse3ProcessMount(t *testing.T, mountPoint string, done <-chan e
 }
 
 func isMounted(mountPoint string) bool {
-	_, _, mounted := findMount(mountPoint)
+	_, mounted := findMount(mountPoint)
 	return mounted
 }
