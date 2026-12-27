@@ -31,13 +31,13 @@ class Mac(Crash):
         print("activate", done.returncode, (done.stdout + done.stderr)[-600:], flush=True)
         print(sorted(os.listdir(h)), os.path.realpath(h / "sessions"))
         if done.returncode: sys.exit(1)
+        if MODE == "look": control(h); watch_calls(self.service.pid)
         time.sleep(20); print("folded", home.folded(), flush=True)
 
     def serve(self):
         while self.up:
             self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
             self.started = time.time()
-            if MODE == "look": watch_calls(self.service.pid)
             self.service.wait()
             time.sleep(12 if MODE == "aimed" and self.up else 0.3)
 
@@ -144,20 +144,48 @@ class Mac(Crash):
 MODE = sys.argv[5]
 KILL = MODE in ("kill", "aimed")
 
+def record(pid, name):
+    """Keeps the file calls of one process that lead into the mount, a few others, and the number of all. There are millions."""
+    program = ('{n++} n>2000 && n<2012 {print > "NAME.others"; fflush("NAME.others")} '
+               r'/\/fold-fs|\/codex\/(archived_)?sessions\// {print; fflush()} END {print n > "NAME.count"}').replace("NAME", name)
+    with open(name + ".inside", "wb") as out:
+        tool = subprocess.Popen(["sudo", "fs_usage", "-w", "-f", "filesys", str(pid)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.Popen(["awk", program], stdin=tool.stdout, stdout=out)
+        tool.stdout.close()
+
+def recorded(name):
+    read = lambda end: Path(name + end).read_text(errors="replace").splitlines() if Path(name + end).exists() else []
+    for sign in ("INT", "TERM", "KILL"):
+        subprocess.run(["sudo", "pkill", f"-{sign}", "-x", "fs_usage"], timeout=30)
+        for _ in range(30):
+            if read(".count"): break
+            time.sleep(0.2)
+        if read(".count"): break
+    return (read(".count") or ["NOT ENDED"])[0], read(".inside"), read(".others")
+
+def control(folder):
+    """Does the recorder see what it is meant to see? This process does it on purpose, and stands for the service."""
+    record(os.getpid(), "control"); time.sleep(3)
+    for n in range(5):
+        for path in (folder / "sessions" / f"control-{n}", folder / "fold-fs/archived_sessions" / f"control-{n}"):
+            try: os.lstat(path)
+            except FileNotFoundError: pass
+    time.sleep(3)
+    total, inside, _ = recorded("control")
+    print(f"RESULT control: {sum('control-' in l for l in inside)} of 10 calls into the mount seen, {total} calls in all", flush=True)
+    for l in inside[:3]: print("   ", l[:200])
+
 def watch_calls(pid):
     """look: every file call of the service itself, to see whether it goes into its own mount."""
     import atexit, collections
-    # Millions of calls: keep only what matters, a few others and the number.
-    subprocess.Popen(f"sudo fs_usage -w -f filesys {pid} 2>&1 | awk '{{n++}} n>2000 && n<2012 {{print > \"others.txt\"}} /\\/fold-fs|\\/codex\\/(archived_)?sessions\\// {{print}} END {{print n > \"count.txt\"}}' > usage.txt", shell=True)
+    record(pid, "service")
     def report():
-        subprocess.run(["sudo", "pkill", "-INT", "fs_usage"], timeout=30); time.sleep(5)
-        inside = Path("usage.txt").read_text(errors="replace").splitlines()
-        read = lambda name: Path(name).read_text(errors="replace").splitlines() if Path(name).exists() else ["?"]
+        total, inside, others = recorded("service")
+        print(f"RESULT look: {total} file calls of the service, {len(inside)} into its own mount", flush=True)
         kinds = collections.Counter((l.split()[1], re.sub(r"[0-9a-f]{6,}|\d+", "#", " ".join(w for w in l.split() if "/" in w))[-110:]) for l in inside if len(l.split()) > 1)
-        print(f"RESULT look: {read("count.txt")[0]} file calls of the service, {len(inside)} into its own mount", flush=True)
         for (call, path), count in kinds.most_common(40): print(f"  {count:6} {call:16} {path}", flush=True)
         print("  for example", *inside[:12], sep="\n    ", flush=True)
-        print("  others, for example", *read("others.txt"), sep="\n    ", flush=True)
+        print("  others, for example", *others[:4], sep="\n    ", flush=True)
     atexit.register(report)
 
 # "aimed" kills the service within milliseconds of a change being asked for, and
