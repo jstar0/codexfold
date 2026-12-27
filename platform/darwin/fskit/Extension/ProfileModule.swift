@@ -1196,23 +1196,18 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         let itemPath = try path(of: name, in: directory)
         var createdType: FSItem.ItemType?
         do {
-            var entry: WireEntry
             switch type {
             case .file:
-                let created = try client.create(itemPath, flags: O_RDWR)
-                try client.handleOperation(.release, handle: created.1, connection: created.0)
-                created.0.close()
+                try client.create(itemPath)
                 createdType = .file
-                entry = created.2
             case .directory:
                 try client.mkdir(itemPath, mode: newAttributes.isValid(.mode) ? newAttributes.mode : 0o700)
                 createdType = .directory
-                entry = try getattr(itemPath)
             default:
                 throw POSIXError(.ENOTSUP)
             }
             try applyAttributes(newAttributes, path: itemPath, type: type)
-            entry = try getattr(itemPath)
+            let entry = try getattr(itemPath)
             let item = item(for: entry)
             return (item, entry, try refresh(directory))
         } catch {
@@ -1228,7 +1223,8 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
 
     private func refresh(_ directory: FSItem) throws -> WireEntry {
         guard let directory = directory as? CodexFoldItem else { throw POSIXError(.EINVAL) }
-        let entry = try getattr(directory.entry.path)
+        // What was changed in the folder is done, whether or not this answers.
+        guard let entry = try? getattr(directory.entry.path) else { return directory.entry }
         directory.update(entry)
         return entry
     }
@@ -1254,7 +1250,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
         known.add(item, at: destinationPath)
-        let renamedEntry = try getattr(destinationPath)
+        let renamedEntry = (try? getattr(destinationPath)) ?? item.entry
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
         let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
