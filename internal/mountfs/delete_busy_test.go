@@ -5,9 +5,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 
+	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -180,5 +182,64 @@ func TestCreatingAFileWithADeletedNameNeverFails(t *testing.T) {
 	}
 	if _, errno := filesystem.Getattr(name); errno != 0 {
 		t.Fatal(errno)
+	}
+}
+
+// CodexFold is killed at any moment while the last changes of a replaced file are
+// saved. Nobody opens that file again, and still it can be deleted.
+func TestAReplacedFileIsDeletedAfterACrashAtAnyMoment(t *testing.T) {
+	filesystem, store, native, route, source := namespaceFixture(t)
+	writer, errno := filesystem.Open(route, os.O_RDWR)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	if _, errno := filesystem.Write(writer, []byte("before\n"), int64(len(source))); errno != 0 {
+		t.Fatal(errno)
+	}
+	replacement := path.Dir(route) + "/.new"
+	namespaceWriteTemporary(t, filesystem, replacement, []byte("new\n"))
+	if errno := filesystem.Rename(replacement, route); errno != 0 {
+		t.Fatal(errno)
+	}
+
+	var moments []string
+	aside := t.TempDir()
+	stop := dirsync.Watch(func() {
+		moment := filepath.Join(aside, strconv.Itoa(len(moments)))
+		if err := os.CopyFS(moment, os.DirFS(store)); err != nil {
+			t.Error(err)
+		}
+		moments = append(moments, moment)
+	})
+	_, first := filesystem.Write(writer, []byte("X"), 3)
+	_, second := filesystem.Write(writer, []byte("after\n"), int64(len(source))+7)
+	third := filesystem.Release(writer)
+	stop()
+	if first != 0 || second != 0 || third != 0 || len(moments) < 5 {
+		t.Fatalf("%v %v %v, %d moments", first, second, third, len(moments))
+	}
+	if err := filesystem.CloseSessions(); err != nil {
+		t.Fatal(err)
+	}
+
+	for number, moment := range moments {
+		if err := errors.Join(os.RemoveAll(store), os.CopyFS(store, os.DirFS(moment))); err != nil {
+			t.Fatal(err)
+		}
+		restarted := NewCanonical()
+		restarted.SetNativeRoot(native)
+		if err := restarted.SetManagedStore(store); err != nil {
+			t.Fatal(err)
+		}
+		if err := restarted.RetireReplacedFiles(t.Context()); err != nil {
+			t.Errorf("moment %d of %d: %v", number+1, len(moments), err)
+			continue
+		}
+		if _, err := vfs.LoadSessionDeletion(store, "user-thread"); err != nil {
+			t.Errorf("moment %d of %d: %v", number+1, len(moments), err)
+		}
+		if got := namespaceRead(t, restarted, route); string(got) != "new\n" {
+			t.Errorf("moment %d of %d: the new file reads %q", number+1, len(moments), got)
+		}
 	}
 }

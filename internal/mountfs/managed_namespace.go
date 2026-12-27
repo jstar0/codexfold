@@ -1237,49 +1237,66 @@ func (f *Filesystem) RetireReplacedFiles(ctx context.Context) error {
 	if err := f.syncNamespaceDirectoryLocked(); err != nil {
 		return fmt.Errorf("namespace is not durable yet; replaced files wait: %w", err)
 	}
+	var failed []error
 	for id, entry := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		state, err := vfs.InspectSessionState(filepath.Join(store, "fs", "sessions", id, "state.json"))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		guard, acquired, err := vfs.TryAcquireWriterLeaseGuard(store, id)
-		if err != nil {
-			return err
-		}
-		if !acquired {
-			continue
-		}
-		route := entry.hiddenRoute()
-		if !entry.Removed {
-			// It was replaced, and its name lives on. This deletion must not
-			// claim it: it would hide the next ordinary file there.
-			route = path.Join(path.Dir(route), ".codexfold-"+id)
-		}
-		_, err = vfs.PublishSessionDeletion(store, state, route)
-		guard.Close()
-		if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		f.mu.Lock()
-		f.deletedManagedSessions[id] = struct{}{}
-		owner := f.owners[id]
-		delete(f.sessions, id)
-		delete(f.owners, id)
-		f.mu.Unlock()
-		if err := owner.retire(); err != nil {
-			return err
+		if err := f.retireReplacedFile(ctx, store, id, entry); err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
+}
+
+func (f *Filesystem) retireReplacedFile(ctx context.Context, store, id string, entry managedName) error {
+	statePath := filepath.Join(store, "fs", "sessions", id, "state.json")
+	if _, err := os.Lstat(statePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	guard, acquired, err := vfs.TryAcquireWriterLeaseGuard(store, id)
+	if err != nil || !acquired {
+		return err
+	}
+	defer guard.Close()
+	f.mu.RLock()
+	_, opened := f.sessions[id]
+	f.mu.RUnlock()
+	inspect := vfs.InspectSessionState
+	if !opened {
+		// After a restart nobody opens this file again. So what a crash cut off
+		// in it is finished here, or its deletion would be refused every time.
+		inspect = func(path string) (vfs.SessionState, error) {
+			return vfs.RecoverSessionJournalWithWriterLease(ctx, path)
+		}
+	}
+	state, err := inspect(statePath)
+	if err == nil {
+		_, err = vfs.PublishSessionDeletion(store, state, deletionRoute(id, entry))
+	}
+	if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, vfs.ErrSessionDeletionBusy) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.deletedManagedSessions[id] = struct{}{}
+	owner := f.owners[id]
+	delete(f.sessions, id)
+	delete(f.owners, id)
+	f.mu.Unlock()
+	return owner.retire()
+}
+
+func deletionRoute(id string, entry managedName) string {
+	route := entry.hiddenRoute()
+	if entry.Removed {
+		return route
+	}
+	// It was replaced, and its name lives on. This deletion must not claim it:
+	// it would hide the next ordinary file there.
+	return path.Join(path.Dir(route), ".codexfold-"+id)
 }
 
 func (r *namespaceObjectReader) ReadAt(ctx context.Context, ref fold.ObjectRef, dest []byte, offset int64) (int, error) {

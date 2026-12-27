@@ -85,6 +85,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Deleting a folded file at the very moment CodexFold updates its own note about
   that file works. Before, the program got an input/output error, about once in
   600,000 changes in a test, and the file stayed.
+- Turning CodexFold off works again after it was killed at the very moment the last
+  changes of a replaced file were saved. Such a file also no longer keeps the other
+  replaced files from being cleared away.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
