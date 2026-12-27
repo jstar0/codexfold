@@ -43,6 +43,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Folding a file takes the same time however much is already folded.
 - Removing many originals after a large round of folding keeps less than one core
   busy instead of 4 to 5, and takes a little longer.
+- On macOS, a new, renamed or deleted file makes the service look at the folder it
+  is in, and no longer at every session. With 7,800 sessions that takes 0.6 instead
+  of 60 milliseconds of processor time each time.
 - Before anything has been folded, the App says when folding begins instead of
   showing that 0 KB were saved.
 - `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
