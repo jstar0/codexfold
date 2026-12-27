@@ -357,7 +357,26 @@ func TestNativeFSKitMountedOpenUnlink(t *testing.T) {
 	}
 }
 
+// macOS26 reports a system that cannot be asked to look at a file again. A
+// change made in the native folder, behind the mount, may stay unseen there.
+func macOS26(t *testing.T) bool {
+	t.Helper()
+	version, err := unix.Sysctl("kern.osproductversion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.HasPrefix(version, "26.")
+}
+
+func skipOnMacOS26(t *testing.T) {
+	t.Helper()
+	if macOS26(t) {
+		t.Skip("macOS 26 cannot be told that a file changed behind the mount")
+	}
+}
+
 func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
+	skipOnMacOS26(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -411,6 +430,7 @@ func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
 }
 
 func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
+	skipOnMacOS26(t)
 	root := nativeFSKitMountedTestRoot(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -463,6 +483,7 @@ func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
 }
 
 func TestNativeFSKitMountedExternalDirectoryNamespaceRefresh(t *testing.T) {
+	skipOnMacOS26(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -540,7 +561,9 @@ func TestNativeFSKitMountedPerformance(t *testing.T) {
 	nativePath := filepath.Join(nativeRoot, relativeRoot, "performance.bin")
 	const sourceBytes = int64(256 << 20)
 	versionBefore, observeVersion := nativeFSKitMountedNamespaceVersion(t)
-	if err := writePerformanceFixture(nativePath, sourceBytes); err != nil {
+	// It appears in one piece, so that nobody can look at half of it.
+	complete := filepath.Join(nativeRoot, "performance.bin")
+	if err := errors.Join(writePerformanceFixture(complete, sourceBytes), os.Rename(complete, nativePath)); err != nil {
 		t.Fatal(err)
 	}
 	nativeInfo, err := os.Stat(nativePath)
@@ -755,25 +778,27 @@ func TestNativeFSKitMountedReadAheadCoherency(t *testing.T) {
 		t.Fatalf("post-truncate read n=%d err=%v", n, err)
 	}
 
-	externalOffset := int64(64<<10 + len(prefix) + 32)
-	externalReplacement := bytes.Repeat([]byte{'X'}, 256)
-	native, err := os.OpenFile(nativePath, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
+	if !macOS26(t) {
+		externalOffset := int64(64<<10 + len(prefix) + 32)
+		externalReplacement := bytes.Repeat([]byte{'X'}, 256)
+		native, err := os.OpenFile(nativePath, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := native.WriteAt(externalReplacement, externalOffset); err != nil {
+			native.Close()
+			t.Fatalf("native overwrite: %v", err)
+		}
+		if err := native.Sync(); err != nil {
+			native.Close()
+			t.Fatalf("native overwrite sync: %v", err)
+		}
+		if err := native.Close(); err != nil {
+			t.Fatal(err)
+		}
+		copy(truncated[externalOffset:], externalReplacement)
+		waitForOpenFileRange(t, reader, truncated, externalOffset, len(externalReplacement), 3*time.Second)
 	}
-	if _, err := native.WriteAt(externalReplacement, externalOffset); err != nil {
-		native.Close()
-		t.Fatalf("native overwrite: %v", err)
-	}
-	if err := native.Sync(); err != nil {
-		native.Close()
-		t.Fatalf("native overwrite sync: %v", err)
-	}
-	if err := native.Close(); err != nil {
-		t.Fatal(err)
-	}
-	copy(truncated[externalOffset:], externalReplacement)
-	waitForOpenFileRange(t, reader, truncated, externalOffset, len(externalReplacement), 3*time.Second)
 
 	renamedPath := filepath.Join(root, "read-ahead-renamed.jsonl")
 	if err := os.Rename(mountedPath, renamedPath); err != nil {
