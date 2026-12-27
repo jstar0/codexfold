@@ -26,6 +26,7 @@ const (
 	nativeFSKitMountEnv                = "CODEXFOLD_NATIVE_FSKIT_MOUNT"
 	nativeFSKitNativeRootEnv           = "CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT"
 	nativeFSKitResourceEnv             = "CODEXFOLD_NATIVE_FSKIT_RESOURCE"
+	nativeFSKitUnsignedEnv             = "CODEXFOLD_NATIVE_FSKIT_UNSIGNED"
 	nativeFSKitVirtualFileEnv          = "CODEXFOLD_NATIVE_FSKIT_VIRTUAL_FILE"
 	nativeFSKitVirtualReferenceFileEnv = "CODEXFOLD_NATIVE_FSKIT_VIRTUAL_REFERENCE_FILE"
 )
@@ -357,26 +358,27 @@ func TestNativeFSKitMountedOpenUnlink(t *testing.T) {
 	}
 }
 
-// macOS26 reports a system that cannot be asked to look at a file again. A
-// change made in the native folder, behind the mount, may stay unseen there.
-func macOS26(t *testing.T) bool {
+// canDropKernelCaches reports whether the App can tell the system that a file
+// changed in the native folder, behind the mount. macOS 26 has no way to do so,
+// and macOS 27 refuses it to an App without the signature of a paid developer.
+func canDropKernelCaches(t *testing.T) bool {
 	t.Helper()
 	version, err := unix.Sysctl("kern.osproductversion")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.HasPrefix(version, "26.")
+	return !strings.HasPrefix(version, "26.") && os.Getenv(nativeFSKitUnsignedEnv) == ""
 }
 
-func skipOnMacOS26(t *testing.T) {
+func skipUnlessKernelCachesDrop(t *testing.T) {
 	t.Helper()
-	if macOS26(t) {
-		t.Skip("macOS 26 cannot be told that a file changed behind the mount")
+	if !canDropKernelCaches(t) {
+		t.Skip("the App cannot tell this system that a file changed behind the mount")
 	}
 }
 
 func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
-	skipOnMacOS26(t)
+	skipUnlessKernelCachesDrop(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -430,7 +432,7 @@ func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
 }
 
 func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
-	skipOnMacOS26(t)
+	skipUnlessKernelCachesDrop(t)
 	root := nativeFSKitMountedTestRoot(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -483,7 +485,7 @@ func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
 }
 
 func TestNativeFSKitMountedExternalDirectoryNamespaceRefresh(t *testing.T) {
-	skipOnMacOS26(t)
+	skipUnlessKernelCachesDrop(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -778,7 +780,7 @@ func TestNativeFSKitMountedReadAheadCoherency(t *testing.T) {
 		t.Fatalf("post-truncate read n=%d err=%v", n, err)
 	}
 
-	if !macOS26(t) {
+	if canDropKernelCaches(t) {
 		externalOffset := int64(64<<10 + len(prefix) + 32)
 		externalReplacement := bytes.Repeat([]byte{'X'}, 256)
 		native, err := os.OpenFile(nativePath, os.O_RDWR, 0)

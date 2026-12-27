@@ -53,7 +53,7 @@ mount | grep "$work/mount"
 
 status=0
 (cd "$root/internal/mountfs" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$work/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$work/native" \
-  CODEXFOLD_NATIVE_FSKIT_RESOURCE="$resource" "$work/mountfs.test" -test.run '^TestNativeFSKitMounted' -test.count=1 -test.v -test.timeout 8m) || status=1
+  CODEXFOLD_NATIVE_FSKIT_RESOURCE="$resource" CODEXFOLD_NATIVE_FSKIT_UNSIGNED=1 "$work/mountfs.test" -test.run '^TestNativeFSKitMounted' -test.count=1 -test.v -test.timeout 8m) || status=1
 if [[ $status != 0 ]]; then
   /usr/bin/log show --start "$started" --style compact --predicate 'subsystem BEGINSWITH "vip.jstar.codexfold" AND NOT eventMessage BEGINSWITH "lookup failed"' | tail -30
 fi

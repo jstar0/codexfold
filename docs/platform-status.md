@@ -47,7 +47,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
-**Tested on every change, on macOS 26**: CI builds the App, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
+**Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
 
 @@KILLS@@
 
