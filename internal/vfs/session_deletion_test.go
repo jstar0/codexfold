@@ -998,6 +998,19 @@ func TestSessionDeletionPurgesWhatACrashLeftOfAControlFile(t *testing.T) {
 	}
 }
 
+func TestSessionDeletionPurgesAnUnfinishedCopy(t *testing.T) {
+	root, _, tombstone := sessionDeletionFixture(t)
+	if err := os.WriteFile(filepath.Join(tombstone.SessionPath, ".backing-785765025.tmp"), []byte("half a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if completed, err := AdvanceSessionDeletion(root, tombstone); !completed || err != nil {
+		t.Fatalf("completed=%t err=%v", completed, err)
+	}
+	if _, err := os.Lstat(tombstone.RetiredSessionPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the deleted session is still there: %v", err)
+	}
+}
+
 func TestSessionDeletionPurgePreservesUnknownNonemptyContentInsideKnownDirectories(t *testing.T) {
 	for _, relative := range []string{
 		filepath.Join(stateGenerationsDirectoryName, "foreign-evidence"),

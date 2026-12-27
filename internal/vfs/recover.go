@@ -78,6 +78,9 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 					if err := s.cleanupCOWTemporary(record); err != nil {
 						return err
 					}
+					if err := s.cleanupUnrecordedBacking(record, recoveryLeaseHeld); err != nil {
+						return err
+					}
 				}
 			default:
 				return fmt.Errorf("journal operation %s has unknown kind %q", record.OperationID, record.Kind)
@@ -153,6 +156,9 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 				if err := s.cleanupCOWTemporary(record); err != nil {
 					return err
 				}
+				if err := s.cleanupUnrecordedBacking(record, recoveryLeaseHeld); err != nil {
+					return err
+				}
 			} else if record.Kind == "compact" {
 				state, err := s.loadJournalReplayState(recoveryLeaseHeld)
 				if err != nil {
@@ -186,6 +192,9 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 		return err
 	}
 	s.state = persisted
+	if err := RemoveAbandonedCopies(s.directory); err != nil {
+		return err
+	}
 	if err := refreshSessionStateCheckpoint(s.statePath, persisted); err != nil {
 		if !recoveryLeaseHeld {
 			return err
@@ -307,6 +316,62 @@ func (s *Session) cleanupCOWTemporary(record JournalRecord) error {
 		return fmt.Errorf("remove journal-owned copy-on-write temporary: %w", err)
 	}
 	return syncStateDirectory(s.directory)
+}
+
+// cleanupUnrecordedBacking removes the complete copy of a file that already had
+// its final name when the program was ended, but was not yet in the journal. The
+// session never used it. Anything that is not exactly that copy stays.
+func (s *Session) cleanupUnrecordedBacking(record JournalRecord, writerLeaseHeld bool) error {
+	generation, valid := cowOperationGeneration(record.OperationID)
+	if !valid || generation == ^uint64(0) {
+		return nil
+	}
+	path := filepath.Join(s.directory, fmt.Sprintf("backing-%020d.jsonl", generation+1))
+	identity, err := captureRegularFileIdentity(path)
+	if err != nil || identity.Bytes != record.Native.Bytes || identity.SHA256 != record.Native.SHA256 {
+		return nil
+	}
+	state, err := s.loadJournalReplayState(writerLeaseHeld)
+	if err != nil {
+		return err
+	}
+	if state.BackingPath != "" && filepath.Clean(state.BackingPath) == path {
+		return nil
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("remove a copy that was never used: %w", err)
+	}
+	return syncStateDirectory(s.directory)
+}
+
+// RemoveAbandonedCopies removes the unfinished copies that a program left in
+// directory when it was ended before the journal knew about them. The caller
+// holds the session's writer lease, as whoever makes such a copy does, so none
+// of them is still being written.
+func RemoveAbandonedCopies(directory string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	removed := false
+	for _, entry := range entries {
+		number, found := strings.CutPrefix(entry.Name(), ".backing-")
+		if !found {
+			continue
+		}
+		number, found = strings.CutSuffix(number, ".tmp")
+		if !found || number == "" || strings.Trim(number, "0123456789") != "" || !entry.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
+			return fmt.Errorf("remove an unfinished copy: %w", err)
+		}
+		removed = true
+	}
+	if !removed {
+		return nil
+	}
+	return syncStateDirectory(directory)
 }
 
 func cowOperationGeneration(operationID string) (uint64, bool) {

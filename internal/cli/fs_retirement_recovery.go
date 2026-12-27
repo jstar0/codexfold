@@ -291,6 +291,9 @@ func recoverCanonicalRetirementsWithOptions(
 				_ = guard.Close()
 				return result, fmt.Errorf("recover active retirement session journal for %s: %w", transaction.SessionID, err)
 			}
+		} else if err := vfs.RemoveAbandonedCopies(transaction.Directory); err != nil {
+			_ = guard.Close()
+			return result, fmt.Errorf("remove what a crash left for %s: %w", transaction.SessionID, err)
 		}
 		plan, err := prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, sessions, transaction)
 		if err != nil {
