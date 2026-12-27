@@ -170,6 +170,25 @@ private func testAListingStaysAsItWasUntilItIsReadToTheEnd() throws {
     try require(listings[large]?.count == 7, "the only reading of a large folder lost its listing")
 }
 
+private func testAFileIsKnownByItsPathUntilTheKernelForgetsIt() throws {
+    final class File {}
+    let files = KnownFiles<File>()
+    let folder = File(), inside = File(), other = File(), replaced = File()
+    files.add(folder, at: "/sessions/a")
+    files.add(inside, at: "/sessions/a/1.jsonl")
+    files.add(other, at: "/sessions/ab")
+    files.add(replaced, at: "/sessions/b")
+    let moved = files.move(from: "/sessions/a", to: "/sessions/b")
+    try require(Set(moved.map(\.path)) == ["/sessions/b", "/sessions/b/1.jsonl"], "a folder left something behind: \(moved.map(\.path))")
+    try require(files["/sessions/b"] === folder && files["/sessions/b/1.jsonl"] === inside, "a moved file is not known by its new path")
+    try require(files["/sessions/a"] == nil && files["/sessions/a/1.jsonl"] == nil, "a moved file is still known by its old path")
+    try require(files["/sessions/ab"] === other, "a similar name moved too")
+    files.forget(replaced, at: "/sessions/b")
+    try require(files["/sessions/b"] === folder, "forgetting a replaced file took the new one away")
+    files.forget(folder, at: "/sessions/b")
+    try require(files["/sessions/b"] == nil, "a forgotten file is still known")
+}
+
 private func testNormalizedWriteInvalidatesOnlyWhenVisibleLayoutDiverges() throws {
     try require(
         !writeRequiresKernelCacheInvalidation(
@@ -394,6 +413,7 @@ private struct ReadCacheTests {
         try testReadAheadPolicyKeepsEightBlockHorizonWithEightWorkers()
         try testNamespaceRefreshRetainsOnlyUnchangedFileData()
         try testAListingStaysAsItWasUntilItIsReadToTheEnd()
+        try testAFileIsKnownByItsPathUntilTheKernelForgetsIt()
         try testNormalizedWriteInvalidatesOnlyWhenVisibleLayoutDiverges()
         try testLateReplyDoesNotPoisonTheConnection()
         try testMismatchedReplyIsATransportFailure()

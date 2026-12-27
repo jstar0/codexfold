@@ -8,7 +8,7 @@ CodexFold
 <p align="center">
 <a href="https://github.com/jstar0/codexfold/actions/workflows/ci.yml"><img src="https://github.com/jstar0/codexfold/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://github.com/jstar0/codexfold/releases"><img src="https://img.shields.io/github/v/release/jstar0/codexfold?include_prereleases" alt="版本"></a>
-<a href="docs/platform-status.zh-CN.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2027%20%7C%20Windows%2011-59636e" alt="平台：Linux、macOS 27 和 Windows 11"></a>
+<a href="docs/platform-status.zh-CN.md"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%2026%2B%20%7C%20Windows%2011-59636e" alt="平台：Linux、macOS 26 及以上和 Windows 11"></a>
 <a href="LICENSE"><img src="https://img.shields.io/github/license/jstar0/codexfold" alt="许可：Apache-2.0"></a>
 </p>
 
@@ -89,7 +89,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
 <table>
 <tr><td nowrap><b>Linux</b></td><td>下载就能装，有托盘和窗口，在 Ubuntu 22.04、24.04、26.04 上测过</td><td nowrap><a href="docs/install.zh-CN.md#linux">安装</a></td></tr>
-<tr><td nowrap><b>macOS 27</b></td><td>原生 App，从源码编译，需要付费的 Apple 开发者账号</td><td nowrap><a href="docs/install.zh-CN.md#macos">编译和安装</a></td></tr>
+<tr><td nowrap><b>macOS 26 及以上</b></td><td>原生 App，从源码编译，需要付费的 Apple 开发者账号</td><td nowrap><a href="docs/install.zh-CN.md#macos">编译和安装</a></td></tr>
 <tr><td nowrap><b>Windows</b></td><td>下载一个文件就能装，有托盘和窗口，在 Windows 11 上测过</td><td nowrap><a href="docs/install.zh-CN.md#windows">安装</a></td></tr>
 </table>
 

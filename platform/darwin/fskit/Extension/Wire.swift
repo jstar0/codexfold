@@ -505,10 +505,10 @@ struct WireDescriptor {
 }
 
 struct WireEntry {
-    let path: String
-    let name: String
-    let nodeID: UInt64
-    let parentID: UInt64
+    var path: String
+    var name: String
+    var nodeID: UInt64
+    var parentID: UInt64
     let type: WireEntryType
     let mode: UInt32
     let uid: UInt32
