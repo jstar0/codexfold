@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -51,12 +53,15 @@ func TestCodexProcessKindRecognisesEveryCodexComponent(t *testing.T) {
 }
 
 func TestDetectCodexActivityReportsRunningComponentsOnce(t *testing.T) {
-	activity := detectCodexActivity(context.Background(), func(context.Context) ([]string, error) {
-		return []string{
-			"/opt/homebrew/bin/codex exec one",
-			"/opt/homebrew/bin/codex exec two",
-			"/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
-			"/usr/local/bin/codexfold fs serve",
+	activity := detectCodexActivity(context.Background(), func(context.Context) ([]hostProcess, error) {
+		return []hostProcess{
+			{10, 1, "/Applications/Ghostty.app/Contents/MacOS/ghostty"},
+			{11, 10, "/usr/bin/login -flp me"},
+			{12, 11, "-/bin/zsh"},
+			{13, 12, "/opt/homebrew/bin/codex exec one"},
+			{14, 12, "/opt/homebrew/bin/codex exec two"},
+			{15, 1, "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"},
+			{16, 1, "/usr/local/bin/codexfold fs serve"},
 		}, nil
 	})
 	if !activity.Running || activity.Unknown {
@@ -65,11 +70,39 @@ func TestDetectCodexActivityReportsRunningComponentsOnce(t *testing.T) {
 	if len(activity.Observed) != 2 {
 		t.Fatalf("observed = %v, want exactly cli and desktop", activity.Observed)
 	}
+	if !slices.Equal(activity.In, []string{"ChatGPT", "Ghostty"}) {
+		t.Fatalf("in = %v, want the App and the terminal", activity.In)
+	}
+}
+
+// Without Apps the terminal is a process like any other, and what lies between
+// it and Codex means nothing to a person.
+func TestCodexProcessHostIsAProgramAPersonKnows(t *testing.T) {
+	for command, want := range map[string]string{
+		"/usr/libexec/gnome-terminal-server": "gnome-terminal", "/usr/share/code/code --type=utility": "code",
+		"/usr/libexec/ptyxis-agent --socket-fd=3": "ptyxis",
+		"tmux: server": "tmux", "/usr/sbin/sshd -D": "", "sshd-session: me@pts/0": "", "/usr/lib/systemd/systemd --user": "",
+	} {
+		if runtime.GOOS == "darwin" {
+			want = ""
+		}
+		all := map[int]hostProcess{
+			2: {2, 1, command}, 3: {3, 2, "bash"}, 4: {4, 3, "node /usr/bin/codex"}, 5: {5, 4, "/usr/lib/codex/codex"},
+		}
+		if name := codexProcessHost(all[5], all); name != want {
+			t.Errorf("inside %q the name is %q, want %q", command, name, want)
+		}
+	}
+	// A process may outlive its parent, and ids are used again.
+	loop := map[int]hostProcess{2: {2, 3, "bash"}, 3: {3, 2, "/usr/bin/codex"}}
+	if name := codexProcessHost(loop[3], loop); name != "" {
+		t.Errorf("a loop has the name %q", name)
+	}
 }
 
 // Failing to look is not proof that Codex is closed.
 func TestDetectCodexActivityIsUnknownWhenListingFails(t *testing.T) {
-	activity := detectCodexActivity(context.Background(), func(context.Context) ([]string, error) {
+	activity := detectCodexActivity(context.Background(), func(context.Context) ([]hostProcess, error) {
 		return nil, errors.New("ps unavailable")
 	})
 	if !activity.Unknown || activity.Running {
@@ -78,8 +111,8 @@ func TestDetectCodexActivityIsUnknownWhenListingFails(t *testing.T) {
 }
 
 func TestDetectCodexActivityIsQuietWhenCodexIsClosed(t *testing.T) {
-	activity := detectCodexActivity(context.Background(), func(context.Context) ([]string, error) {
-		return []string{"/usr/local/bin/codexfold fs serve", "/usr/bin/vim"}, nil
+	activity := detectCodexActivity(context.Background(), func(context.Context) ([]hostProcess, error) {
+		return []hostProcess{{1, 0, "/usr/local/bin/codexfold fs serve"}, {2, 1, "/usr/bin/vim"}}, nil
 	})
 	if activity.Running || activity.Unknown {
 		t.Fatalf("activity = %#v, want closed and known", activity)

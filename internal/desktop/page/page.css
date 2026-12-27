@@ -96,6 +96,36 @@ details p { white-space: pre-line; user-select: text; -webkit-user-select: text;
 .empty b { font-weight: 500; }
 .empty p { margin: 3px 0 0; color: var(--soft); }
 
+/* The first page. */
+[data-setup] header { display: none; }
+[data-setup] main { padding-top: 20px; }
+h1 { font-size: 22px; font-weight: 600; line-height: 1.25; margin: 4px 10px 5px; }
+h1 + p { margin: 0 10px 18px; color: var(--soft); }
+.sheet { height: 176px; }
+.sheet svg { display: block; width: 100%; height: 100%; overflow: visible; forced-color-adjust: none; }
+.print text { font-size: 13px; font-weight: 500; fill-opacity: .86; }
+.print text:nth-child(2) { font-size: 64px; font-weight: 600; letter-spacing: -1.8px; fill-opacity: 1; }
+.row small { display: block; font-size: 13px; color: var(--soft); font-weight: 400; }
+.row.tall { align-items: flex-start; padding: 9px 0; }
+.row.tall > :last-child:not(button) { flex: 1; min-width: 0; }
+.row.tall > input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.row.step > :first-child { flex: 1 0 auto; }
+.row.step .value { text-align: right; min-width: 0; }
+code { font: 13px ui-monospace, monospace; user-select: text; -webkit-user-select: text; cursor: text; }
+.busy { flex: none; width: 15px; height: 15px; border: 2px solid var(--track); border-top-color: var(--soft); border-radius: 50%; animation: turn .8s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.foot { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 18px; color: var(--soft); }
+.foot > div { flex: 1; display: flex; align-items: center; gap: 8px; }
+.foot .fail { color: var(--text); }
+.primary { flex: none; min-height: 34px; padding: 6px 18px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-weight: 500; text-align: center; }
+.primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--text)); }
+.primary[aria-disabled=true] { background: var(--press); color: var(--soft); }
+.finish { display: flex; align-items: center; gap: 16px; padding-top: 6px; }
+.finish > div { flex: 1; }
+.finish h1 { font-size: 26px; margin-top: 0; }
+.finish h1 + p { margin-bottom: 0; }
+.logo { height: 11px; width: 18px; fill: currentColor; }
+
 h2 { font-size: 14px; font-weight: 600; margin: 16px 2px 8px; }
 .ranges { display: flex; width: max-content; max-width: 100%; margin: 0 auto; }
 .keys { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 12px 0 8px; }
@@ -114,6 +144,7 @@ h2 { font-size: 14px; font-weight: 600; margin: 16px 2px 8px; }
 /* Windows 11 has squarer corners and a smaller switch. */
 [data-system=windows] .card, [data-system=windows] .menu { border-radius: 8px; }
 [data-system=windows] .tabs, [data-system=windows] .tabs button { border-radius: 6px; }
+[data-system=windows] .primary { border-radius: 4px; }
 [data-system=windows] .switch { width: 40px; height: 20px; border-radius: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--soft); }
 [data-system=windows] .switch::after { width: 12px; height: 12px; left: 4px; top: 4px; background: var(--soft); box-shadow: none; }
 [data-system=windows] .switch[aria-checked=true] { background: var(--accent); box-shadow: none; }
@@ -124,5 +155,7 @@ h2 { font-size: 14px; font-weight: 600; margin: 16px 2px 8px; }
   .switch::after { background: ButtonText; }
   .switch[aria-checked=true] { background: Highlight; }
   .tabs button[aria-selected=true] { outline: 2px solid; }
+  .primary { border: 1px solid; }
+  .primary[aria-disabled=true] { color: GrayText; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

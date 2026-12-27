@@ -43,7 +43,7 @@ func run(command string) error {
 	case "", "--hidden":
 		return desktop.Run(Version, command != "")
 	case "--window":
-		os.Exit(desktop.RunWindow())
+		os.Exit(desktop.RunWindow(len(os.Args) > 2))
 	case "install":
 		return install()
 	case "remove":

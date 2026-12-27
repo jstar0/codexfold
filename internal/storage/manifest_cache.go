@@ -142,7 +142,7 @@ func loadManifestCache(path string) *ManifestCache {
 }
 
 func (c *ManifestCache) lookup(path string) (manifestCacheEntry, bool) {
-	info, err := os.Lstat(path)
+	info, err := Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return manifestCacheEntry{}, false
 	}
@@ -169,13 +169,13 @@ func (c *ManifestCache) decode(path string) (manifestRecord, error) {
 	if manifestCacheMissed != nil {
 		manifestCacheMissed(path)
 	}
-	before, beforeErr := os.Lstat(path)
+	before, beforeErr := Lstat(path)
 	readAt := time.Now()
 	manifest, digest, err := decodeManifestWithDigest(path)
 	if err != nil {
 		return manifest, err
 	}
-	after, afterErr := os.Lstat(path)
+	after, afterErr := Lstat(path)
 	// Keep the entry only if the file did not change around the read and its
 	// last change is old enough that a later change would show in its times.
 	if beforeErr != nil || afterErr != nil || !FileMetadataUnchanged(before, after) || !MetadataSettled(readAt, after) {

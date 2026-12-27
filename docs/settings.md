@@ -35,6 +35,21 @@ Turn off automatic folding, or set `enabled` to `false`. CodexFold finishes the 
 
 To turn folded sessions back into ordinary files as well, see [Turn off and remove](turn-off.md).
 
+## Codex's own compression
+
+Codex can compress a session itself after a week without use. Together with CodexFold that takes up more space: what several sessions have in common can no longer be found in a compressed file, and Codex has to unpack the whole file before you can continue. We recommend turning it off.
+
+The setup window offers this, and the App's window has the switch. Without a desktop, run:
+
+```bash
+codexfold codex-compression off
+```
+
+It takes effect when you open Codex again. CodexFold writes one line, `local_thread_store_compression = false`, under `[features]` in `~/.codex/config.toml` and leaves the rest of the file alone. `codexfold codex-compression on` puts back what was there before, and so does [turning CodexFold off](turn-off.md).
+
+- `codex features disable local_thread_store_compression` is not enough. It writes nothing into that file, and then Codex decides.
+- Sessions that Codex has already compressed stay that way until you continue them.
+
 ## Fold other folders
 
 CodexFold folds `sessions` and `archived_sessions`. If Codex starts using other folders in `~/.codex`, list every folder you want folded in `~/.codex/.codexfold-roots.json`:

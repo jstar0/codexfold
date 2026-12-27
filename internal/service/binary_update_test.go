@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
 )
@@ -164,6 +165,36 @@ func assertNoBinaryUpdateArtifacts(t *testing.T, root string) {
 	for _, entry := range entries {
 		if len(entry.Name()) >= len(".codexfold-") && entry.Name()[:len(".codexfold-")] == ".codexfold-" {
 			t.Fatalf("binary update artifact remained: %s", entry.Name())
+		}
+	}
+}
+
+func TestStageBinaryUpdateRemovesWhatAKilledInstallationLeft(t *testing.T) {
+	root := t.TempDir()
+	old, running, backup := filepath.Join(root, ".codexfold-candidate-1"), filepath.Join(root, ".codexfold-candidate-2"), filepath.Join(root, ".codexfold-backup-1")
+	candidate := filepath.Join(t.TempDir(), "codexfold")
+	for _, path := range []string{old, running, backup, candidate} {
+		if err := os.WriteFile(path, []byte("x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := time.Now().Add(-2 * time.Hour)
+	if err := errors.Join(os.Chtimes(old, before, before), os.Chtimes(backup, before, before)); err != nil {
+		t.Fatal(err)
+	}
+	update, err := StageBinaryUpdate(candidate, filepath.Join(root, "codexfold"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := update.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the old copy is still there")
+	}
+	for _, path := range []string{running, backup} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Error(err)
 		}
 	}
 }

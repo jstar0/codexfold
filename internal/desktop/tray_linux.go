@@ -152,6 +152,13 @@ func (t *linuxTray) register() {
 	t.bus.Object(watchName, "/StatusNotifierWatcher").Go(watchName+".RegisterStatusNotifierItem", dbus.FlagNoAutoStart, nil, t.name)
 }
 
+// visible is whether there is a panel that takes icons.
+func (t *linuxTray) visible() bool {
+	var has bool
+	err := t.bus.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, watchName).Store(&has)
+	return err == nil && has
+}
+
 func (t *linuxTray) show(state trayState) {
 	t.mu.Lock()
 	icon := t.state.Health != state.Health

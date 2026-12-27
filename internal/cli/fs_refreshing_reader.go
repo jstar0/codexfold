@@ -4,20 +4,22 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
-// refreshingObjectReader serves a session that was folded and published
-// before the pack holding its objects existed: an enrolled file, or a native
-// replacement. Its objects start out loose. The enrollment cycle then builds a
-// pack and may retire those loose objects before the daemon's next reload
-// moves the session onto the new pack. A read that misses both the loose
-// store and the pack the session was opened with is retried against the
-// store's current pack, opened on first need and reopened when it changes.
+// refreshingObjectReader serves a session that was opened before the pack
+// holding its objects existed. The objects of a file start out loose. The
+// enrollment cycle then builds a pack and may retire those loose objects before
+// the daemon's next reload moves the session onto the new pack. A read that
+// misses both the loose store and the pack the session was opened with is
+// retried against the store's current pack, opened on first need and reopened
+// when it changes.
 type refreshingObjectReader struct {
 	store  string
 	inner  vfs.ObjectReader
@@ -26,9 +28,19 @@ type refreshingObjectReader struct {
 	mu      sync.Mutex
 	current *pack.Resolver
 	// Superseded resolvers stay open until Close: a concurrent read may still
-	// be using one. The daemon's next reload replaces the whole session, so
-	// this list stays short.
+	// be using one. The daemon's next reload moves the session to a new reader,
+	// so this list stays short.
 	retired []*pack.Resolver
+}
+
+// managedObjectReader reads what a mounted session refers to. Closing it closes
+// the resolver as well.
+func managedObjectReader(store string, sessionID string, resolver *pack.Resolver) (vfs.ObjectReader, io.Closer) {
+	if !strings.HasPrefix(sessionID, "file-") {
+		return resolver, resolver
+	}
+	reader := newRefreshingObjectReader(store, mountfs.NamespaceReader(store, resolver), resolver)
+	return reader, reader
 }
 
 func newRefreshingObjectReader(store string, inner vfs.ObjectReader, opened io.Closer) *refreshingObjectReader {

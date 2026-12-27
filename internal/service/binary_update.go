@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
 )
@@ -43,6 +44,7 @@ func StageBinaryUpdate(candidate string, target string) (*BinaryUpdate, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
+	removeInterruptedCandidates(root)
 	mode := candidateInfo.Mode().Perm()
 	hadTarget := false
 	currentSHA256 := ""
@@ -84,6 +86,18 @@ func StageBinaryUpdate(candidate string, target string) (*BinaryUpdate, error) {
 		Target: target, Candidate: candidate, CurrentSHA256: currentSHA256, CandidateSHA256: candidateSHA256,
 		HadTarget: hadTarget, stagedPath: stagedPath, backupPath: backupPath,
 	}, nil
+}
+
+// removeInterruptedCandidates takes away copies that a killed installation left
+// behind and nothing uses. A recent one may belong to an installation that is
+// still running, and a backup may be the only copy of the old program.
+func removeInterruptedCandidates(root string) {
+	paths, _ := filepath.Glob(filepath.Join(root, ".codexfold-candidate-*"))
+	for _, path := range paths {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 func (u *BinaryUpdate) Promote() error {

@@ -57,6 +57,8 @@ func TestPlannerRequiresStableArchivedSessionAndAllGlobalGates(t *testing.T) {
 		"mount":     {mutate: func(input *Input) { input.Gates.MountHealthy = false }, reason: ReasonMountUnhealthy},
 		"namespace": {mutate: func(input *Input) { input.Gates.CanonicalNamespace = false }, reason: ReasonNamespaceDisabled},
 		"stage":     {mutate: func(input *Input) { input.Gates.EnrollmentAllowed = false }, reason: ReasonPromotionStage},
+		"starting":  {mutate: func(input *Input) { input.Gates.NamespaceReady = false }, reason: ReasonMountWarming},
+		"inactive":  {mutate: func(input *Input) { input.Gates.NamespaceActive = false }, reason: ReasonNamespaceInactive},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := input
@@ -66,6 +68,16 @@ func TestPlannerRequiresStableArchivedSessionAndAllGlobalGates(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertDecisionReason(t, plan, "session", test.reason)
+
+			// The hour goes on counting. A restart passes through some of these.
+			after := input
+			after.Previous = plan.Observations
+			if plan, err = Build(context.Background(), after); err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Selected) != 1 {
+				t.Fatalf("the session had to begin its idle time again: %#v", plan)
+			}
 		})
 	}
 }

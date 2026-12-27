@@ -25,7 +25,7 @@ func examples() map[string]snapshot {
 			Free:     90 << 30,
 		}
 	}
-	states := map[string]snapshot{"ok": good(), "folding": good(), "space": good(), "review": good(), "unsaved": good(), "recovering": good(), "disk": good(), "failed": good(), "small": good(),
+	states := map[string]snapshot{"ok": good(), "folding": good(), "space": good(), "review": good(), "unsaved": good(), "recovering": good(), "disk": good(), "failed": good(), "small": good(), "new": good(),
 		"none": {Settings: defaultSettings, Health: Unknown}}
 	states["folding"].Progress.Phase, states["folding"].Progress.WaitingKnown, states["folding"].Progress.WaitingCount = "folding", true, 12
 	states["space"].Progress.LastError, states["space"].Progress.ErrorKind = "no space", "budget"
@@ -33,12 +33,43 @@ func examples() map[string]snapshot {
 	change := func(name string, by func(*snapshot)) { one := states[name]; by(&one); states[name] = one }
 	change("unsaved", func(s *snapshot) { s.Unsaved = true })
 	change("small", func(s *snapshot) { s.Sizes = &sizes{1_000_000_000, 90_000_000} })
+	change("new", func(s *snapshot) {
+		s.Sizes, s.Sessions, s.Progress = &sizes{0, 274_432}, nil, &foldProgress{Enabled: true, Phase: "idle"}
+	})
 	change("recovering", func(s *snapshot) { s.Health, s.Problem, s.Parts[0].Health = Recovering, "service", Recovering })
 	change("disk", func(s *snapshot) { s.Health, s.Problem = Failed, "disk" })
 	change("failed", func(s *snapshot) {
 		s.Health, s.Problem, s.Parts[0].Health, s.Parts[2].Health = Failed, "service", Failed, Failed
 	})
 	return states
+}
+
+// firstPages are made-up states of setting up.
+func firstPages() map[string]setup {
+	status := setupStatus{Supported: true, Codex: "open", CodexIn: []string{"Code", "codex"}, CodexCompression: "unset", AutoFold: true}
+	first := setup{phase: setupReady, status: &status, count: &setupCount{41_200_000_000, 2846}, counted: true, fold: true, compressionOff: true}
+	pages := map[string]setup{}
+	change := func(name string, by func(*setup)) {
+		page, now := first, status
+		page.status = &now
+		by(&page)
+		pages[name] = page
+	}
+	closed := func(s *setup) { s.status.Codex, s.status.CodexIn = "closed", nil }
+	change("first", func(*setup) {})
+	change("counting", func(s *setup) { s.count, s.counted, s.status = nil, false, nil })
+	change("none", func(s *setup) { s.count = &setupCount{} })
+	change("package", func(s *setup) { closed(s); s.needs, s.status.Missing = "fuse3", "fuse3" })
+	change("ready", closed)
+	change("working", func(s *setup) { closed(s); s.phase = setupWorking })
+	change("failed", func(s *setup) {
+		closed(s)
+		s.phase, s.result = setupFailed, setupResult{Problem: "folders", Detail: "made up"}
+	})
+	change("done", func(s *setup) { s.phase, s.tray = setupDone, true })
+	change("done-list", func(s *setup) { s.phase = setupDone })
+	change("done-compression", func(s *setup) { s.phase, s.result = setupDone, setupResult{Active: true, CompressionFailed: true} })
+	return pages
 }
 
 // exampleHistory is a made-up month that ends at now.
@@ -69,11 +100,21 @@ func TestDrawPages(t *testing.T) {
 	month := exampleHistory(now)
 	for _, tag := range []string{"zh-CN", "zh-TW", "en"} {
 		language := NewLanguage(tag, "")
-		for name, state := range examples() {
+		states := examples()
+		pages := firstPages()
+		for name := range pages {
+			states["setup-"+name] = states["none"]
+		}
+		for name, state := range states {
 			for _, system := range []string{"linux", "windows"} {
 				for _, dark := range []bool{false, true} {
 					look := &theme{System: system, Dark: dark, Colors: map[string]string{}}
 					shown := language.view(state)
+					if page, first := pages[strings.TrimPrefix(name, "setup-")]; first && strings.HasPrefix(name, "setup-") {
+						shown.Setup = language.setup(&page)
+					} else {
+						shown.Fold.Compression = &compressionView{Off: name == "ok"}
+					}
 					past := language.history(month, "month", now)
 					script := pageCall(toWindow{Theme: look, View: &shown, History: &past})
 					document := strings.Replace(pageDocument(), "</body>", "<script>"+script+`;if(location.hash==='#history'){range='month';document.querySelector('[data-page=history]').click()}</script></body>`, 1)

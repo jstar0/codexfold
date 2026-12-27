@@ -30,6 +30,7 @@ type trayIcon interface {
 	run() // on the main thread, until stop
 	show(trayState)
 	notify(title, text string) // without words it takes the last one away
+	visible() bool
 	stop()
 }
 
@@ -53,6 +54,14 @@ type app struct {
 	program    string
 	arguments  []string
 	checking   bool
+
+	setup       setup
+	asking      bool      // "setup status" has not answered yet
+	asked       time.Time // when it was asked last
+	compression *compressionView
+	turn        int    // counts the changes to it; only the latest one shows
+	turning     int    // changes that have not been answered
+	stays       string // where setting up put this program
 
 	last     snapshot
 	told     bool // a notification is out
@@ -223,7 +232,17 @@ func (a *app) refresh() {
 	if a.window == nil {
 		return
 	}
+	if !state.Connected || a.setup.shown() {
+		a.lookSetup(now)
+	}
+	if !state.Connected && a.setup.phase == setupUnknown {
+		return // an empty page would only flash by
+	}
 	view := a.language.view(state)
+	view.Fold.Compression = a.compression
+	if a.setup.shown() {
+		view.Setup = a.language.setup(&a.setup)
+	}
 	if data, _ := json.Marshal(view); string(data) != string(a.window.view) {
 		a.window.view = data
 		a.send(toWindow{View: &view})
@@ -243,6 +262,15 @@ func (a *app) act(message fromWindow) {
 		a.change("enabled", map[bool]string{true: "false", false: "true"}[a.last.Settings.Enabled])
 	case "set":
 		a.change(message.Name, message.Value)
+	case "choose":
+		a.setup.choose(message.Name, message.Value == "true")
+		a.refresh()
+	case "start":
+		a.startSetup()
+	case "compression":
+		a.turnCompression(message.Value == "true")
+	case "look":
+		a.lookCompression()
 	case "check":
 		a.monitor.asked = time.Time{}
 		a.refresh()
@@ -251,6 +279,7 @@ func (a *app) act(message fromWindow) {
 			a.window.view = nil
 			a.refresh()
 			a.sendHistory()
+			a.lookCompression()
 		}
 	case "history":
 		a.rangeOf = message.Range
@@ -306,11 +335,17 @@ func (a *app) open() {
 		a.send(toWindow{Raise: true})
 		return
 	}
-	program, err := os.Executable()
-	if err != nil {
-		return
+	program := a.stays // the file this one was started from may be gone
+	if program == "" {
+		var err error
+		if program, err = os.Executable(); err != nil {
+			return
+		}
 	}
 	command := exec.Command(program, "--window")
+	if !a.last.Connected {
+		command.Args = append(command.Args, "first")
+	}
 	command.Stderr = os.Stderr
 	input, err := command.StdinPipe()
 	output, pipeErr := command.StdoutPipe()
@@ -338,6 +373,7 @@ func (a *app) open() {
 		close(window.ended)
 		a.events <- func() {
 			a.window = nil
+			a.setup.closed()
 			close(window.lines)
 			if command.ProcessState.ExitCode() == windowNoWebKit {
 				a.tray.notify("CodexFold", a.language.text(windowNeeds))
@@ -454,4 +490,135 @@ func (a *app) check() {
 func (a *app) monitorAnswered(result checkResult) {
 	a.monitor.answered(result)
 	a.refresh()
+}
+
+// command is the codexfold program: the one beside this one, the one the
+// service runs, or any other the system finds.
+func (a *app) command() string {
+	if own, err := os.Executable(); err == nil {
+		if own, err = filepath.EvalSymlinks(own); err == nil {
+			beside := filepath.Join(filepath.Dir(own), "codexfold"+filepath.Ext(own))
+			if _, err := os.Stat(beside); err == nil {
+				return beside
+			}
+		}
+	}
+	if a.program != "" {
+		return a.program
+	}
+	found, _ := exec.LookPath("codexfold")
+	return found
+}
+
+// ask runs the codexfold program and hands what it printed to the event loop.
+// A failure is in what it printed; without an answer there is nothing. Without
+// a limit it may take as long as it needs, even longer than this program runs.
+func (a *app) ask(limit time.Duration, answer func([]byte), arguments ...string) {
+	program := a.command()
+	if program == "" {
+		answer(nil)
+		return
+	}
+	command := exec.Command(program, arguments...)
+	hideConsole(command)
+	go func() {
+		if limit > 0 {
+			defer time.AfterFunc(limit, func() { _ = command.Process.Kill() }).Stop()
+		}
+		output, _ := command.Output()
+		a.events <- func() { answer(output) }
+	}()
+}
+
+const answersIn = 15 * time.Second
+
+func (a *app) lookSetup(now time.Time) {
+	if a.asking || a.setup.settled() || now.Sub(a.asked) < time.Second {
+		return
+	}
+	a.asking, a.asked = true, now
+	first := a.setup.phase == setupUnknown
+	a.ask(answersIn, func(output []byte) {
+		a.asking = false
+		a.setup.looked(output)
+		if first && a.setup.shown() {
+			// Many files take a moment, and the page is of use without them.
+			a.ask(0, func(output []byte) { a.setup.sized(output); a.refresh() }, "setup", "count", "--json")
+		}
+		if a.setup.phase != setupUnknown {
+			a.refresh()
+		}
+	}, "setup", "status", "--json")
+}
+
+func (a *app) startSetup() {
+	arguments := a.setup.start()
+	if arguments == nil {
+		return
+	}
+	a.refresh()
+	a.ask(0, func(output []byte) {
+		a.setup.ended(output)
+		if a.setup.phase == setupDone {
+			a.setup.tray = a.tray.visible()
+			program, err := stay()
+			if err != nil {
+				_, _ = os.Stderr.WriteString("cannot add CodexFold to the app list: " + err.Error() + "\n")
+			}
+			a.stays = program
+		}
+		a.refresh()
+	}, arguments...)
+}
+
+// stay puts this program where it can stay and into the app list.
+func stay() (string, error) {
+	program, err := os.Executable()
+	if err == nil {
+		program, err = filepath.EvalSymlinks(program)
+	}
+	if err == nil {
+		program, err = lasting(program)
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = Install(program)
+	return program, err
+}
+
+func (a *app) lookCompression() {
+	if a.turning == 0 {
+		a.askCompression("status")
+	}
+}
+
+func (a *app) turnCompression(off bool) {
+	if a.compression == nil {
+		return
+	}
+	a.turning++
+	a.askCompression(map[bool]string{true: "off", false: "on"}[off])
+}
+
+func (a *app) askCompression(word string) {
+	a.turn++
+	turn, before, change := a.turn, a.compression, word != "status"
+	if change {
+		a.compression = &compressionView{Off: word == "off"}
+		a.refresh()
+	}
+	arguments := []string{"codex-compression", word, "--json"}
+	if home := a.argument("--codex-home"); home != "" {
+		arguments = append(arguments, "--codex-home", home)
+	}
+	a.ask(answersIn, func(output []byte) {
+		if change {
+			a.turning--
+		}
+		if turn == a.turn {
+			a.compression = a.language.compressionNow(before, output, change)
+			a.refresh()
+		}
+	}, arguments...)
 }

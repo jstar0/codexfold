@@ -93,7 +93,7 @@ func (f *Filesystem) EnrollNativeFile(ctx context.Context, id, route string, obs
 	f.renameMu.Unlock()
 
 	session, closer, prepareErr := prepare(ctx, source, id)
-	owner := newSessionOwner(closer)
+	owner := newSessionOwner(session, closer)
 	// Prove, outside the locks, that the native file still holds exactly the
 	// bytes that were folded. Under the locks below only its identity, size
 	// and mtime are compared with this moment, so a same-size replacement is

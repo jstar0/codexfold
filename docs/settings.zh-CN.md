@@ -35,6 +35,21 @@
 
 想把折好的也变回普通文件，看[停用和删除](turn-off.zh-CN.md)。
 
+## Codex 自带的压缩
+
+会话一周没用，Codex 可能会自己把它压缩起来。和 CodexFold 一起用反而更占空间：压缩过的文件里，找不出几段会话之间重复的内容；想接着聊，Codex 还得先把整个文件解开。建议关掉它。
+
+第一次设置时窗口里就能关，之后在 App 的窗口里也有开关。没有桌面就运行：
+
+```bash
+codexfold codex-compression off
+```
+
+重新打开 Codex 后生效。CodexFold 只在 `~/.codex/config.toml` 的 `[features]` 下写一行 `local_thread_store_compression = false`，别的内容不动。运行 `codexfold codex-compression on`，或者[停用 CodexFold](turn-off.zh-CN.md)，都会恢复成原来的样子。
+
+- 只运行 `codex features disable local_thread_store_compression` 不够：它不会往这个文件里写东西，要不要压缩还是 Codex 说了算。
+- Codex 已经压缩过的会话会保持原样，等你接着聊时才解开。
+
 ## 折别的文件夹
 
 默认折 `sessions` 和 `archived_sessions`。如果 Codex 以后在 `~/.codex` 里用了别的文件夹，把所有要折的都写进 `~/.codex/.codexfold-roots.json`：

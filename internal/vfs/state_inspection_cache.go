@@ -36,7 +36,7 @@ func (c *StateInspectionCache) Discover(root string) ([]SessionState, []SessionS
 func inspectionStamp(paths []string) (map[string]os.FileInfo, error) {
 	result := make(map[string]os.FileInfo, len(paths))
 	for _, path := range paths {
-		info, err := os.Lstat(path)
+		info, err := storage.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			result[path] = nil
 			continue

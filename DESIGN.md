@@ -27,6 +27,8 @@ Open CodexFold                 ...
 - Offer the same settings as the macOS App. Leave out what your platform cannot do instead of showing it greyed out.
 - Show what is true now. A switch that was not saved goes back and says so. Folding takes time, so never show it as instant or as finished early.
 - Numbers come from the service. An interface never works out its own, and shows none when the service gives none.
+- Before anything is folded, say when folding begins instead of showing zeros.
+- The first window sets everything up. It shows how much space the person's sessions take, what is still missing, and one button. It promises no saving, and says what it changes in Codex's settings before it does.
 - Send a notification only for a failure that lasts, and only once. Folding, finishing and recovering need none.
 
 ## Words
@@ -42,11 +44,11 @@ Open CodexFold                 ...
 ## Look
 
 - It looks like it belongs to the system: its controls, its fonts, its light and dark mode.
-- One element is ours, the folded strip. It is a chart drawn to scale: the flat part is what is on disk, the pleats are what was folded away, and the empty outline is the space saved. Its blue is `#2B48DC` on light and `#4A66F5` on dark. The icon is the same strip.
+- One element is ours, the folded strip. It is a chart drawn to scale: the flat part is what is on disk, the pleats are what was folded away, and the empty outline is the space saved. Its blue is `#2B48DC` on light and `#4A66F5` on dark. The icon is the same strip. In the first window, before there is anything to draw, the icon opens into one flat strip with the size of the person's sessions on it.
 - Nothing else is decorated: no paper textures, 3D objects, gradients or illustrations.
 - Any other color means something: orange for recovering, red for needs attention. An icon and a word always say it too.
 - Everything works with the keyboard, a screen reader, large text and motion turned off.
 
 ## Before merging
 
-Put screenshots in the pull request: all is well, folding, needs attention, and service not running, in light and dark, in English and Chinese. Use made-up data.
+Put screenshots in the pull request: the first window, all is well, folding, needs attention, and service not running, in light and dark, in English and Chinese. Use made-up data.

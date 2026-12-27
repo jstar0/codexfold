@@ -69,10 +69,10 @@ func (p *preparedManagedOpen) take(state vfs.SessionState, fallback func(vfs.Ses
 }
 
 func (p *preparedManagedOpen) close() error {
-	resolver := p.resolver
+	managed := p.managed
 	*p = preparedManagedOpen{}
-	if resolver != nil {
-		return resolver.Close()
+	if managed != nil {
+		return managed.Close()
 	}
 	return nil
 }

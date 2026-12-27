@@ -10,33 +10,28 @@ This is a preview, so back up `~/.codex` first.
 
 Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUSE3.
 
-1. Install FUSE3.
+1. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases), unpack it, and run this in the new folder:
 
    ```bash
-   sudo apt install fuse3
+   ./codexfold-app
    ```
 
-   v0.6.0-beta.1 and older also need `lsof` and fold nothing without it: `sudo apt install lsof`.
+2. Quit Codex and click **Enable CodexFold**. The window says what is still missing, and when you can open Codex again.
 
-2. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases) and put `codexfold` and `codexfold-app` in a folder where they can stay and that is on your `PATH`, such as `~/.local/bin`.
+That is all. Both programs are now in `~/.local/bin`, and you can delete the download. The tray icon shows how much space you have saved and has the switch for automatic folding. GNOME on Debian and Fedora has no tray; open CodexFold from the app list there. If no window opens, run `sudo apt install libwebkit2gtk-4.1-0`.
 
-3. Close Codex, then run:
+The window can also turn off Codex's own compression, which works against folding. [Settings](settings.md#codexs-own-compression) says why.
 
-   ```bash
-   codexfold fs service install --apply --canonical-namespace
-   codexfold fs namespace activate --apply
-   ```
+**Without a desktop**, close Codex and run this in the new folder instead:
 
-4. On a desktop, add the tray icon and the window:
+```bash
+sudo apt install fuse3
+./codexfold setup start --apply --codex-compression-off
+```
 
-   ```bash
-   sudo apt install libwebkit2gtk-4.1-0
-   codexfold-app install
-   ```
+The service starts when you log in. On a machine you only reach over SSH, run `sudo loginctl enable-linger "$USER"` so that it keeps running after you log out.
 
-   They show how much space you have saved and have the switch for automatic folding. GNOME on Debian and Fedora has no tray; open CodexFold from the app list there.
-
-You can open Codex again now. The service starts when you log in. On a machine you only reach over SSH, run `sudo loginctl enable-linger "$USER"` so that it keeps running after you log out.
+v0.6.0-beta.2 and older cannot set themselves up yet. Follow [their own guide](https://github.com/jstar0/codexfold/blob/v0.6.0-beta.2/docs/install.md#linux).
 
 Or build it yourself:
 
@@ -67,7 +62,7 @@ It needs macOS 27, Xcode 27 and Go 1.26. Apple lets only paid developers sign a 
 
 The menu bar shows how much space you have saved and has the switch for automatic folding.
 
-For every `codexfold` command in these documents, first run `cd "$HOME/Library/Application Support/CodexFold"` on macOS and write `./codexfold`.
+For every `codexfold` command in these documents, first run `cd "$HOME/Library/Application Support/CodexFold"` on macOS and write `./codexfold`. If Linux does not find `codexfold`, log in again, or write `~/.local/bin/codexfold`.
 
 ## Windows
 
@@ -87,16 +82,17 @@ It works when the line starts with `daemon=true` and has `mount=true`. On Linux,
 
 Quit Codex completely first, or the command refuses. Everything already folded stays readable. If the new version does not start, the old one is put back.
 
-- **Linux**: unpack the new version in another folder and run `codexfold fs service update-binary ./codexfold --apply` there. For the tray icon and window, run `codexfold-app quit`, replace `codexfold-app` with the new one and run `codexfold-app install`.
+- **Linux**: unpack the new version in another folder and run `codexfold fs service update-binary ./codexfold --apply` there. For the tray icon and window, run `codexfold-app quit`, replace `~/.local/bin/codexfold-app` with the new one and run `codexfold-app install`.
 - **macOS**: run `git pull && ./scripts/build-macos.sh` in the source folder, then the install command it prints.
 
 ## What it adds to your system
 
 | | Linux | macOS |
 |---|---|---|
-| The programs | `codexfold` and `codexfold-app`, where you put them | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` |
+| The programs | `codexfold` and `codexfold-app` in `~/.local/bin`. They stay where they are if that folder is on your `PATH` | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` |
 | Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name |
 | The tray icon and window | `codexfold.desktop` in `~/.config/autostart` and `~/.local/share/applications`, an icon in `~/.local/share/icons`, and `~/.local/state/codexfold` | In the App |
+| Codex's settings | One line in `~/.codex/config.toml`, if you let CodexFold turn off Codex's own compression | The same |
 | Folded content | `~/.codex/fold-store` | The same |
 | Files not folded yet | `~/.codex/fold-native` | The same |
 | Mount point | `~/.codex/fold-fs` | The same |

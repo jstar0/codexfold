@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -103,6 +104,31 @@ StartupWMClass=codexfold
 		added = append(added, file.path)
 	}
 	return added, nil
+}
+
+// lasting is where this program can stay. Nobody expects one they started from
+// a download folder to be needed there, so then it is copied next to where
+// setting up puts codexfold.
+func lasting(program string) (string, error) {
+	if slices.Contains(filepath.SplitList(os.Getenv("PATH")), filepath.Dir(program)) {
+		return program, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	place := filepath.Join(home, ".local", "bin", "codexfold-app")
+	if place == program {
+		return place, nil
+	}
+	data, err := os.ReadFile(program)
+	if err == nil {
+		err = writeFile(place, data)
+	}
+	if err == nil {
+		err = os.Chmod(place, 0o755)
+	}
+	return place, err
 }
 
 // Remove takes away what Install added and what the app kept.

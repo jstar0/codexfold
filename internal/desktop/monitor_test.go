@@ -265,3 +265,25 @@ func TestMenu(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// Right after setting up there is nothing to save yet, and zero says nothing.
+func TestNothingFoldedYet(t *testing.T) {
+	english, state := Language{"en", "en"}, examples()["new"]
+	shown := english.view(state)
+	if shown.Sizes != nil || shown.Empty == nil || *shown.Empty != (emptyView{"No folded sessions yet", "Sessions fold automatically after 1 hour of inactivity."}) {
+		t.Errorf("%+v", shown.Empty)
+	}
+	if english.menu(state)[0].Text != "No folded sessions yet" || english.tooltip(state) != "No folded sessions yet" {
+		t.Error(english.menu(state)[0].Text, english.tooltip(state))
+	}
+	for _, settings := range []Settings{{Idle: "1h"}, {Enabled: true, Idle: "1h", ArchivedOnly: true}} {
+		if state.Settings = settings; english.view(state).Empty.Detail != "" {
+			t.Errorf("%+v promises something", settings)
+		}
+	}
+	for _, idle := range idleChoices {
+		if english.whenFoldingBegins(Settings{Enabled: true, Idle: idle}) == english.text("nothingFoldedDetail", "idle") || idleWords[idle] == "" {
+			t.Error("no words for", idle)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -26,7 +27,7 @@ type toWindow struct {
 }
 
 // fromWindow is one line from the page. The window itself answers "close" and
-// adds the path to "export".
+// "height" and adds the path to "export".
 type fromWindow struct {
 	Do    string `json:"do"`
 	Name  string `json:"name,omitempty"`
@@ -72,23 +73,27 @@ const (
 const (
 	windowWidth, windowHeight       = 560, 604
 	windowMinWidth, windowMinHeight = 480, 420
+	// The first page is lower. It asks for the height it really needs, and
+	// starting close to it keeps the window from jumping.
+	setupHeight = 510
 )
 
 // host is what a system has to give the window.
 type host interface {
 	// run shows the page and returns when the window is closed. Everything
 	// else may only be called on the thread that runs it, through post.
-	run(document string, received func(string)) error
+	run(document string, height float64, received func(string)) error
 	post(func())
 	evaluate(script string)
 	copy(text string)
 	raise()
 	close()
+	resize(height float64) // of the page, in its own units
 	savePath(title, name string) string
 }
 
 // RunWindow is the window process. It returns the exit code.
-func RunWindow() int {
+func RunWindow(first bool) int {
 	window, code := newHost()
 	if window == nil {
 		return code
@@ -125,7 +130,8 @@ func RunWindow() int {
 			})
 		}
 	}()
-	err := window.run(pageDocument(), func(text string) {
+	height := map[bool]float64{true: setupHeight, false: windowHeight}[first]
+	err := window.run(pageDocument(), height, func(text string) {
 		var message fromWindow
 		if json.Unmarshal([]byte(text), &message) != nil {
 			return
@@ -133,6 +139,11 @@ func RunWindow() int {
 		switch message.Do {
 		case "close":
 			window.close()
+			return
+		case "height":
+			if height, err := strconv.ParseFloat(message.Value, 64); err == nil && height >= 100 && height <= 2000 {
+				window.resize(height)
+			}
 			return
 		case "export":
 			if message.Path = window.savePath(words["exportDiagnostics"], diagnosticsName()); message.Path == "" {

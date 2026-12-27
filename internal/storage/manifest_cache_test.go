@@ -8,7 +8,6 @@ import (
 )
 
 func TestManifestCacheReusesOnlyUnchangedManifests(t *testing.T) {
-	needsManifestCache(t)
 	setMetadataSettleWindow(t, 0)
 	root := t.TempDir()
 	store := filepath.Join(root, "store")
@@ -107,7 +106,6 @@ func TestSharedManifestCacheIsOnePerStore(t *testing.T) {
 }
 
 func TestManifestCacheSurvivesARestartUntilAManifestChanges(t *testing.T) {
-	needsManifestCache(t)
 	setMetadataSettleWindow(t, 0)
 	root := t.TempDir()
 	store := filepath.Join(root, "store")

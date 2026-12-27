@@ -7,6 +7,9 @@ import (
 	"os"
 )
 
+// stateSyncAccess is what a file has to be opened with to be flushed.
+const stateSyncAccess = os.O_RDONLY
+
 func replaceStateFile(source string, target string) error { return os.Rename(source, target) }
 
 func syncStateDirectory(path string) error {

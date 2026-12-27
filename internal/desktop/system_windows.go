@@ -72,6 +72,9 @@ func shortcutPath() (string, error) {
 	return filepath.Join(folder, "CodexFold.lnk"), err
 }
 
+// lasting is where this program can stay: where it is.
+func lasting(program string) (string, error) { return program, nil }
+
 // Install adds the app to the Start menu and starts the tray icon at login. It
 // returns everything it added.
 func Install(program string) ([]string, error) {

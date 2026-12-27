@@ -31,6 +31,8 @@ var gtk struct {
 	gtk_window_set_default_size                                 func(window uintptr, width, height int32)
 	gtk_window_set_icon_name                                    func(window uintptr, name string)
 	gtk_window_present                                          func(window uintptr)
+	gtk_window_get_size                                         func(window uintptr, width, height unsafe.Pointer)
+	gtk_window_resize                                           func(window uintptr, width, height int32)
 	gtk_container_add                                           func(container, child uintptr)
 	gtk_widget_set_size_request                                 func(widget uintptr, width, height int32)
 	gtk_widget_show_all                                         func(widget uintptr)
@@ -89,7 +91,9 @@ type linuxHost struct {
 	window uintptr
 	view   uintptr
 	loaded bool
-	dark   bool // what the desktop prefers
+	dark   bool    // what the desktop prefers
+	scale  float64 // of the person's text
+	height float64
 }
 
 func newHost() (host, int) {
@@ -187,7 +191,8 @@ func (h *linuxHost) connect(object uintptr, signal string, handler any) {
 	gtk.g_signal_connect_data(object, signal, purego.NewCallback(handler), 0, 0, 0)
 }
 
-func (h *linuxHost) run(document string, received func(string)) error {
+func (h *linuxHost) run(document string, height float64, received func(string)) error {
+	h.height = height
 	// The name ties the window to codexfold.desktop, which has the icon.
 	gtk.g_set_prgname("codexfold")
 	gtk.g_set_application_name("CodexFold")
@@ -271,8 +276,8 @@ func (h *linuxHost) look() {
 	// grow with it: large text raises the DPI, which is 96 at the normal size.
 	if dpi := int32(0); !h.loaded {
 		gtk.g_object_get(settings, "gtk-xft-dpi", unsafe.Pointer(&dpi), 0)
-		scale := min(max(float64(dpi)/1024/96, 1), 3)
-		gtk.gtk_window_set_default_size(h.window, int32(windowWidth*scale), int32(windowHeight*scale))
+		h.scale = min(max(float64(dpi)/1024/96, 1), 3)
+		gtk.gtk_window_set_default_size(h.window, int32(windowWidth*h.scale), int32(h.height*h.scale))
 		gtk.gtk_widget_set_size_request(h.view, windowMinWidth, windowMinHeight)
 	}
 
@@ -314,6 +319,17 @@ func (h *linuxHost) close() {
 	if h.window != 0 {
 		gtk.gtk_widget_destroy(h.window)
 	}
+}
+
+func (h *linuxHost) resize(height float64) {
+	if h.window == 0 {
+		return
+	}
+	var width, before int32
+	gtk.gtk_window_get_size(h.window, unsafe.Pointer(&width), unsafe.Pointer(&before))
+	wanted := int32(math.Ceil(height * h.scale))
+	gtk.gtk_widget_set_size_request(h.view, windowMinWidth, min(windowMinHeight, wanted))
+	gtk.gtk_window_resize(h.window, width, wanted)
 }
 
 func (h *linuxHost) copy(text string) {

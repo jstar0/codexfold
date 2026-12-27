@@ -169,7 +169,7 @@ func (s *Session) Compact(ctx context.Context, options CompactOptions) (result C
 	}
 	s.mu.Lock()
 	s.state = next
-	s.view = prepared.View
+	s.source = &source{view: prepared.View, closers: s.source.closers}
 	s.mu.Unlock()
 	s.prepareReading(next.Generation)
 	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: state.SessionID, Kind: "compact", Phase: "state-published", Candidate: next, TempPath: stateTemporary, FinalPath: newDelta, Native: current}); err != nil {

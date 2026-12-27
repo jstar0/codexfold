@@ -8,6 +8,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- A first window sets CodexFold up on Linux. Unpack the download, open
+  `codexfold-app`, quit Codex and click one button. The window shows how much
+  space your sessions take and what is still missing. If something goes wrong, it
+  undoes what it did. Without a desktop, `codexfold setup start --apply` does the
+  same.
+- Codex's own compression can be turned off, because the two together take up more
+  space than CodexFold alone. The first window offers it, the App has a switch, and
+  there is `codexfold codex-compression off`. Turning CodexFold off puts the
+  setting back.
 - What is written to a folded session is folded too. Until now it stayed as it
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
@@ -15,6 +24,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Changed
 
+- Before anything has been folded, the App says when folding begins instead of
+  showing that 0 KB were saved.
 - `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
   most half of the processors, and `fs doctor` no longer rebuilds every file
   twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for
@@ -22,6 +33,29 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- The hour that a session has to be idle before it is folded goes on counting
+  when the service starts again. With more than a few sessions it began anew at
+  every login, so on a computer that is never on for much longer than an hour
+  nothing was ever folded.
+- A new installation folds many sessions per round, as "Automatic" in the
+  settings says. Until somebody changed a setting it folded one every five
+  minutes, which takes days for a few thousand sessions. On macOS the update puts
+  this right. On Linux, change any setting of automatic folding once, for
+  example the time between checks and back again.
+- Reading a folded session right after changing it always shows the change. If
+  the background work loaded the session again at that very moment, a program
+  could read the content from before the change, until the next time it was
+  loaded a few seconds later. Nothing was lost: the change was stored, and a
+  program that wrote again in between got an input/output error.
+- Changing a session a moment after it was folded no longer fails with an
+  input/output error when its data has just been moved into a pack.
+- Old packs are removed sooner: a program that keeps a session open for writing
+  no longer holds on to the pack that was current when it opened the session.
+- A crash or a full disk at the very moment a change inside a folded session is
+  recorded no longer leaves the session unreadable after the next start. Its
+  content was never lost, but CodexFold refused to open it.
+- An installation that was killed halfway no longer leaves a hidden copy of the
+  program behind for good. The next one removes it.
 - Deleting a session while CodexFold is folding no longer fails with an
   input/output error. The file is gone at once, and its data is removed when the
   background work is done.
@@ -40,6 +74,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   giving up. A rollback that fails removes the file it wrote, and one that was
   cut off can be repeated, also after the session has grown. Before, the file
   left behind made every later one refuse.
+- On Windows, a write no longer fails because something else reads the state of
+  the same session at that moment.
 
 ## [0.6.0-beta.2] - 2026-12-26
 

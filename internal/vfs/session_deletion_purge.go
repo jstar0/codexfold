@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 const (
@@ -393,11 +396,28 @@ func validateDeletionPurgeContents(tombstone SessionDeletion) error {
 			}
 			return fmt.Errorf("unknown deleted session content has an unsafe type: %s", entry.Name())
 		}
-		if info.Size() != 0 {
+		if info.Size() != 0 && !abandonedDeletionControlTemporary(entry.Name(), info.Size()) {
 			return fmt.Errorf("unknown nonempty content prevents deleted session purge: %s", entry.Name())
 		}
 	}
 	return nil
+}
+
+const maximumDeletionControlTemporaryBytes = 64 << 10
+
+// abandonedDeletionControlTemporary reports whether this is what a crash left
+// of writing a control file. It never became that file, and nothing writes in a
+// session any more once it is in quarantine.
+func abandonedDeletionControlTemporary(name string, size int64) bool {
+	for _, control := range []string{"mounted.json", "retire.request.json", "retire.ack.json"} {
+		token, found := strings.CutPrefix(name, "."+control+"-")
+		if !found {
+			continue
+		}
+		token, found = strings.CutSuffix(token, ".tmp")
+		return found && token != "" && strings.Trim(token, "0123456789") == "" && size <= maximumDeletionControlTemporaryBytes
+	}
+	return false
 }
 
 func validateRelocatedDeletionCheckpointArtifacts(tombstone SessionDeletion, state SessionState, chain stateCheckpointChain) error {
@@ -690,14 +710,13 @@ func validateDeletionNativeRetirementProof(path string, tombstone SessionDeletio
 
 func validateDeletionTerminalJournal(directory string, sessionID string) error {
 	path := filepath.Join(directory, "journal.jsonl")
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	state, _, err := readSessionState(filepath.Join(directory, "state.json"))
 	if err != nil {
 		return err
@@ -707,7 +726,7 @@ func validateDeletionTerminalJournal(directory string, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(bytes.NewReader(storage.WholeLines(data)))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	latest := make(map[string]JournalRecord)
 	for scanner.Scan() {
