@@ -902,6 +902,7 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	if batchSize <= 0 {
 		batchSize = enroll.AutoBatchSize(enroll.LoadTuning(enrollmentTuningPath(store)), enroll.DefaultAutoBatchLimits)
 	}
+	price := enrollmentDryRunPricer(store)
 	input := enroll.Input{
 		Sessions: sessions, Again: again, Previous: observations, Now: now,
 		Policy: enroll.Policy{StableFor: flags.stableFor, BatchSize: batchSize, ArchivedOnly: flags.archivedOnly},
@@ -917,7 +918,11 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 		// occurs between those decisions. Reuse one inventory for this plan;
 		// fold/pack/apply retain their fresh per-operation budget checks.
 		Budget: &storage.OnceInventoryGuard{Guard: guard},
-		Price:  enrollmentDryRunPricer(store),
+		Price: func(ctx context.Context, session codex.Session, info os.FileInfo) (int64, error) {
+			// Of a folded file, only what was added since costs anything.
+			session.RolloutPath = candidates[session.ID].Native
+			return price(ctx, session, info)
+		},
 	}
 	plan, err := enroll.Build(ctx, input)
 	if err != nil || len(plan.Selected) == 0 {

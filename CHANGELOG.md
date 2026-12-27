@@ -88,6 +88,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Deleting a folded file at the very moment CodexFold updates its own note about
   that file works. Before, the program got an input/output error, about once in
   600,000 changes in a test, and the file stayed.
+- On Linux, killing CodexFold while it looks for files to fold no longer leaves
+  every program that opens a session hanging until the computer restarts.
 - Turning CodexFold off works again after it was killed at the very moment the last
   changes of a replaced file were saved. Such a file also no longer keeps the other
   replaced files from being cleared away.

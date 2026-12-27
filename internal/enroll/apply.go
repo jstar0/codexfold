@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+
+	"github.com/jstar0/codexfold/internal/mountid"
 )
 
 type ApplyOptions struct {
@@ -51,6 +52,7 @@ func Revalidate(ctx context.Context, plan Plan, options RevalidateOptions) ([]De
 	if options.IsManaged == nil {
 		return nil, ApplyResult{}, errors.New("enrollment managed-state callback is required")
 	}
+	lstat := mountid.Files()
 	limit := options.Limit
 	if limit <= 0 || limit > len(plan.Selected) {
 		limit = len(plan.Selected)
@@ -69,7 +71,7 @@ func Revalidate(ctx context.Context, plan Plan, options RevalidateOptions) ([]De
 			result.SkippedManaged++
 			continue
 		}
-		info, err := os.Lstat(decision.RolloutPath)
+		info, err := lstat(decision.RolloutPath)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != decision.Fingerprint.Size || info.ModTime().UnixNano() != decision.Fingerprint.ModTimeUnixNano {
 			result.SkippedChanged++
 			continue
