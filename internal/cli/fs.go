@@ -253,7 +253,7 @@ func newFSRetireNativeCommand() *cobra.Command {
 			}
 			sessionDirectory := filepath.Join(store, "fs", "sessions", state.SessionID)
 			if apply {
-				if err := vfs.RemoveStaleNativeRetirementFiles(sessionDirectory); err != nil {
+				if err := vfs.RemoveWorkingFiles(sessionDirectory); err != nil {
 					return fmt.Errorf("remove what an interrupted retirement left: %w", err)
 				}
 			}
@@ -2421,6 +2421,11 @@ func newFSRollbackCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if targetPath != "" {
+				if err := refuseTargetInStore(store, targetPath); err != nil {
+					return err
+				}
+			}
 			mount := defaultMountPoint(home, mountPoint)
 			var current codex.Session
 			if canonicalNamespace {
@@ -2719,7 +2724,7 @@ func newFSRollbackCommand() *cobra.Command {
 	command.Flags().BoolVar(&canonicalNamespace, "canonical-namespace", false, "Restore current bytes to canonical native backing without changing SQLite routing")
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Canonical native rollback root; defaults to <codex-home>/fold-native")
 	command.Flags().DurationVar(&mountWait, "mount-wait", 15*time.Second, "Maximum wait for native passthrough after state retirement")
-	command.Flags().StringVar(&targetPath, "to", "", "Native rollback target; defaults to the managed session directory")
+	command.Flags().StringVar(&targetPath, "to", "", "Native rollback target outside the store; without it, the file is kept in the store")
 	command.Flags().BoolVar(&apply, "apply", false, "Materialize current bytes and update the Codex route")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command

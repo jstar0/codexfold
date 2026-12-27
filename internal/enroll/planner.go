@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -123,6 +124,7 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 		return sessions[i].UpdatedAt < sessions[j].UpdatedAt
 	})
 	var selectedPersistentBytes int64
+	lstat := mountid.Files()
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return Plan{}, err
@@ -168,7 +170,7 @@ func Build(ctx context.Context, input Input) (Plan, error) {
 			plan.Decisions = append(plan.Decisions, decision)
 			continue
 		}
-		info, err := os.Lstat(session.RolloutPath)
+		info, err := lstat(session.RolloutPath)
 		if err != nil || !info.Mode().IsRegular() {
 			decision.Reasons = append(decision.Reasons, ReasonInvalidPath)
 			plan.Decisions = append(plan.Decisions, decision)

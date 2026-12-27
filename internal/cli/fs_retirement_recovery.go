@@ -258,82 +258,50 @@ func recoverCanonicalRetirementsWithOptions(
 	}
 	defer closePlans()
 
+	// One session that cannot be finished does not hold up the others. What is
+	// wrong with it is reported, and everything it has stays as it is.
+	var problems recoveryProblems
 	for _, transaction := range pending {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, errors.Join(problems.error(), err)
 		}
-		guard, acquired, err := vfs.TryAcquireWriterLeaseGuardAtPath(filepath.Join(transaction.Directory, "writer.lease"))
+		plan, ready, err := reserveCanonicalRetirement(ctx, home, store, mount, nativeRoot, sessions, transaction)
 		if err != nil {
-			return result, fmt.Errorf("reserve retirement writer lease for %s: %w", transaction.SessionID, err)
+			problems = append(problems, err)
+			continue
 		}
-		if !acquired {
+		if !ready {
 			result.Deferred++
 			result.DeferredSessionIDs = append(result.DeferredSessionIDs, transaction.SessionID)
 			continue
 		}
-		if _, err := vfs.LoadSessionDeletion(store, transaction.SessionID); err == nil {
-			_ = guard.Close()
-			return result, fmt.Errorf("explicit deletion tombstone supersedes pending canonical retirement %s", transaction.SessionID)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			_ = guard.Close()
-			return result, fmt.Errorf("inspect deletion authority before retirement recovery %s: %w", transaction.SessionID, err)
-		}
-		if err := cleanupStaleRetirementControlTemporaries(transaction.Directory); err != nil {
-			_ = guard.Close()
-			return result, fmt.Errorf("clean stale retirement control temporaries for %s: %w", transaction.SessionID, err)
-		}
-		if err := vfs.RemoveStaleNativeRetirementFiles(transaction.Directory); err != nil {
-			_ = guard.Close()
-			return result, fmt.Errorf("remove what an interrupted retirement left for %s: %w", transaction.SessionID, err)
-		}
-		if transaction.Active {
-			if _, err := vfs.RecoverSessionJournalWithWriterLease(ctx, filepath.Join(transaction.Directory, "state.json")); err != nil {
-				_ = guard.Close()
-				return result, fmt.Errorf("recover active retirement session journal for %s: %w", transaction.SessionID, err)
-			}
-		}
-		plan, err := prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, sessions, transaction)
-		if err != nil {
-			_ = guard.Close()
-			return result, fmt.Errorf("validate pending canonical retirement %s: %w", transaction.SessionID, err)
-		}
-		activeReaders, err := retirementReadersActive(transaction.Directory)
-		if err != nil {
-			_ = guard.Close()
-			return result, fmt.Errorf("inspect retirement reader leases for %s: %w", transaction.SessionID, err)
-		}
-		if activeReaders {
-			_ = guard.Close()
-			result.Deferred++
-			result.DeferredSessionIDs = append(result.DeferredSessionIDs, transaction.SessionID)
-			continue
-		}
-		plan.Guard = guard
 		plans = append(plans, plan)
 	}
 
 	for index := range plans {
 		plan := &plans[index]
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, errors.Join(problems.error(), err)
 		}
 		var freshSessions []codex.Session
 		if !plan.Acknowledged {
 			freshSessions, err = managedRouteLoader(mount, store)(home)
 			if err != nil {
-				return result, fmt.Errorf("refresh Codex metadata before retirement mutation %s: %w", plan.Pending.SessionID, err)
+				return result, errors.Join(problems.error(), fmt.Errorf("refresh Codex metadata before retirement mutation %s: %w", plan.Pending.SessionID, err))
 			}
 		}
 		freshPlan, err := prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, freshSessions, plan.Pending)
 		if err != nil {
-			return result, fmt.Errorf("refresh pending canonical retirement %s: %w", plan.Pending.SessionID, err)
+			problems = append(problems, fmt.Errorf("refresh pending canonical retirement %s: %w", plan.Pending.SessionID, err))
+			continue
 		}
 		freshPlan.Guard = plan.Guard
 		plans[index] = freshPlan
 		plan = &plans[index]
 		restored, err := completeCanonicalRetirement(ctx, home, store, mount, nativeRoot, plan, hook, handoff)
 		if err != nil {
-			return result, fmt.Errorf("complete interrupted canonical retirement %s: %w", plan.Pending.SessionID, err)
+			problems = append(problems, fmt.Errorf("complete interrupted canonical retirement %s: %w", plan.Pending.SessionID, err))
+			continue
 		}
 		if restored {
 			result.Restored++
@@ -343,7 +311,74 @@ func recoverCanonicalRetirementsWithOptions(
 		result.Completed++
 		result.CompletedSessionIDs = append(result.CompletedSessionIDs, plan.Pending.SessionID)
 	}
-	return result, closePlans()
+	return result, errors.Join(problems.error(), closePlans())
+}
+
+// recoveryProblems is what went wrong, one entry for each session. It names only
+// the first few: when the disk is full, all of them fail for the same reason.
+type recoveryProblems []error
+
+func (problems recoveryProblems) error() error {
+	const named = 3
+	if len(problems) <= named {
+		return errors.Join(problems...)
+	}
+	return errors.Join(errors.Join(problems[:named]...), fmt.Errorf("%d more sessions cannot be finished either", len(problems)-named))
+}
+
+// reserveCanonicalRetirement takes the writer's lock of one session, clears away
+// what a crash left in it and checks that it can be finished. It is not ready
+// while somebody still uses the session. The lock is kept only for a plan that is
+// ready.
+func reserveCanonicalRetirement(
+	ctx context.Context,
+	home string,
+	store string,
+	mount string,
+	nativeRoot string,
+	sessions []codex.Session,
+	transaction pendingCanonicalRetirement,
+) (plan canonicalRetirementPlan, ready bool, err error) {
+	guard, acquired, err := vfs.TryAcquireWriterLeaseGuardAtPath(filepath.Join(transaction.Directory, "writer.lease"))
+	if err != nil {
+		return plan, false, fmt.Errorf("reserve retirement writer lease for %s: %w", transaction.SessionID, err)
+	}
+	if !acquired {
+		return plan, false, nil
+	}
+	defer func() {
+		if !ready {
+			_ = guard.Close()
+		}
+	}()
+	if _, err := vfs.LoadSessionDeletion(store, transaction.SessionID); err == nil {
+		return plan, false, fmt.Errorf("explicit deletion tombstone supersedes pending canonical retirement %s", transaction.SessionID)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return plan, false, fmt.Errorf("inspect deletion authority before retirement recovery %s: %w", transaction.SessionID, err)
+	}
+	if err := cleanupStaleRetirementControlTemporaries(transaction.Directory); err != nil {
+		return plan, false, fmt.Errorf("clean stale retirement control temporaries for %s: %w", transaction.SessionID, err)
+	}
+	if transaction.Active {
+		if _, err := vfs.RecoverSessionJournalWithWriterLease(ctx, filepath.Join(transaction.Directory, "state.json")); err != nil {
+			return plan, false, fmt.Errorf("recover active retirement session journal for %s: %w", transaction.SessionID, err)
+		}
+	} else if err := vfs.RemoveWorkingFiles(transaction.Directory); err != nil {
+		return plan, false, fmt.Errorf("remove what a crash left for %s: %w", transaction.SessionID, err)
+	}
+	plan, err = prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, sessions, transaction)
+	if err != nil {
+		return plan, false, fmt.Errorf("validate pending canonical retirement %s: %w", transaction.SessionID, err)
+	}
+	activeReaders, err := retirementReadersActive(transaction.Directory)
+	if err != nil {
+		return plan, false, fmt.Errorf("inspect retirement reader leases for %s: %w", transaction.SessionID, err)
+	}
+	if activeReaders {
+		return plan, false, nil
+	}
+	plan.Guard = guard
+	return plan, true, nil
 }
 
 func canonicalRetirementsRequireCodexSnapshot(pending []pendingCanonicalRetirement) (bool, error) {

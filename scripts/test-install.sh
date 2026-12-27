@@ -45,9 +45,11 @@ finish() {
   [[ -z "${model_pid:-}" ]] || kill "$model_pid" 2>/dev/null || true
   remove_service || true
   chmod -R u+w "$work" 2>/dev/null || true
-  # Windows keeps a folder for the moment in which a program that used it ends.
-  for _ in $(seq 1 20); do
+  # Windows keeps a folder as long as a program uses it. After 10 seconds the
+  # programs that run are listed, to find the one that does.
+  for try in $(seq 1 120); do
     if rm -rf "$work" 2>/dev/null; then exit "$status"; fi
+    [[ $try -ne 20 ]] || show_programs || true
     sleep 0.5
   done
   rm -rf "$work"

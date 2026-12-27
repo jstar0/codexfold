@@ -5,6 +5,7 @@ package vfs
 import (
 	"os"
 
+	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
@@ -13,7 +14,11 @@ import (
 const stateSyncAccess = os.O_RDWR
 
 func replaceStateFile(source string, target string) error {
+	dirsync.Step()
 	return replacefile.Replace(source, target)
 }
 
-func syncStateDirectory(string) error { return nil }
+func syncStateDirectory(string) error {
+	dirsync.Step()
+	return nil
+}

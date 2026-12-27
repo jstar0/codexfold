@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/fskitproto"
@@ -756,6 +757,159 @@ func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A file is renamed away and back while it is folded, and another one has its
+// name in between. Then the other one was folded, although nothing looks changed.
+func TestAnotherFileWithTheSameNameForAMomentIsNotFolded(t *testing.T) {
+	for _, replaced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("replaced=%t", replaced), func(t *testing.T) {
+			root := t.TempDir()
+			native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+			for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+				if err := os.MkdirAll(folder, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			filesystem := NewCanonical()
+			filesystem.SetNativeRoot(native)
+			if err := filesystem.SetManagedStore(store); err != nil {
+				t.Fatal(err)
+			}
+			name, content, other := "/sessions/a.jsonl", []byte("the file\n"), []byte("another file\n")
+			target := nativePathFromRoot(native, name)
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rename := func(from, to string) {
+				t.Helper()
+				if err := os.Rename(from, to); err != nil {
+					t.Fatal(err)
+				}
+			}
+			moves := true
+			prepare := func(_ context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+				if moves {
+					rename(target, target+".away")
+					write(target, other)
+				}
+				read, err := os.ReadFile(source)
+				if err != nil {
+					return nil, nil, err
+				}
+				if moves {
+					rename(target+".away", target)
+				}
+				return mountSessionFixture(t, id, read), nil, nil
+			}
+			fold := func() error {
+				info, err := os.Lstat(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return filesystem.EnrollNativeFile(t.Context(), "first", name, NativeFileIdentity(info), EnrollOptions{Prepare: prepare})
+			}
+			if replaced {
+				fold = func() error { return filesystem.FoldNativeReplacements(t.Context(), prepare) }
+				write(target+".new", content)
+				filesystem.mu.Lock()
+				n := filesystem.cloneManagedNamespaceLocked()
+				n.Native[name] = true
+				err := filesystem.publishManagedNamespaceLocked(n)
+				filesystem.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rename(target+".new", target)
+			} else {
+				write(target, content)
+			}
+			check := func() {
+				t.Helper()
+				handle, errno := filesystem.Open(name, os.O_RDONLY)
+				if errno != 0 {
+					t.Fatal(errno)
+				}
+				defer filesystem.Release(handle)
+				buffer := make([]byte, 100)
+				n, errno := filesystem.Read(handle, buffer, 0)
+				if errno != 0 || !bytes.Equal(buffer[:n], content) {
+					t.Fatalf("the file holds %q, %v", buffer[:n], errno)
+				}
+			}
+			if err := fold(); replaced && err != nil || !replaced && !errors.Is(err, ErrEnrollmentRejected) {
+				t.Fatalf("folding while the file moves: %v", err)
+			}
+			check()
+			if filesystem.Folded(name) {
+				t.Fatal("another file was folded")
+			}
+			moves = false
+			if err := fold(); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			if !filesystem.Folded(name) {
+				t.Fatal("the file was not folded afterwards")
+			}
+		})
+	}
+}
+
+// Two changes in the same moment can leave a file with the same time. So a file
+// that was changed just now is read only once a new change would show.
+func TestAFileIsReadForFoldingOnlyWhenAChangeWouldShow(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	content, reads := []byte("content\n"), 0
+	prepare := func(_ context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		reads++
+		info, err := os.Stat(source)
+		if err != nil {
+			return nil, nil, err
+		}
+		if age := time.Since(info.ModTime()); age < fileClockStep {
+			t.Errorf("%s was read %v after it was changed", source, age)
+		}
+		return mountSessionFixture(t, id, content), nil, nil
+	}
+	name := "/sessions/first.jsonl"
+	target := nativePathFromRoot(native, name)
+	if err := os.WriteFile(target, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filesystem.EnrollNativeFile(t.Context(), "first", name, NativeFileIdentity(info), EnrollOptions{Prepare: prepare}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target+".new", content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errno := filesystem.Rename(name+".new", name); errno != 0 {
+		t.Fatal(errno)
+	}
+	if err := filesystem.FoldNativeReplacements(t.Context(), prepare); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 {
+		t.Fatalf("%d files were read, want 2", reads)
 	}
 }
 

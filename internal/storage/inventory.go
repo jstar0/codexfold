@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
@@ -536,11 +537,12 @@ func (s *scanner) classifyStorePath(path string) *FileUsage {
 }
 
 func (s *scanner) addExternalReferences() error {
+	describe := mountid.Files()
 	for path := range s.snapshots {
 		if pathWithin(s.store, path) {
 			continue
 		}
-		if err := s.addExternalFile(&s.result.RetainedSnapshots, path, true); err != nil {
+		if err := s.addExternalFile(&s.result.RetainedSnapshots, path, describe, true); err != nil {
 			return err
 		}
 	}
@@ -557,15 +559,18 @@ func (s *scanner) addExternalReferences() error {
 		if pathWithin(s.store, path) {
 			continue
 		}
-		if err := s.addExternalFile(&s.result.NativeSources, path, false); err != nil {
+		if err := s.addExternalFile(&s.result.NativeSources, path, describe, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *scanner) addExternalFile(usage *FileUsage, path string, required bool) error {
-	info, err := os.Stat(path)
+func (s *scanner) addExternalFile(usage *FileUsage, path string, describe func(string) (os.FileInfo, error), required bool) error {
+	info, err := describe(path)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(path)
+	}
 	if errors.Is(err, os.ErrNotExist) && !required {
 		return nil
 	}
@@ -579,9 +584,13 @@ func (s *scanner) addExternalFile(usage *FileUsage, path string, required bool) 
 }
 
 func (s *scanner) addFile(usage *FileUsage, path string, info os.FileInfo) error {
-	identity, physicalBytes, err := physicalFile(path, info)
-	if err != nil {
-		return err
+	// A file of our own mount has no place on a disk that could be looked up.
+	identity, physicalBytes := path, (info.Size()+511)/512*512
+	if info.Sys() != nil {
+		var err error
+		if identity, physicalBytes, err = physicalFile(path, info); err != nil {
+			return err
+		}
 	}
 	usage.Files++
 	usage.ApparentBytes += info.Size()

@@ -26,6 +26,17 @@ folded() { find "$CODEX_HOME/fold-store/fs/sessions" -name state.json 2>/dev/nul
 wait_for() { for _ in $(seq 1 240); do if "$@"; then return 0; fi; sleep 0.5; done; return 1; }
 version() { "$programs/codexfold.exe" --version; }
 
+# opening FILE: the time to open it and read 4 KB, the median of 500 times
+opening() {
+  powershell -NoProfile -Command '& { $times = foreach ($i in 1..500) { $clock = [Diagnostics.Stopwatch]::StartNew(); $file = [IO.File]::OpenRead($args[0]); [void]$file.Read((New-Object byte[] 4096), 0, 4096); $clock.Stop(); $file.Close(); $clock.Elapsed.TotalMilliseconds }; ($times | Sort-Object)[250].ToString("0.000 ms") }' "$(cygpath -w "$1")"
+}
+times() {
+  powershell -NoProfile -Command "'Microsoft Defender watches files: ' + (Get-MpComputerStatus).RealTimeProtectionEnabled"
+  for _ in 1 2; do
+    echo "ordinary $(opening "$expected/sessions/2026/01/02/rollout-1.jsonl"), folded $(opening "$CODEX_HOME/sessions/2026/01/02/rollout-1.jsonl")"
+  done
+}
+
 has "$winfsp" && fail "this computer has WinFsp"
 [[ -e "$USERPROFILE/.codexfold" || -e "$programs" ]] && fail "this computer has CodexFold"
 
@@ -85,6 +96,18 @@ step "update"
 echo "$before, then $(version)"
 same
 wait_for all_folded || fail "folded $(folded) of 4 after the update"
+
+# Only on a CI machine, because it changes a setting. It turns the protection on
+# and never off, and it stays on from here, as on most computers.
+step "open a session with Microsoft Defender"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  times
+  powershell -NoProfile -Command 'Set-MpPreference -DisableRealtimeMonitoring $false; Start-Sleep 5'
+  times
+  same
+else
+  echo "skipped: this is not a CI machine"
+fi
 
 refused() {
   ! "$programs/codexfold-uninstall.exe" --quiet || fail "it was removed although $1"

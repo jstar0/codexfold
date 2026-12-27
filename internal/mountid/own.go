@@ -4,17 +4,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 )
 
 // Own is the mount this process serves itself.
 //
-// A process on Windows that reads through its own mount cannot end while such a
-// read waits for an answer: the thread waits for the mount, and the mount lasts
-// until the thread is gone. Everything that lists the volumes of the computer
-// then hangs too. Read and Lookup therefore ask the filesystem directly. Only
-// the Windows mount calls Serve; elsewhere they are ordinary file operations.
+// A process that is killed while it reads through its own mount cannot end: the
+// thread waits for the mount to answer, and the mount lasts until the thread is
+// gone. Everybody who uses the mount then hangs too, and no new service starts.
+// Read, Lookup and Files therefore ask the filesystem directly. The mounts of Linux and
+// Windows call Serve; elsewhere they are ordinary file operations.
 type Own struct {
 	MountPoint string
 	// Identity returns what a read of Path in the mount returns.
@@ -74,14 +75,57 @@ func Lookup(directory string) func(relative string) (fs.FileInfo, error) {
 	}
 }
 
+// Files returns what describes files by their whole path, as os.Lstat does.
+// Folders above a file may be links that lead into the mount. It remembers where
+// folders lead, so use it for one pass over many files.
+func Files() func(path string) (fs.FileInfo, error) {
+	mount := own.Load()
+	if mount == nil {
+		return os.Lstat
+	}
+	type place struct {
+		relative string
+		inside   bool
+	}
+	places := make(map[string]place)
+	var find func(directory string) place
+	find = func(directory string) place {
+		if known, ok := places[directory]; ok {
+			return known
+		}
+		var found place
+		if found.relative, found.inside = mount.relative(directory); !found.inside {
+			if parent := filepath.Dir(directory); parent != directory {
+				if above := find(parent); above.inside {
+					found = place{filepath.Join(above.relative, filepath.Base(directory)), true}
+				} else if target, err := os.Readlink(directory); err == nil {
+					found.relative, found.inside = mount.relative(target)
+				}
+			}
+		}
+		places[directory] = found
+		return found
+	}
+	return func(path string) (fs.FileInfo, error) {
+		if folder := find(filepath.Dir(path)); folder.inside {
+			return mount.Lstat(filepath.Join(folder.relative, filepath.Base(path)))
+		}
+		return os.Lstat(path)
+	}
+}
+
 func (o *Own) relative(path string) (string, bool) {
 	path = filepath.Clean(path)
-	if strings.EqualFold(path, o.MountPoint) {
+	if samePath(path, o.MountPoint) {
 		return "", true
 	}
 	prefix := o.MountPoint + string(filepath.Separator)
-	if len(path) <= len(prefix) || !strings.EqualFold(path[:len(prefix)], prefix) {
+	if len(path) <= len(prefix) || !samePath(path[:len(prefix)], prefix) {
 		return "", false
 	}
 	return path[len(prefix):], true
+}
+
+func samePath(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/replacefile"
 )
 
 func TestSessionDeletionPublishesExactProofAndPurgesData(t *testing.T) {
@@ -998,6 +1000,19 @@ func TestSessionDeletionPurgesWhatACrashLeftOfAControlFile(t *testing.T) {
 	}
 }
 
+func TestSessionDeletionPurgesAnUnfinishedCopy(t *testing.T) {
+	root, _, tombstone := sessionDeletionFixture(t)
+	if err := os.WriteFile(filepath.Join(tombstone.SessionPath, ".backing-785765025.tmp"), []byte("half a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if completed, err := AdvanceSessionDeletion(root, tombstone); !completed || err != nil {
+		t.Fatalf("completed=%t err=%v", completed, err)
+	}
+	if _, err := os.Lstat(tombstone.RetiredSessionPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the deleted session is still there: %v", err)
+	}
+}
+
 func TestSessionDeletionPurgePreservesUnknownNonemptyContentInsideKnownDirectories(t *testing.T) {
 	for _, relative := range []string{
 		filepath.Join(stateGenerationsDirectoryName, "foreign-evidence"),
@@ -1473,6 +1488,65 @@ func TestSessionDeletionPhysicalPurgeRejectsNoncanonicalNativeSnapshot(t *testin
 	assertDeletionSourcesPresent(t, tombstone)
 	if got, err := os.ReadFile(manifest.Session.RolloutPath); err != nil || len(got) == 0 {
 		t.Fatalf("noncanonical snapshot changed: bytes=%d err=%v", len(got), err)
+	}
+}
+
+// The service notes for every folded file how it is mounted, and writes that
+// note again when the file changed. A deletion at the same moment has to wait
+// for it. If it failed, the program that deletes the file would get an error.
+func TestADeletionWaitsForANoteThatIsBeingWritten(t *testing.T) {
+	root, session := deletableSessionFixture(t)
+	directory := filepath.Join(root, "fs", "sessions", session.State().SessionID)
+	note := filepath.Join(directory, "mounted.json")
+	stop, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				stopped <- nil
+				return
+			default:
+			}
+			if n%7 == 6 {
+				if err := replacefile.Remove(note); err != nil {
+					stopped <- err
+					return
+				}
+			}
+			temporary := filepath.Join(directory, ".mounted.tmp")
+			err := os.WriteFile(temporary, fmt.Appendf(nil, `{"generation":%d}`, n), 0o600)
+			if err := errors.Join(err, replacefile.Replace(temporary, note)); err != nil {
+				stopped <- err
+				return
+			}
+		}
+	}()
+	storeRoot, err := openSessionDeletionStoreRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storeRoot.Close()
+	waits := 0
+	for deadline := time.Now().Add(10 * time.Second); waits < 50 && time.Now().Before(deadline); {
+		_, err := captureSessionDeletionProtocolMetadata(storeRoot, directory)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, ErrSessionDeletionBusy) {
+			t.Errorf("the deletion failed: %v", err)
+			break
+		}
+		waits++
+	}
+	close(stop)
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if waits == 0 && !t.Failed() {
+		t.Fatal("the note was never written at the same moment")
+	}
+	if _, err := PublishSessionDeletion(root, session.State(), "/sessions/a.jsonl"); err != nil {
+		t.Fatal(err)
 	}
 }
 

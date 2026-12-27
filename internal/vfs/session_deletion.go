@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -220,12 +221,23 @@ func captureSessionDeletionProtocolMetadata(storeRoot *sessionDeletionStoreRoot,
 		{NativeRetirementFilename, &metadata.nativeRetirementProof},
 	} {
 		path := filepath.Join(directory, item.name)
-		if _, err := storeRoot.lstat(path); errors.Is(err, os.ErrNotExist) {
+		err := replacefile.WhileBusy(func() error {
+			_, err := storeRoot.lstat(path)
+			return err
+		})
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return sessionDeletionProtocolMetadata{}, err
 		}
-		identity, err := storeRoot.captureStableRegularFile(path)
+		var identity NativeFile
+		err = replacefile.WhileBusy(func() (err error) {
+			identity, err = storeRoot.captureStableRegularFile(path)
+			return err
+		})
+		if errors.Is(err, os.ErrNotExist) {
+			return sessionDeletionProtocolMetadata{}, fmt.Errorf("%w: %s was removed meanwhile", ErrSessionDeletionBusy, item.name)
+		}
 		if err != nil {
 			return sessionDeletionProtocolMetadata{}, fmt.Errorf("capture deletion protocol metadata %s: %w", item.name, err)
 		}
@@ -409,7 +421,7 @@ func advanceSessionDeletionLocked(root string, tombstone SessionDeletion) (bool,
 			return false, err
 		}
 		tombstone = refreshed
-	} else if err := verifyDeletionState(activeSessionPath, tombstone); err != nil {
+	} else if err := errors.Join(verifyDeletionState(activeSessionPath, tombstone), RemoveWorkingFiles(activeSessionPath)); err != nil {
 		return false, err
 	}
 	deletionState, _, err := readSessionState(filepath.Join(activeSessionPath, "state.json"))

@@ -236,7 +236,7 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 		return nil, nil, fmt.Errorf("open managed session state root: %w", err)
 	}
 	defer sessionsDirectory.Close()
-	entries, err := sessionsDirectory.ReadDir(-1)
+	entries, err := readSessionEntries(sessionsDirectory)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read managed session states: %w", err)
 	}
