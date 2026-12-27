@@ -157,7 +157,7 @@ func (f *foldedFile) check() {
 // foldAgain asks the daemon for it and returns the new id and the answer.
 func (f *foldedFile) foldAgain() (string, enrollmentResult) {
 	f.t.Helper()
-	written, err := writtenSinceFolded(f.store)
+	written, err := writtenSinceFolded(context.Background(), f.store)
 	if err != nil || len(written) != 1 || written[0].Route != f.route || !written[0].Again {
 		f.t.Fatalf("files worth folding again = %+v, %v", written, err)
 	}
@@ -238,7 +238,7 @@ func TestFoldAgainStoresWhatWasWrittenAndKeepsEverythingElse(t *testing.T) {
 			f.check()
 			f.finish()
 			f.check()
-			if again, err := writtenSinceFolded(f.store); err != nil || len(again) != 0 {
+			if again, err := writtenSinceFolded(context.Background(), f.store); err != nil || len(again) != 0 {
 				t.Fatalf("it is folded a third time: %+v, %v", again, err)
 			}
 
@@ -546,7 +546,7 @@ func TestOnlyFilesWithMuchNewContentAreFoldedAgain(t *testing.T) {
 	f := newFoldedFile(t, 24<<20)
 	want := func(count int, why string) {
 		t.Helper()
-		if written, err := writtenSinceFolded(f.store); err != nil || len(written) != count {
+		if written, err := writtenSinceFolded(context.Background(), f.store); err != nil || len(written) != count {
 			t.Fatalf("%s: %d file(s), want %d (%v)", why, len(written), count, err)
 		}
 	}
@@ -607,7 +607,7 @@ func TestCycleFoldsAgainWhatWasWritten(t *testing.T) {
 		if waiting := enrollmentRemainingWaiting(result); waiting != 0 {
 			t.Fatalf("%d files are said to wait for folding", waiting)
 		}
-		if folded := enrollmentManagedCount(flags); folded != 1 {
+		if folded := enrollmentManagedCount(context.Background(), flags); folded != 1 {
 			t.Fatalf("%d files are said to be folded, want 1", folded)
 		}
 		return result

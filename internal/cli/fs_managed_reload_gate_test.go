@@ -175,3 +175,59 @@ func TestManagedReloadGateDistrustsAFingerprintWithAFreshChange(t *testing.T) {
 		t.Fatal("did not trust a fingerprint once its changes were old")
 	}
 }
+
+// Between two looks at every session directory the reload only lists them. The
+// listing has to show what is published, and must not be trusted for long.
+func TestManagedReloadGlanceStandsInForTheFingerprintOnlyBriefly(t *testing.T) {
+	store := managedReloadGateStore(t)
+	ageManagedReloadGateStore(t, store)
+	now := time.Now()
+	gate := newManagedReloadGate(time.Hour)
+	gate.now = func() time.Time { return now }
+	glance := func(version uint64) [32]byte {
+		t.Helper()
+		seen, err := managedReloadGlanceOf(store, version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seen
+	}
+	before := glance(1)
+	gate.finish(managedReloadGateFingerprint(t, store, 1), now, true)
+	if gate.glanced(before) {
+		t.Fatal("trusted a listing before any look")
+	}
+	gate.looked(before, now)
+	if !gate.glanced(glance(1)) {
+		t.Fatal("an unchanged store does not look unchanged")
+	}
+	if gate.glanced(glance(2)) {
+		t.Fatal("did not see that the namespace changed")
+	}
+	entries, err := os.ReadDir(filepath.Join(store, "fs", "sessions"))
+	if err != nil || len(entries) == 0 {
+		t.Fatal("no session to change", err)
+	}
+	directory := filepath.Join(store, "fs", "sessions", entries[0].Name())
+	temporary := filepath.Join(directory, "state.json.tmp")
+	if err := os.WriteFile(temporary, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temporary, filepath.Join(directory, "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	after := glance(1)
+	if gate.glanced(after) {
+		t.Fatal("did not see a published state")
+	}
+	gate.looked(after, now)
+	now = now.Add(managedReloadLookInterval)
+	if gate.glanced(after) {
+		t.Fatal("still trusted a listing after the look interval")
+	}
+	gate.looked(after, now)
+	gate.invalidate()
+	if gate.glanced(after) {
+		t.Fatal("trusted a listing after an in-process change")
+	}
+}
