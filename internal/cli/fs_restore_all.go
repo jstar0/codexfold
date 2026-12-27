@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -293,7 +294,9 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 // whose content is in no session file, as after `fold --remove-source`. Such a
 // file may also have been changed elsewhere or deleted on purpose since. That
 // cannot be told from here, so the person decides. A record that cannot be read
-// is listed as well.
+// is listed as well. The record of a session that the service wrote back stays
+// after it, and is not listed: the file has a record of its own once it is
+// folded again.
 func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
 	if errors.Is(err, os.ErrNotExist) {
@@ -303,6 +306,7 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		return nil, err
 	}
 	var found []string
+	var back map[string][]string
 	var bySize map[int64][]string
 	for _, entry := range entries {
 		id, isManifest := strings.CutSuffix(entry.Name(), ".json")
@@ -318,6 +322,20 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		if err != nil {
 			found = append(found, id)
 			continue
+		}
+		if back == nil {
+			if back, err = writtenBack(store); err != nil {
+				return nil, err
+			}
+		}
+		if records := back[id]; len(records) != 0 {
+			record, err := buildid.FileSHA256(fold.ManifestPath(store, id))
+			if err != nil {
+				return nil, err
+			}
+			if slices.Contains(records, record) {
+				continue
+			}
 		}
 		if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
 			continue
@@ -342,6 +360,25 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 		}
 	}
 	return found, nil
+}
+
+// writtenBack returns the hashes of the records that the service had and gave an
+// ordinary file back, by session. It keeps the state it had until then.
+func writtenBack(store string) (map[string][]string, error) {
+	records := map[string][]string{}
+	folder := filepath.Join(store, "fs", "retired")
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, entry := range entries {
+		var state vfs.SessionState
+		data, err := os.ReadFile(filepath.Join(folder, entry.Name(), "state.json"))
+		if err == nil && json.Unmarshal(data, &state) == nil { // else it proves nothing
+			records[state.SessionID] = append(records[state.SessionID], state.ManifestSHA256)
+		}
+	}
+	return records, nil
 }
 
 // sessionFilesBySize lists the ordinary files in the session folders, which are

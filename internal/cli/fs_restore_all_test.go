@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -11,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/vfs"
 )
 
 // A session folded by hand with its original removed is only in the store,
@@ -88,6 +91,50 @@ func TestRestoreAllNamesSessionsThatAreOnlyInTheStore(t *testing.T) {
 	}
 	if output := run("fs", "restore-all"); !strings.Contains(output, "only_in_store=0 ") || strings.Count(output, "\n") != 1 {
 		t.Fatalf("restore-all said %q", output)
+	}
+}
+
+// Whoever cancels turning off gets the files folded again, under new records.
+// The old ones are no sessions that would be lost.
+func TestRestoreAllDoesNotNameSessionsThatWereWrittenBack(t *testing.T) {
+	home := t.TempDir()
+	store := filepath.Join(home, "fold-store")
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"back", "back-2", "by-hand-since"} {
+		path := filepath.Join(home, "sessions", id+".jsonl")
+		if err := os.WriteFile(path, []byte("content of "+id+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fold.Fold(t.Context(), fold.Session{ID: id, RolloutPath: path}, fold.FoldOptions{
+			StoreDir: store, Apply: true, RemoveSource: true, AllowActive: true, FieldThreshold: 4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retire := func(id, record string) {
+		t.Helper()
+		directory := filepath.Join(store, "fs", "retired", id+"-1798372121552189801")
+		data, err := json.Marshal(vfs.SessionState{SessionID: id, ManifestSHA256: record})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.MkdirAll(directory, 0o700), os.WriteFile(filepath.Join(directory, "state.json"), data, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := buildid.FileSHA256(fold.ManifestPath(store, "back"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retire("back", record)
+	// Neither another session's state nor an older record of the same one counts.
+	retire("back-2", record)
+	retire("by-hand-since", strings.Repeat("0", 64))
+	found, err := storedOnly(t.Context(), home, store, filepath.Join(home, "fold-native"))
+	if err != nil || !slices.Equal(found, []string{"back-2", "by-hand-since"}) {
+		t.Fatalf("only in the store: %q, %v", found, err)
 	}
 }
 
