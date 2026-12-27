@@ -52,6 +52,19 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, deleting a folded file always deletes it, and replacing one always
+  works. Before, a file got another number when it was folded, and macOS took it
+  for two files. A program could then be told that a file was gone while it was
+  still there, or that a file it wanted to replace did not exist. No content was
+  lost.
+- On macOS, a folder can be listed while files in it come and go. Before, any
+  change in between ended the listing with "Stale NFS file handle". Codex ran into
+  this at its start, when it packs old sessions.
+- On macOS, a change that takes more than two seconds no longer fails with an
+  input/output error while CodexFold is still making it, and one that is under way
+  when CodexFold is killed is finished a few seconds later. If such a change was
+  shortening the file, programs could read wrong content from it until the Mac was
+  restarted.
 - A crash at one moment of folding a file for the first time no longer stops all
   folding and restoring until somebody removes what was left of it.
 - `fs restore-all` goes on while files still come back, instead of giving up when
