@@ -125,6 +125,9 @@ func converse(s *setup.Setup, removing bool, logPath string) error {
 		var problem setup.Problem
 		switch {
 		case err == nil:
+			if len(s.Deleted) != 0 {
+				done.Text = words.Text("removedSome", len(s.Deleted))
+			}
 			if done.Title != "" {
 				s.UI.Ask(done)
 			}

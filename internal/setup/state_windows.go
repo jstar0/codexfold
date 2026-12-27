@@ -62,23 +62,29 @@ func (s *Setup) onlyInStore(ctx context.Context) ([]string, error) {
 	if jsonErr := json.Unmarshal(output, &result); jsonErr != nil && err == nil {
 		err = fmt.Errorf("ask for the sessions that are only in the store: %w", jsonErr)
 	}
-	if len(result.OnlyInStore) != 0 {
-		return result.OnlyInStore, nil // whatever else went wrong
-	}
-	return nil, err
+	return result.OnlyInStore, err
 }
 
-// tellOnlyInStore says which sessions would be lost with the store.
-func (s *Setup) tellOnlyInStore(sessions []string) error {
-	if len(sessions) == 0 {
+// mayDelete asks whether these sessions may be lost with the store, and returns
+// a Problem that names them if not. Each one is only asked for once.
+func (s *Setup) mayDelete(sessions []string) error {
+	open := slices.DeleteFunc(slices.Clone(sessions), func(id string) bool { return slices.Contains(s.Deleted, id) })
+	if len(open) == 0 {
 		return nil
 	}
 	const shown = 8
-	list := strings.Join(sessions[:min(len(sessions), shown)], "\n")
-	if len(sessions) > shown {
+	list := strings.Join(open[:min(len(open), shown)], "\n")
+	if len(open) > shown {
 		list += "\n…"
 	}
-	return Problem{s.Words.Text("onlyInStore", len(sessions), list, filepath.Join(s.folder, commandProgram), sessions[0])}
+	program := filepath.Join(s.folder, commandProgram)
+	text := s.Words.Text("onlyInStore", len(open), list, program, open[0], program)
+	if !s.UI.Ask(Page{Title: s.Words.Text("onlyInStoreTitle"), Text: text, Button: s.Words.Text("onlyInStoreDelete"), Trouble: true, Careful: true}) {
+		return Problem{text}
+	}
+	fmt.Fprintln(s.Log, "may be deleted:", strings.Join(open, " "))
+	s.Deleted = append(s.Deleted, open...)
+	return nil
 }
 
 // removeStore deletes the folded copies once every session is an ordinary file.
@@ -90,13 +96,17 @@ func (s *Setup) removeStore(ctx context.Context) error {
 	if folded, err := s.folded(); err != nil || len(folded) != 0 {
 		return errors.Join(err, fmt.Errorf("%d folded sessions are not written back, so fold-store stays", len(folded)))
 	}
-	if sessions, err := s.onlyInStore(ctx); err != nil || len(sessions) != 0 {
-		return errors.Join(err, s.tellOnlyInStore(sessions))
+	sessions, err := s.onlyInStore(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.mayDelete(sessions); err != nil {
+		return err
 	}
 	native := filepath.Join(s.home, "fold-native")
 	left := ""
 	var folders []string
-	err := filepath.WalkDir(native, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(native, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

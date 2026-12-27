@@ -193,7 +193,11 @@ func (d *Dialog) page(page Page, busy bool) []byte {
 		keep = append(keep, buttons)
 		u64(uint64(uintptr(unsafe.Pointer(&buttons[0]))))
 	}
-	u32(0) // the first button is the default
+	if page.Careful {
+		u32(cancelButton)
+	} else {
+		u32(0) // the first button is the default
+	}
 	u32(0) // no radio buttons
 	u64(0)
 	u32(0)

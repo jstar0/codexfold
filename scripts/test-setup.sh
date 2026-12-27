@@ -108,6 +108,11 @@ cp "$only" "$work/only.jsonl"
 "$programs/codexfold.exe" fold only-copy --path "$(cygpath -w "$only")" --apply --remove-source --allow-active >/dev/null
 [[ ! -e "$only" ]] || fail "the original is still there"
 refused "a session is only in the store"
+# A damaged record counts as well. Only a person can let these go, in the window.
+echo damaged > "$CODEX_HOME/fold-store/manifests/damaged.json"
+refused "the record of a session is damaged"
+grep -q '^damaged$' "$TEMP/codexfold-setup.log" || fail "the damaged record was not named"
+rm "$CODEX_HOME/fold-store/manifests/damaged.json"
 # The service may be packing at this moment, and the command then fails once.
 put_back() { "$programs/codexfold.exe" materialize only-copy >/dev/null; }
 wait_for put_back || fail "the only copy did not come back"
