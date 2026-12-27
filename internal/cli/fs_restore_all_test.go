@@ -102,7 +102,7 @@ func TestRestoreAllDoesNotNameSessionsThatWereWrittenBack(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"back", "back-2", "by-hand-since"} {
+	for _, id := range []string{"back", "back-2", "by-hand-since", "in-store", "in-store-old"} {
 		path := filepath.Join(home, "sessions", id+".jsonl")
 		if err := os.WriteFile(path, []byte("content of "+id+"\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -124,16 +124,32 @@ func TestRestoreAllDoesNotNameSessionsThatWereWrittenBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	record, err := buildid.FileSHA256(fold.ManifestPath(store, "back"))
-	if err != nil {
+	record := func(id string) string {
+		t.Helper()
+		sum, err := buildid.FileSHA256(fold.ManifestPath(store, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	retire("back", record("back"))
+	// Neither another session's state nor an older record of the same one counts.
+	retire("back-2", record("back"))
+	retire("by-hand-since", strings.Repeat("0", 64))
+	// Nor does a copy that is in the store itself, where `fs rollback` puts it.
+	retire("in-store", record("in-store"))
+	retire("in-store-old", record("in-store-old"))
+	copies := filepath.Join(store, "fs", "fallbacks", "in-store")
+	if err := os.MkdirAll(copies, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	retire("back", record)
-	// Neither another session's state nor an older record of the same one counts.
-	retire("back-2", record)
-	retire("by-hand-since", strings.Repeat("0", 64))
+	for _, folder := range []string{copies, filepath.Join(store, "fs", "retired", "in-store-old-1798372121552189801")} {
+		if err := os.WriteFile(filepath.Join(folder, "fallback-current.jsonl"), []byte("the only file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	found, err := storedOnly(t.Context(), home, store, filepath.Join(home, "fold-native"))
-	if err != nil || !slices.Equal(found, []string{"back-2", "by-hand-since"}) {
+	if err != nil || !slices.Equal(found, []string{"back-2", "by-hand-since", "in-store-old", "in-store"}) {
 		t.Fatalf("only in the store: %q, %v", found, err)
 	}
 }

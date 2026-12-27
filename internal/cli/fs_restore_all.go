@@ -294,8 +294,8 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 // whose content is in no session file, as after `fold --remove-source`. Such a
 // file may also have been changed elsewhere or deleted on purpose since. That
 // cannot be told from here, so the person decides. A record that cannot be read
-// is listed as well. The record of a session that the service wrote back stays
-// after it, and is not listed: the file has a record of its own once it is
+// is listed as well. The record of a session that got its file back outside the
+// store stays, and is not listed: the file has a record of its own once it is
 // folded again.
 func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
@@ -362,8 +362,10 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 	return found, nil
 }
 
-// writtenBack returns the hashes of the records that the service had and gave an
-// ordinary file back, by session. It keeps the state it had until then.
+// writtenBack returns the hashes of the records whose sessions got an ordinary
+// file back, by session. The state they had until then is kept. `fs rollback`
+// without --canonical-namespace puts the file into the store, where it does not
+// count: it goes when the store is deleted.
 func writtenBack(store string) (map[string][]string, error) {
 	records := map[string][]string{}
 	folder := filepath.Join(store, "fs", "retired")
@@ -373,8 +375,18 @@ func writtenBack(store string) (map[string][]string, error) {
 	}
 	for _, entry := range entries {
 		var state vfs.SessionState
-		data, err := os.ReadFile(filepath.Join(folder, entry.Name(), "state.json"))
-		if err == nil && json.Unmarshal(data, &state) == nil { // else it proves nothing
+		directory := filepath.Join(folder, entry.Name())
+		data, err := os.ReadFile(filepath.Join(directory, "state.json"))
+		if err != nil || json.Unmarshal(data, &state) != nil || !validSessionID(state.SessionID) {
+			continue // It proves nothing.
+		}
+		if copies, err := os.ReadDir(filepath.Join(store, "fs", "fallbacks", state.SessionID)); len(copies) != 0 || err != nil && !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		// Older versions put it next to the state.
+		_, current := os.Lstat(filepath.Join(directory, "fallback-current.jsonl"))
+		_, quarantine := os.Lstat(filepath.Join(directory, "quarantine-current.jsonl"))
+		if errors.Is(current, os.ErrNotExist) && errors.Is(quarantine, os.ErrNotExist) {
 			records[state.SessionID] = append(records[state.SessionID], state.ManifestSHA256)
 		}
 	}
