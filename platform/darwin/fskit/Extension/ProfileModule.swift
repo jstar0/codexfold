@@ -1310,6 +1310,23 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         if verifier != .initial, verifier.rawValue != currentVersion {
             throw POSIXError(.ESTALE)
         }
+        pack(entries, from: start, attributes: desiredAttributes, into: packer)
+        return FSDirectoryVerifier(rawValue: currentVersion)
+    }
+
+    func entries(of directory: FSItem) throws -> [WireEntry] {
+        guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
+            throw POSIXError(.ENOTDIR)
+        }
+        return try client.readDir(directory.entry.path)
+    }
+
+    func pack(
+        _ entries: [WireEntry],
+        from start: Int,
+        attributes desiredAttributes: FSItem.GetAttributesRequest?,
+        into packer: FSDirectoryEntryPacker
+    ) {
         for index in start..<entries.count {
             let entry = entries[index]
             let packed = packer.packEntry(
@@ -1321,7 +1338,6 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             )
             if !packed { break }
         }
-        return FSDirectoryVerifier(rawValue: currentVersion)
     }
 
     func xattr(_ name: FSFileName, of item: FSItem) throws -> Data {
