@@ -251,6 +251,7 @@ func readMountedForTest(t *testing.T, filesystem *mountfs.Filesystem, route stri
 }
 
 func TestEnrollmentDaemonCommitsANativeFileUnderAFileID(t *testing.T) {
+	needsMount(t)
 	content := []byte("{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\"}}\n{\"type\":\"event_msg\",\"payload\":{\"message\":\"daemon enrollment keeps every byte\"}}\n")
 	filesystem, home, store, route, nativePath := daemonEnrollmentFixture(t, content)
 	id := writeEnrollmentRequestForTest(t, store, route, nativePath)
@@ -304,6 +305,7 @@ func TestEnrollmentDaemonRejectsAFileThatChangedAfterItWasObserved(t *testing.T)
 // A fresh install has never published a pack: the first enrollment must still
 // commit, serving the newly folded objects from loose storage.
 func TestEnrollmentDaemonCommitsIntoAStoreWithNoPackYet(t *testing.T) {
+	needsMount(t)
 	content := []byte("{\"type\":\"session_meta\",\"payload\":{\"id\":\"first\"}}\n{\"type\":\"event_msg\",\"payload\":{\"message\":\"the very first enrollment\"}}\n")
 	filesystem, home, store, route, nativePath := daemonEnrollmentFixtureWithPack(t, content, false)
 	if packPublished(store) {
@@ -330,6 +332,7 @@ func TestEnrollmentDaemonCommitsIntoAStoreWithNoPackYet(t *testing.T) {
 // request. The replay must answer "committed" and leave the published session
 // and everything it owns in place.
 func TestEnrollmentDaemonReplayOfACommittedRequestKeepsTheSession(t *testing.T) {
+	needsMount(t)
 	content := []byte("{\"type\":\"session_meta\",\"payload\":{\"id\":\"replay\"}}\n{\"type\":\"event_msg\",\"payload\":{\"message\":\"published once\"}}\n")
 	filesystem, home, store, route, nativePath := daemonEnrollmentFixture(t, content)
 	info, err := os.Lstat(nativePath)
@@ -433,7 +436,11 @@ func TestAFoldIsToldTheSizeOfTheStore(t *testing.T) {
 	if err := processEnrollmentRequests(context.Background(), filesystem, home, store); err != nil {
 		t.Fatal(err)
 	}
-	if result := readEnrollmentResultForTest(t, store, id); !result.Committed {
+	result := readEnrollmentResultForTest(t, store, id)
+	if strings.Contains(result.Error, "unavailable on this platform") {
+		t.Skip(result.Error) // folding while the service runs needs it
+	}
+	if !result.Committed {
 		t.Fatalf("not folded: %+v", result)
 	}
 	if told < before {

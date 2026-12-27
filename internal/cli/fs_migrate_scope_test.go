@@ -15,6 +15,7 @@ import (
 )
 
 func TestFSMigrateApplyUsesTargetProofWithUnrelatedUnpackedManifest(t *testing.T) {
+	needsMount(t)
 	allowFixtureMount(t)
 	home, store, native := fsFixture(t, true)
 	otherPath := filepath.Join(home, "unrelated.jsonl")

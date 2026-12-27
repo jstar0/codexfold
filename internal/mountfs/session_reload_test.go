@@ -92,7 +92,6 @@ func openRoute(t *testing.T, filesystem *Filesystem, flags int) uint64 {
 	if errno != 0 {
 		t.Fatalf("open: %v", errno)
 	}
-	t.Cleanup(func() { filesystem.Release(handle) }) // Windows deletes no open file
 	return handle
 }
 
