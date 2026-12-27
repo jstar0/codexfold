@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -52,6 +53,8 @@ var errEnrollmentStopped = errors.New("automatic folding stopped")
 var enrollmentPolicyPollInterval = 2 * time.Second
 
 var enrollmentPolicyMinInterval = 30 * time.Second
+
+var enrollmentBacklogMinPause = 5 * time.Second
 
 type FSEnrollmentApplyResult struct {
 	Plan        enroll.Plan                   `json:"plan"`
@@ -523,6 +526,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 				}
 			}
 		}()
+		cycleStarted := time.Now()
 		// Folding Codex .zst files adds manifests; one appearing between this
 		// cycle's pack build and its loose retirement fails the pack-only proof.
 		storeMaintenanceMu.Lock()
@@ -574,7 +578,12 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		}
 		control = resolveEnrollmentControl(flags, interval)
 		if control.Enabled {
-			nextApply = time.Now().Add(effectiveEnrollmentInterval(control, interval))
+			pause := effectiveEnrollmentInterval(control, interval)
+			if err == nil && control.BatchSize <= 0 && enrollmentHasBacklog(result) {
+				// Half of the time is left to everybody else.
+				pause = min(pause, max(enrollmentBacklogMinPause, time.Since(cycleStarted)))
+			}
+			nextApply = time.Now().Add(pause)
 			progress.Phase = enroll.PhaseIdle
 			if err == nil && result.Maintenance.ReclaimDeferred {
 				progress.Phase = enroll.PhaseWaitingReclaim
@@ -588,6 +597,16 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		progress = applyEnrollmentControl(progress, flags, control)
 		publishEnrollmentProgress(flags, progress)
 	}
+}
+
+// enrollmentHasBacklog reports that a round folded files and left others that
+// were ready only because it was full. While Codex keeps the store busy and the
+// originals cannot be removed, folding more would only take up space.
+func enrollmentHasBacklog(result FSEnrollmentApplyResult) bool {
+	return result.Apply.Applied > 0 && !result.Maintenance.ReclaimDeferred &&
+		slices.ContainsFunc(result.Plan.Decisions, func(decision enroll.Decision) bool {
+			return slices.Equal(decision.Reasons, []enroll.Reason{enroll.ReasonBatchLimit})
+		})
 }
 
 func enrollmentFailureKind(err error) string {
