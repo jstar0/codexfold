@@ -3,6 +3,7 @@
 package vfs
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -32,30 +33,20 @@ func openWriterLeaseFile(path string, create bool) (*os.File, error) {
 	if !before.Mode().IsRegular() {
 		return nil, errors.New("writer lease is not a regular file")
 	}
-	aliasFile, err := os.CreateTemp(filepath.Dir(filepath.Dir(path)), ".codexfold-writer-*.lease")
-	if err != nil {
-		return nil, err
-	}
-	alias := aliasFile.Name()
-	if err := aliasFile.Close(); err != nil {
-		_ = os.Remove(alias)
-		return nil, err
-	}
-	if err := os.Remove(alias); err != nil {
-		return nil, err
-	}
+	alias := filepath.Join(filepath.Dir(filepath.Dir(path)), ".codexfold-writer-"+rand.Text()+".lease")
 	if err := os.Link(path, alias); err != nil {
 		return nil, fmt.Errorf("link published writer lease: %w", err)
 	}
-	defer os.Remove(alias)
 	file, err = openSharedWriterLeaseFile(alias, false)
 	if err != nil {
+		_ = os.Remove(alias)
 		return nil, err
 	}
 	opened, statErr := file.Stat()
 	after, pathErr := os.Lstat(path)
 	if statErr != nil || pathErr != nil || !os.SameFile(before, opened) || !os.SameFile(opened, after) {
 		_ = file.Close()
+		_ = os.Remove(alias)
 		return nil, errors.Join(statErr, pathErr, errors.New("writer lease changed while opening its external alias"))
 	}
 	if err := os.Remove(alias); err != nil {
@@ -121,8 +112,10 @@ func unlockWriterFile(file *os.File) error {
 	return windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, new(windows.Overlapped))
 }
 
+// The file is only open for a moment here, so it needs no alias. Making one for
+// every session took most of the time that the service needs to start.
 func cleanupStaleWriterLease(path string) error {
-	file, err := openWriterLeaseFile(path, true)
+	file, err := openSharedWriterLeaseFile(path, true)
 	if err != nil {
 		return err
 	}

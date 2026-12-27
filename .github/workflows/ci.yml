@@ -182,13 +182,41 @@ jobs:
           cache: true
       - run: go build ./cmd/codexfold
       - run: go vet ./...
-      # Reports "not built yet" until Windows has a service, then runs in full.
+      - run: go test ./... -count=1
+
+  # Follows docs/install.md with the real Codex and a real WinFsp mount.
+  windows-mount:
+    name: windows-mount
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install WinFsp and let it register mounts
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
+          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
+          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - name: Install, fold, write and uninstall
         shell: bash
-        run: ./scripts/test-install.sh ./codexfold.exe
-      - name: Test everything except the packages that only serve a mount
-        shell: bash
-        run: go test $(go list ./... | grep -vE '/internal/(compat|fskitstatus|mountfs|service|vfs)$') -count=1
+        run: |
+          mkdir "$RUNNER_TEMP/archive"
+          go build -o "$RUNNER_TEMP/archive/codexfold.exe" ./cmd/codexfold
+          go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/archive/codexfold-service.exe" ./cmd/codexfold-service
+          npm install --global @openai/codex@0.177.3
+          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold.exe" codex
+      - name: Test the WinFsp mount
+        env:
+          CODEXFOLD_RUN_WINFSP_TEST: "1"
+        run: go test ./internal/mountfs ./internal/service -run "TestWindows|TestKilledService" -count=1 -timeout 5m
 
   # Opens the real window, and installs and removes the app like a person would.
   interface:
@@ -249,5 +277,6 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-windows-amd64.exe" ./cmd/codexfold
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-app-linux-amd64" ./cmd/codexfold-app
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/codexfold-app-windows-amd64.exe" ./cmd/codexfold-app
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/codexfold-service-windows-amd64.exe" ./cmd/codexfold-service
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-linux.test" ./internal/testfs
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-windows.test.exe" ./internal/testfs

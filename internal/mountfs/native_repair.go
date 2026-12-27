@@ -259,7 +259,7 @@ func rewriteNativeRollout(ctx context.Context, filePath string, original os.File
 		_ = os.Remove(temporary)
 		return cause
 	}
-	source, err := os.OpenFile(filePath, os.O_RDONLY, 0)
+	source, err := openNative(filePath, os.O_RDONLY)
 	if err != nil {
 		return cleanup(err)
 	}

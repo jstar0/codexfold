@@ -16,7 +16,6 @@ import (
 // A client that compresses a session can leave the folded original where it
 // was. The report then has both copies on disk but one session's content.
 func TestStorageReportCountsASessionWithACompressedCopyOnce(t *testing.T) {
-	needsMount(t)
 	ctx := context.Background()
 	content := bytes.Repeat([]byte("{\"type\":\"event_msg\",\"payload\":\"the same session twice\"}\n"), 2000)
 	filesystem, home, store, route, nativePath := daemonEnrollmentFixture(t, content)

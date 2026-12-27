@@ -18,6 +18,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -100,7 +101,7 @@ func submitEnrollment(ctx context.Context, store string, request enrollmentReque
 				return enrollmentResult{}, errors.New("no daemon picked up the enrollment request; is `fs serve` running for this store?")
 			}
 		}
-		if data, err := os.ReadFile(resultPath); err == nil {
+		if data, err := replacefile.Read(resultPath); err == nil {
 			var result enrollmentResult
 			if err := json.Unmarshal(data, &result); err != nil {
 				return enrollmentResult{}, fmt.Errorf("decode enrollment result: %w", err)
