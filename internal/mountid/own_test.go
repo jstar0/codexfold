@@ -91,3 +91,42 @@ func TestFilesBehindALinkIntoTheOwnMount(t *testing.T) {
 		t.Fatalf("asked = %q", asked)
 	}
 }
+
+func TestResolveStopsAtTheOwnMount(t *testing.T) {
+	// The folder for temporary files can be behind a link itself.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, home, outside := filepath.Join(root, "real"), filepath.Join(root, "home"), filepath.Join(root, "outside")
+	if err := errors.Join(os.MkdirAll(real, 0o700), os.MkdirAll(outside, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is at the mount, so the system cannot answer.
+	mount := filepath.Join(home, "mount")
+	for link, target := range map[string]string{
+		home: real, filepath.Join(real, "sessions"): filepath.Join(mount, "sessions"), filepath.Join(real, "other"): outside,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skip(err)
+		}
+	}
+	end, err := Serve(Own{MountPoint: mount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	for path, want := range map[string]string{
+		filepath.Join(home, "sessions", "2026", "a.jsonl"): filepath.Join(real, "mount", "sessions", "2026", "a.jsonl"),
+		filepath.Join(mount, "sessions", "a.jsonl"):        filepath.Join(real, "mount", "sessions", "a.jsonl"),
+		mount:                        filepath.Join(real, "mount"),
+		filepath.Join(home, "other"): outside,
+	} {
+		if got, err := Resolve(path); err != nil || got != want {
+			t.Errorf("Resolve(%s) = %q, %v, want %q", path, got, err, want)
+		}
+	}
+	if _, err := Resolve(filepath.Join(home, "missing")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing file: %v", err)
+	}
+}

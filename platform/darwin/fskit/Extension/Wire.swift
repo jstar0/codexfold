@@ -1655,26 +1655,27 @@ final class DaemonClient {
         _ operation: (WireConnection) throws -> Void
     ) throws {
         let deadline = patience(changeTimeout)
-        var sent = false
-        for _ in 0..<8 where !deadline.hasPassed {
+        var requests = 0
+        while requests < 8, !deadline.hasPassed {
             let current: (connection: WireConnection, epoch: UInt64)
             do {
                 current = try makeConnection(noLaterThan: deadline)
             } catch {
+                // Somebody with less patience may have ended this attempt.
                 guard isWireTransportError(error) else { throw error }
                 continue
             }
             defer { current.connection.close() }
+            requests += 1
             do {
                 try current.connection.setIdleTimeout(changeTimeout)
                 return try operation(current.connection)
             } catch let error as POSIXError {
-                if sent && isDone(error.code) { return }
+                if requests > 1 && isDone(error.code) { return }
                 guard isWireTransportError(error) else { throw error }
                 // The service is there and still at it. A second request could
                 // be made after a later change, and undo that one.
                 if error.code == .ETIMEDOUT { break }
-                sent = true
                 try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
             }
         }

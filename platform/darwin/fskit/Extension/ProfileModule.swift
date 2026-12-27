@@ -1298,14 +1298,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             item.update(entry)
             return entry
         } catch {
-            // Same contract as lookupItem: a transport failure means the
-            // backend is restarting, not that the item is gone. EAGAIN asks
-            // FSKit to retry rather than surface a phantom ENOENT.
-            if isWireTransportError(error) {
-                logger.notice("getAttributes during backend recovery path=\(item.entry.path, privacy: .public) error=\(String(describing: error), privacy: .public)")
-                throw POSIXError(.EAGAIN)
-            }
-            throw error
+            guard isWireTransportError(error) else { throw error }
+            logger.notice("getAttributes during backend recovery path=\(item.entry.path, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            // macOS 26 asks for this right after the lookup, and drops the file
+            // after an error here too.
+            guard !item.deleted else { throw POSIXError(.EAGAIN) }
+            return item.entry
         }
     }
 
@@ -1537,7 +1535,8 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     ) throws -> Int {
         guard !contents.isEmpty else { return 0 }
         var deadline: AwakeDeadline?
-        for _ in 0..<8 where deadline?.hasPassed != true {
+        var requests = 0
+        while requests < 8, deadline?.hasPassed != true {
             let io: CodexFoldIO
             do {
                 io = try ensureIO(item, writable: true, noLaterThan: deadline)
@@ -1547,6 +1546,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 continue
             }
             io.invalidateReadCache()
+            requests += 1
 
             do {
                 let count = try client.write(
