@@ -973,7 +973,8 @@ final class CodexFoldItem: FSItem {
 /// Everything the volume does, independent of the macOS version. macOS 27 and
 /// macOS 26 ask for the same work through different interfaces: the subclasses
 /// in VolumeHandlers.swift and VolumeOperations.swift only pass requests on.
-class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOperations {
+/// What both versions ask for in the same way is marked `@objc` here.
+class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     let logger = Logger(
         subsystem: "vip.jstar.codexfold.fskitprofileprobe.module",
         category: "coherency"
@@ -1008,7 +1009,7 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
     /// asked.
     func dropKernelCache(of item: CodexFoldItem, revoke: Bool, reason: String) {}
 
-    var supportedVolumeCapabilities: FSVolume.SupportedCapabilities {
+    @objc var supportedVolumeCapabilities: FSVolume.SupportedCapabilities {
         let capabilities = FSVolume.SupportedCapabilities()
         capabilities.supportsPersistentObjectIDs = false
         capabilities.supportsSymbolicLinks = false
@@ -1026,7 +1027,7 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
         return capabilities
     }
 
-    var volumeStatistics: FSStatFSResult {
+    @objc var volumeStatistics: FSStatFSResult {
         let result = FSStatFSResult(fileSystemTypeName: "codexfold")
         do {
             let stat = try client.statfs()
@@ -1057,7 +1058,7 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
     var maximumXattrSize: Int { 16 * 1024 * 1024 - 8192 }
     var restrictsOwnershipChanges: Bool { false }
     var truncatesLongNames: Bool { false }
-    var enableOpenUnlinkEmulation: Bool { true }
+    @objc var enableOpenUnlinkEmulation: Bool { true }
 
     func activate() throws -> CodexFoldItem {
         let entry = try client.getattr("/")
@@ -1075,7 +1076,7 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
         closeAllItems()
     }
 
-    func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
+    @objc func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
         do {
             try client.ping()
             replyHandler(nil)
@@ -1084,14 +1085,14 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
         }
     }
 
-    func unmount(replyHandler: @escaping () -> Void) {
+    @objc func unmount(replyHandler: @escaping () -> Void) {
         stopNamespaceMonitor()
         try? synchronizeNow()
         closeAllItems()
         replyHandler()
     }
 
-    func synchronize(flags: FSSyncFlags, replyHandler: @escaping ((any Error)?) -> Void) {
+    @objc func synchronize(flags: FSSyncFlags, replyHandler: @escaping ((any Error)?) -> Void) {
         do {
             try synchronizeNow()
             replyHandler(nil)
@@ -1131,7 +1132,7 @@ class CodexFoldVolume: FSVolume, FSVolume.CommonOperations, FSVolume.PathConfOpe
         return join(directory.entry.path, name)
     }
 
-    func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
+    @objc func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
         guard let item = item as? CodexFoldItem else {
             replyHandler(POSIXError(.EINVAL))
             return
