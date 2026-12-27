@@ -32,6 +32,8 @@ codexfold fs namespace deactivate --apply
 
 停用之后，`~/.codex/sessions` 里已经是完整的普通文件，下面这些可以删。
 
+**先看 `restore-all` 输出里的 `only_in_store`。** 如果不是 0，说明有些手动折叠的会话（比如用过 `fold --remove-source`）没有普通文件，删掉 `fold-store` 它们就没了。输出下面列出了是哪几段，想留的逐个运行 `codexfold materialize <会话 ID>` 放回原处。
+
 **Linux**
 
 ```bash
