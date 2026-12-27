@@ -21,6 +21,7 @@ private enum BackendRecoveryTests {
         try testFrontendStatusPublicationReportsUnsafeDestination()
         try testChangeIsFinishedWhenTheServiceGoesAway()
         try testSlowChangeIsAskedForOnce()
+        try testAbsentServiceSaysNothingAboutAFile()
         print("BackendRecoveryTests: PASS")
     }
 
@@ -180,6 +181,25 @@ private enum BackendRecoveryTests {
         var code: POSIXErrorCode?
         do { try change(client) } catch let error as POSIXError { code = error.code }
         try require(code == expected && service.changes == answers.count, message)
+    }
+
+    /// A service that starts again listens before its new token is written down.
+    private static func testAbsentServiceSaysNothingAboutAFile() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(3)
+        do { try client.remove("/a", directory: false) } catch { throw TestFailure("an old token ends no change: \(error)") }
+
+        try FileManager.default.removeItem(at: service.root.appendingPathComponent("descriptor.bin"))
+        service.hangUp()
+        do {
+            _ = try client.getattr("/a", waiting: 1)
+            throw TestFailure("a service that is not there cannot answer")
+        } catch let error where !(error is TestFailure) {
+            try require(isWireTransportError(error), "a missing descriptor is not a missing file")
+        }
     }
 
     private static func testSlowChangeIsAskedForOnce() throws {
@@ -552,6 +572,8 @@ private final class MadeUpService: @unchecked Sendable {
     private let delay: TimeInterval
     private var answers: [Int32?]
     private var asked = 0
+    private var refusals = 0
+    private var connections: Set<Int32> = []
 
     var changes: Int { lock.withLock { asked } }
 
@@ -594,14 +616,29 @@ private final class MadeUpService: @unchecked Sendable {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func refuseGreetings(_ count: Int) {
+        lock.withLock { refusals = count }
+    }
+
+    func hangUp() {
+        lock.withLock { connections.forEach { shutdown($0, SHUT_RDWR) } }
+    }
+
     private func serve(_ connection: Int32) {
-        defer { close(connection) }
+        lock.withLock { _ = connections.insert(connection) }
+        defer {
+            lock.withLock { _ = connections.remove(connection) }
+            close(connection)
+        }
         while let header = read(40, from: connection), let operation = WireOperation(rawValue: header[7]) {
             let length = header[32..<36].enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
             guard read(length, from: connection) != nil else { return }
             var status: Int32 = 0
             var payload = WireWriter()
             switch operation {
+            case .hello where lock.withLock({ refusals > 0 }):
+                lock.withLock { refusals -= 1 }
+                status = EACCES
             case .hello:
                 payload.uint32(1 << 20)
                 payload.uint64(0)

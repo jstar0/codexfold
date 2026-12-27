@@ -716,7 +716,14 @@ final class WireConnection {
             capabilitySharedReadFD |
             capabilityContentGeneration
         )
-        let response = try requestLocked(operation: .hello, generation: 0, payload: hello.data)
+        let response: WireResponse
+        do {
+            response = try requestLocked(operation: .hello, generation: 0, payload: hello.data)
+        } catch let error as POSIXError where error.code == .EACCES {
+            // The service has started again and does not know this token any
+            // more. That says nothing about the file somebody wants to use.
+            throw POSIXError(.ESTALE)
+        }
         if response.flags != 0 ||
             response.nativeReadFD != nil ||
             response.sharedReadFD != nil {
@@ -1288,9 +1295,15 @@ final class DaemonClient {
             throw error
         }
         guard currentEpoch == observedEpoch else { return }
-        _ = try recovery.recover(noLaterThan: deadline, after: error) { [weak self] deadline in
-            guard let self else { throw POSIXError(.ECANCELED) }
-            return try self.reconnect(noLaterThan: deadline)
+        do {
+            _ = try recovery.recover(noLaterThan: deadline, after: error) { [weak self] deadline in
+                guard let self else { throw POSIXError(.ECANCELED) }
+                return try self.reconnect(noLaterThan: deadline)
+            }
+        } catch {
+            // Whatever keeps the service away, for example a descriptor that is
+            // not there, it says nothing about the file somebody wants to use.
+            throw isWireTransportError(error) ? error : POSIXError(.ECONNREFUSED)
         }
     }
 
