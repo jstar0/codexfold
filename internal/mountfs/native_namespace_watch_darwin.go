@@ -41,6 +41,9 @@ type nativeNamespaceWatcher struct {
 	objectID  string
 }
 
+// How long names that could not be refreshed wait for the next try.
+var nativeNamespaceRefreshRetry = 5 * time.Second
+
 type nativeNamespaceSnapshot map[string]nativeNamespaceSnapshotEntry
 
 func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
@@ -149,6 +152,7 @@ func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 		return err
 	}
 	pendingRefreshes := make(map[string]nativeNamespaceRefreshEntry)
+	var retryRefresh time.Time
 	f.bumpNamespaceVersion()
 	events := make([]unix.Kevent_t, 64)
 	for {
@@ -270,9 +274,12 @@ func (f *Filesystem) WatchNativeNamespace(ctx context.Context) error {
 			f.bumpDirectoryGenerations(changed)
 			f.bumpNamespaceVersion()
 		}
-		// A mount can be briefly unavailable while FSKit starts or remounts. Keep
-		// failed name-cache repairs pending instead of terminating the daemon.
-		retryNativeNamespaceRefreshes(pendingRefreshes, f.refreshNativeNamespacePath)
+		// A mount can be briefly unavailable while FSKit starts or remounts. The
+		// names stay pending then, and the service goes on.
+		if len(pendingRefreshes) != 0 && time.Now().After(retryRefresh) &&
+			f.refreshPendingNames(ctx, root, pendingRefreshes) != nil {
+			retryRefresh = time.Now().Add(nativeNamespaceRefreshRetry)
+		}
 	}
 }
 
@@ -404,19 +411,40 @@ func mergeNativeNamespaceRefreshEntries(
 	}
 }
 
-func retryNativeNamespaceRefreshes(
-	pending map[string]nativeNamespaceRefreshEntry,
-	refresh func(string, bool) error,
-) {
+// refreshPendingNames hands on the names that are still there, folders first,
+// and forgets the ones that are done.
+func (f *Filesystem) refreshPendingNames(ctx context.Context, root string, pending map[string]nativeNamespaceRefreshEntry) error {
+	f.mu.RLock()
+	refresh := f.refreshNames
+	f.mu.RUnlock()
 	entries := make([]nativeNamespaceRefreshEntry, 0, len(pending))
-	for _, entry := range pending {
+	for route, entry := range pending {
+		info, err := os.Lstat(nativePathFromRoot(root, route))
+		if refresh == nil || !canonicalNamespacePath(route) || errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() != entry.directory {
+			delete(pending, route)
+			continue
+		}
 		entries = append(entries, entry)
 	}
+	if len(entries) == 0 {
+		return nil
+	}
 	sortNativeNamespaceRefreshEntries(entries)
-	for _, entry := range entries {
-		if err := refresh(entry.route, entry.directory); err == nil {
-			delete(pending, entry.route)
+	routes := make([]string, len(entries))
+	for index, entry := range entries {
+		routes[index] = entry.route
+	}
+	// The mount can take long to answer. A service that stops does not wait.
+	done := make(chan error, 1)
+	go func() { done <- refresh(routes) }()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-done:
+		if err == nil {
+			clear(pending)
 		}
+		return err
 	}
 }
 

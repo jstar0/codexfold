@@ -329,36 +329,86 @@ func TestWatchNativeNamespaceContinuesAfterSamePathReplacement(t *testing.T) {
 	}
 }
 
-func TestRetryNativeNamespaceRefreshesKeepsTransientFailuresPending(t *testing.T) {
-	pending := make(map[string]nativeNamespaceRefreshEntry)
-	mergeNativeNamespaceRefreshEntries(pending, []nativeNamespaceRefreshEntry{
-		{route: "/sessions/2099/12/31/external.jsonl", directory: false},
-		{route: "/sessions/2099", directory: true},
-	})
+// watchedNativeRoot runs the watcher on an empty native root.
+func watchedNativeRoot(t *testing.T, refresh func(routes []string) error) (day string, stop func() error) {
+	t.Helper()
+	root := t.TempDir()
+	day = filepath.Join(root, "sessions", "2099")
+	if err := os.MkdirAll(day, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(root)
+	filesystem.SetNameRefresher(refresh)
+	version := filesystem.NamespaceVersion()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- filesystem.WatchNativeNamespace(ctx) }()
+	stop = func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(3 * time.Second):
+			return errors.New("the watcher does not stop")
+		}
+	}
+	for deadline := time.Now().Add(3 * time.Second); filesystem.NamespaceVersion() == version; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the watcher does not start")
+		}
+	}
+	return day, stop
+}
 
-	var firstAttempt []string
-	retryNativeNamespaceRefreshes(pending, func(route string, directory bool) error {
-		firstAttempt = append(firstAttempt, route)
-		if route == "/sessions/2099" {
+func TestNewNamesAreRefreshedUntilThatWorks(t *testing.T) {
+	previous := nativeNamespaceRefreshRetry
+	nativeNamespaceRefreshRetry = 10 * time.Millisecond
+	defer func() { nativeNamespaceRefreshRetry = previous }()
+	asked := make(chan []string, 16)
+	failures := 1
+	day, stop := watchedNativeRoot(t, func(routes []string) error {
+		asked <- routes
+		if failures--; failures >= 0 {
 			return errors.New("mount is temporarily unavailable")
 		}
 		return nil
 	})
-	wantFirstAttempt := []string{"/sessions/2099", "/sessions/2099/12/31/external.jsonl"}
-	if !slices.Equal(firstAttempt, wantFirstAttempt) {
-		t.Fatalf("first refresh order = %v, want %v", firstAttempt, wantFirstAttempt)
+	if err := os.WriteFile(filepath.Join(day, "new.jsonl"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if len(pending) != 1 || !pending["/sessions/2099"].directory {
-		t.Fatalf("pending refreshes after transient failure = %#v", pending)
-	}
-
-	retryNativeNamespaceRefreshes(pending, func(route string, directory bool) error {
-		if route != "/sessions/2099" || !directory {
-			t.Fatalf("retried refresh = %q directory=%t", route, directory)
+	for attempt := range 2 {
+		select {
+		case routes := <-asked:
+			if !slices.Contains(routes, "/sessions/2099/new.jsonl") {
+				t.Fatalf("attempt %d refreshed %q", attempt, routes)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("attempt %d did not come", attempt)
 		}
+	}
+	time.Sleep(700 * time.Millisecond)
+	if len(asked) != 0 {
+		t.Fatalf("a refreshed name was refreshed again: %q", <-asked)
+	}
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestServiceStopsWhileTheMountDoesNotAnswer(t *testing.T) {
+	asked, answer := make(chan struct{}, 1), make(chan struct{})
+	defer close(answer)
+	day, stop := watchedNativeRoot(t, func([]string) error {
+		asked <- struct{}{}
+		<-answer
 		return nil
 	})
-	if len(pending) != 0 {
-		t.Fatalf("pending refreshes after recovery = %#v", pending)
+	if err := os.WriteFile(filepath.Join(day, "new.jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }
