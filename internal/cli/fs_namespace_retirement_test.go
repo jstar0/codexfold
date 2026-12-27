@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -145,5 +146,48 @@ func TestNamespaceReplacementHonorsDisabledPolicy(t *testing.T) {
 	}
 	if diagnostics.Len() != 0 {
 		t.Fatal(diagnostics.String())
+	}
+}
+
+// The snapshot of a fold is a hard link to the file. If the fold is given up,
+// people go on writing to that file, and the snapshot would change with it.
+func TestAReplacementThatChangesWhileItIsFoldedLeavesNothingBehind(t *testing.T) {
+	broken := errors.New("broken")
+	for name, fail := range map[string]error{"changed": nil, "failed": broken} {
+		t.Run(name, func(t *testing.T) {
+			filesystem, store, native, want := namespaceReplacementFixture(t)
+			filesystem.SetPreparedDiscard(func(id string) error { return discardEnrollmentArtifacts(store, id) })
+			source := filepath.Join(native, "sessions", "rollout.jsonl")
+			prepared := ""
+			err := filesystem.FoldNativeReplacements(t.Context(), func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+				session, closer, err := prepareNamespaceReplacement(ctx, store, source, id)
+				if err != nil {
+					return nil, nil, err
+				}
+				prepared = id
+				if fail != nil {
+					return nil, nil, errors.Join(fail, closer.Close())
+				}
+				want = append(want, "{\"more\":true}\n"...)
+				return session, closer, os.WriteFile(source, want, 0o600)
+			})
+			if !errors.Is(err, fail) || prepared == "" {
+				t.Fatalf("prepared=%q err=%v", prepared, err)
+			}
+			for _, path := range []string{
+				filepath.Join(store, "fs", "sessions", prepared), filepath.Join(store, "fs", "snapshots", prepared), fold.ManifestPath(store, prepared),
+			} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is still there: %v", path, err)
+				}
+			}
+			namespace, err := os.ReadFile(filepath.Join(store, "fs", "namespace.json"))
+			if err != nil || bytes.Contains(namespace, []byte(prepared)) {
+				t.Errorf("the given up fold is still recorded: %v\n%s", err, namespace)
+			}
+			if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, want) {
+				t.Errorf("the file changed: %q %v", got, err)
+			}
+		})
 	}
 }
