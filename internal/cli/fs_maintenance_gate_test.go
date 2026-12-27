@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +32,11 @@ func newGatedMaintenance(t *testing.T) *gatedMaintenance {
 	if err := processEnrollmentRequests(context.Background(), filesystem, home, store); err != nil {
 		t.Fatal(err)
 	}
-	if result := readEnrollmentResultForTest(t, store, id); !result.Committed {
+	result := readEnrollmentResultForTest(t, store, id)
+	if strings.Contains(result.Error, "unavailable on this platform") {
+		t.Skip(result.Error) // folding while the service runs needs it
+	}
+	if !result.Committed {
 		t.Fatalf("not folded: %+v", result)
 	}
 	g := &gatedMaintenance{t: t, home: home, store: store, now: time.Now(), state: filepath.Join(store, "fs", "sessions", id, "state.json")}

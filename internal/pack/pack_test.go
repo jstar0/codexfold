@@ -278,6 +278,7 @@ func TestRepairCurrentManifestsDoesNotRestoreUnmanagedManifest(t *testing.T) {
 }
 
 func TestRepairCurrentManifestsDoesNotResurrectManifestFirstDeletion(t *testing.T) {
+	needsMount(t)
 	root := t.TempDir()
 	value := []byte("manifest-first-explicit-deletion")
 	refs := putObjects(t, root, value)
@@ -320,6 +321,7 @@ func TestRepairCurrentManifestsDoesNotResurrectManifestFirstDeletion(t *testing.
 }
 
 func TestRepairCurrentManifestsRestoresLiveSessionButSkipsPendingDeletion(t *testing.T) {
+	needsMount(t)
 	root := t.TempDir()
 	deletedValue := []byte("deleted-session-manifest")
 	liveValue := []byte("live-session-manifest")

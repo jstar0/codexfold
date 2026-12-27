@@ -1,28 +1,11 @@
-# What scripts/test-install.sh asks of Windows, under Git Bash: WinFsp, with its
-# MountUseMountmgrFromFSD setting on, and codexfold-service.exe next to
-# codexfold.exe, as in the release archive.
+# What scripts/test-install.sh asks of Windows, under Git Bash. Still to be
+# written together with the service; linux.sh shows what each one does.
 
-task=com.codexfold.fs
-definition="$USERPROFILE/.codexfold/$task.json"
+unwritten() { echo "scripts/test-install/windows.sh: $1 is not written yet" >&2; exit 1; }
 
-refuse_existing_service() {
-  if [[ -e "$definition" ]] || schtasks //Query //TN "$task" >/dev/null 2>&1; then
-    echo "a CodexFold service is already installed: $definition" >&2
-    exit 1
-  fi
-}
-service_status() { "$codexfold" fs service status --json 2>/dev/null; }
-service_pid() { # 0 while it is not running
-  local pid
-  pid=$(service_status | sed -n 's/.*"daemon_pid": *\([0-9]*\).*/\1/p')
-  echo "${pid:-0}"
-}
+refuse_existing_service() { unwritten refuse_existing_service; } # also install what the mount needs
+service_pid() { unwritten service_pid; }                         # 0 while it is not running
 kill_process() { taskkill //F //PID "$1"; }
-is_mounted() { service_status | grep -q '"mount_healthy": *true'; }
-show_service() { "$codexfold" fs service status; }
-remove_service() {
-  [[ ! -e "$definition" ]] || "$codexfold" fs service stop --apply >/dev/null 2>&1
-  schtasks //Delete //F //TN "$task" >/dev/null 2>&1
-  rm -f "$definition" "$definition.start"
-  rmdir "$(dirname "$definition")" 2>/dev/null
-}
+is_mounted() { unwritten is_mounted; }
+show_service() { unwritten show_service; }
+remove_service() { unwritten remove_service; }
