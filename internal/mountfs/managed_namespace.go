@@ -430,22 +430,17 @@ func (f *Filesystem) SetPreparedDiscard(discard func(id string) error) {
 	f.mu.Unlock()
 }
 
-// releasePreparedLocked gives up a reservation whose preparation is done:
-// the owner is retired, the prepared materials are discarded, and only then
-// is the reservation released. If the discard fails the reservation stays,
-// so the startup cleanup sets the materials aside.
+// releasePreparedLocked gives up a background fold. What was prepared for it
+// has to go at once: its snapshot is a hard link to the file that people go on
+// using, so it changes with that file and soon no longer matches its record.
 func (f *Filesystem) releasePreparedLocked(id, origin string, owner *sessionOwner) error {
-	retireErr := owner.retire()
-	n := f.cloneManagedNamespaceLocked()
 	if f.preparedDiscard == nil {
+		retireErr := owner.retire()
+		n := f.cloneManagedNamespaceLocked()
 		n.Names[id] = managedName{Origin: origin}
 		return errors.Join(retireErr, f.publishManagedNamespaceLocked(n))
 	}
-	if err := f.preparedDiscard(id); err != nil {
-		return errors.Join(retireErr, fmt.Errorf("discard prepared fold %s: %w", id, err))
-	}
-	delete(n.Names, id)
-	return errors.Join(retireErr, f.publishManagedNamespaceLocked(n))
+	return f.abandonReservationLocked(id, owner, f.preparedDiscard, nil)
 }
 
 // SetFoldPaused installs a check consulted under the namespace lock just
@@ -1137,16 +1132,14 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 				}
 				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now()}
 			}
-			n.Names[id] = managedName{Origin: name}
-			err = f.publishManagedNamespaceLocked(n)
+			err = f.releasePreparedLocked(id, name, owner)
 			f.mu.Unlock()
 			f.renameMu.Unlock()
-			owner.retire()
+			if prepareErr != nil && unchanged {
+				err = errors.Join(prepareErr, err)
+			}
 			if err != nil {
 				return err
-			}
-			if prepareErr != nil && unchanged {
-				return prepareErr
 			}
 			continue
 		}
