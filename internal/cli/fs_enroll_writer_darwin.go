@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/mountid"
 )
 
 func detectEnrollmentWriters(ctx context.Context, sessions []codex.Session) (map[string]bool, error) {
@@ -72,7 +73,7 @@ func parseEnrollmentWriterSnapshot(output []byte, sessions []codex.Session) map[
 func enrollmentPathAliases(path string) []string {
 	path = canonicalEnrollmentPath(path)
 	aliases := []string{path}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
+	if resolved, err := mountid.Resolve(path); err == nil && resolved != path {
 		aliases = append(aliases, resolved)
 	}
 	return aliases

@@ -65,6 +65,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   when CodexFold is killed is finished a few seconds later. If such a change was
   shortening the file, programs could read wrong content from it until the Mac was
   restarted.
+- On macOS, a file that is deleted or replaced while CodexFold is starting again is
+  really deleted or replaced. Before, a program could be told that this had worked
+  while the file was still there. If CodexFold stays away, the program gets an error
+  after a minute at most.
+- On macOS, CodexFold starts again at once after it was killed while it looked into
+  its own mount. Before, it could not end until macOS gave up waiting for it, and
+  programs that used sessions waited too or got errors.
 - A crash at one moment of folding a file for the first time no longer stops all
   folding and restoring until somebody removes what was left of it.
 - `fs restore-all` goes on while files still come back, instead of giving up when

@@ -23,6 +23,7 @@ private enum BackendRecoveryTests {
         try testSlowChangeIsAskedForOnce()
         try testAbsentServiceSaysNothingAboutAFile()
         try testNobodyWaitsForAsLongAsOthersHaveWaited()
+        try testChangeOutlastsShorterAttemptsOfOthers()
         print("BackendRecoveryTests: PASS")
     }
 
@@ -236,6 +237,26 @@ private enum BackendRecoveryTests {
         service.hangUp()
         let again = try ask()
         try require(again > 1.4, "a service that came back gets its time again")
+    }
+
+    /// All who wait share one attempt to reach the service, and it ends when the
+    /// patience of the first one does.
+    private static func testChangeOutlastsShorterAttemptsOfOthers() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(.max)
+        service.hangUp()
+        let end = AwakeDeadline.after(2)
+        Thread.detachNewThread { while !end.hasPassed { _ = try? client.getattr("/a", waiting: 0.1) } }
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 2.5)
+            service.refuseGreetings(0)
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        do { try client.remove("/a", directory: false) } catch { throw TestFailure("the change gave up early: \(error)") }
+        try require(service.changes == 1, "the change was asked for more than once")
     }
 
     private static func testSlowChangeIsAskedForOnce() throws {
