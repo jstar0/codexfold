@@ -32,7 +32,17 @@ class Mac(Crash):
         print(sorted(os.listdir(h)), os.path.realpath(h / "sessions"))
         if done.returncode: sys.exit(1)
         if MODE == "look": control(h); watch_calls(self.service.pid)
+        if MODE == "profile": threading.Thread(target=self.profile, args=(home,), daemon=True).start()
         time.sleep(20); print("folded", home.folded(), flush=True)
+
+    def profile(self, home):
+        """profile: what the service spends its processor time on, 30 s in the middle of the round."""
+        time.sleep(80); logs = home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
+        self.service.send_signal(signal.SIGUSR2); time.sleep(36)
+        for file in logs.glob("cpu-*.pprof"):
+            for more in (["-top"], ["-top", "-cum"], ["-tree", "-focus=codexfold/internal", "-nodecount=70"]):
+                text = subprocess.run(["go", "tool", "pprof", *more, "-nodecount=75", str(self.binary), str(file)] if "-tree" not in more else ["go", "tool", "pprof", *more, str(self.binary), str(file)], capture_output=True, text=True).stdout
+                print("--- profile", *more); print(text[:16000], flush=True)
 
     def serve(self):
         while self.up:
