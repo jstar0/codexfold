@@ -1513,7 +1513,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 )
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
+                let deadline = recoveryDeadline ?? client.patience(frontendRecoveryTimeout)
                 recoveryDeadline = deadline
                 try client.recover(
                     after: error,
@@ -1528,8 +1528,6 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         throw POSIXError(.ETIMEDOUT)
     }
 
-    /// A write puts the same bytes at the same offset however often it runs, so
-    /// one whose reply was lost is simply sent again.
     /// Writes, and writes again at the same place when the service goes away
     /// before it answers.
     private func writeWithRecovery(
@@ -1566,7 +1564,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 closeIO(item.removeIO(ifSame: io))
                 // After a timeout the service is still at it, see `withChangeConnection`.
                 if (error as? POSIXError)?.code == .ETIMEDOUT { break }
-                let recoveryDeadline = deadline ?? .after(changeTimeout)
+                let recoveryDeadline = deadline ?? client.patience(changeTimeout)
                 deadline = recoveryDeadline
                 try? client.recover(after: error, observedEpoch: io.clientEpoch, noLaterThan: recoveryDeadline)
             }

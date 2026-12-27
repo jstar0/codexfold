@@ -434,6 +434,19 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 			byID:    map[uint64]string{2: "reserved:root", 3: "reserved:health"},
 		},
 	}
+	if options.MountPoint != "" {
+		end, err := mountid.Serve(mountid.Own{
+			MountPoint: options.MountPoint,
+			Identity:   func() ([]byte, error) { return []byte(health), nil },
+			Lstat: func(relative string) (os.FileInfo, error) {
+				return ownLstat(filesystem, path.Join("/", relative))
+			},
+		})
+		if err != nil {
+			return err
+		}
+		defer end()
+	}
 	descriptor, err := fskitproto.EncodeDescriptor(fskitproto.Descriptor{
 		Generation: options.Generation,
 		SocketPath: options.SocketPath,
