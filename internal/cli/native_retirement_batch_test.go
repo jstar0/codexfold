@@ -70,51 +70,76 @@ func TestNativeRetirementBatchInspectsOnlyItsTargetState(t *testing.T) {
 	}
 }
 
-func TestNativeRetirementConcurrencyYieldsToForegroundIO(t *testing.T) {
-	for _, busy := range []bool{false, true} {
-		name := "idle"
-		want := int32(4)
-		if busy {
-			name = "busy"
-			want = 1
+func TestNativeRetirementRunsAsManyAsAskedFor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ctx = context.WithValue(ctx, nativeRetirementWorkersKey{}, 4)
+	var active, peak atomic.Int32
+	var once sync.Once
+	ready := make(chan struct{})
+	completed := 0
+	states := make([]vfs.SessionState, 12)
+	runNativeRetirementGroup(ctx, states, func(vfs.SessionState) error {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
 		}
-		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
-			ctx = context.WithValue(ctx, nativeRetirementWorkersKey{}, 4)
-			ctx = context.WithValue(ctx, nativeRetirementIdleKey{}, func() bool { return !busy })
-			var active, peak atomic.Int32
-			var once sync.Once
-			ready := make(chan struct{})
-			states := make([]vfs.SessionState, 12)
-			completed := 0
-			runNativeRetirementGroup(ctx, states, func(vfs.SessionState) error {
-				n := active.Add(1)
-				defer active.Add(-1)
-				for old := peak.Load(); n > old; old = peak.Load() {
-					if peak.CompareAndSwap(old, n) {
-						break
-					}
-				}
-				if n == want {
-					once.Do(func() { close(ready) })
-				}
-				select {
-				case <-ready:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				time.Sleep(time.Millisecond)
-				return nil
-			}, func(_ vfs.SessionState, err error) {
-				if err != nil {
-					t.Error(err)
-				}
-				completed++
-			})
-			if peak.Load() != want || completed != len(states) || active.Load() != 0 {
-				t.Fatalf("peak=%d want=%d completed=%d active=%d", peak.Load(), want, completed, active.Load())
-			}
-		})
+		if n == 4 {
+			once.Do(func() { close(ready) })
+		}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		time.Sleep(time.Millisecond)
+		return nil
+	}, func(_ vfs.SessionState, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		completed++
+	})
+	if peak.Load() != 4 || completed != len(states) || active.Load() != 0 {
+		t.Fatalf("peak=%d completed=%d active=%d", peak.Load(), completed, active.Load())
+	}
+}
+
+// The service cleans up while people work. One file at a time, and half of the
+// time nothing at all.
+func TestNativeRetirementOfTheServiceRestsBetweenFiles(t *testing.T) {
+	const files, work = 6, 30 * time.Millisecond
+	var active, peak int32
+	var worked time.Duration
+	started := time.Now()
+	runNativeRetirementGroup(withBackgroundWork(context.Background()), make([]vfs.SessionState, files), func(vfs.SessionState) error {
+		peak = max(peak, atomic.AddInt32(&active, 1))
+		defer atomic.AddInt32(&active, -1)
+		began := time.Now()
+		time.Sleep(work)
+		worked += time.Since(began)
+		return nil
+	}, func(vfs.SessionState, error) {})
+	if took := time.Since(started); peak != 1 || took < worked*19/10 {
+		t.Fatalf("%d at once, %v of work in %v", peak, worked, took)
+	}
+}
+
+func TestStatesChangedTellsACleanUpFromEverythingElse(t *testing.T) {
+	original := vfs.NativeFile{Path: "native.jsonl", Bytes: 1, SHA256: "a"}
+	before := []vfs.SessionState{{SessionID: "a", Generation: 1, NativeSnapshot: original}, {SessionID: "b", Generation: 4}}
+	for name, test := range map[string]struct {
+		after                []vfs.SessionState
+		changed, onlyRetired bool
+	}{
+		"the same":            {[]vfs.SessionState{before[0], before[1]}, false, false},
+		"cleaned up":          {[]vfs.SessionState{{SessionID: "a", Generation: 2}, before[1]}, true, true},
+		"written to as well":  {[]vfs.SessionState{{SessionID: "a", Generation: 3}, before[1]}, true, false},
+		"another one changed": {[]vfs.SessionState{{SessionID: "a", Generation: 2}, {SessionID: "b", Generation: 5}}, true, false},
+		"one is gone":         {before[:1], true, false},
+	} {
+		if changed, onlyRetired := statesChanged(before, test.after); changed != test.changed || onlyRetired != test.onlyRetired {
+			t.Errorf("%s: changed %t, only cleaned up %t", name, changed, onlyRetired)
+		}
 	}
 }
