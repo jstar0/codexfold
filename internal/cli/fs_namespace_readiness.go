@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/sessionns"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -113,11 +112,8 @@ func probeCanonicalNativePassthroughMetadata(mount string, nativeRoot string, re
 		if err := requireDirectory(nativeBase); err != nil {
 			return fmt.Errorf("native %s namespace: %w", namespace, err)
 		}
-		lookup := mountid.Lookup(mountedBase)
-		if info, err := lookup(""); err != nil {
+		if err := requireDirectory(mountedBase); err != nil {
 			return fmt.Errorf("mounted %s namespace: %w", namespace, err)
-		} else if !info.IsDir() {
-			return fmt.Errorf("mounted %s namespace: not a directory", namespace)
 		}
 		err := filepath.WalkDir(nativeBase, func(nativePath string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -141,7 +137,7 @@ func probeCanonicalNativePassthroughMetadata(mount string, nativeRoot string, re
 				return nil
 			}
 			mountedPath := filepath.Join(mountedBase, relative)
-			mounted, err := lookup(relative)
+			mounted, err := os.Lstat(mountedPath)
 			if err != nil {
 				return fmt.Errorf("native path %s is not visible at %s: %w", nativePath, mountedPath, err)
 			}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -52,7 +51,7 @@ func TestPreserveBinaryForRecoveryKeepsExecutableBytes(t *testing.T) {
 		t.Fatalf("preserved binary=%q err=%v", data, err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("preserved binary is not executable: info=%v err=%v", info, err)
 	}
 }

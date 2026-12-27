@@ -21,10 +21,6 @@ pre-1.0, so a minor version may contain compatibility changes.
   was for good, and a session changed further up stayed a whole ordinary file.
   Once at least 1 MB and a sixteenth of the file is new and the session has been
   idle for the usual time, the file is folded again.
-- The mount works on Windows 11 with WinFsp. A task in the Task Scheduler starts
-  it at sign-in and keeps it running. Folding, formats, settings and numbers are
-  those of the other systems. It is a preview: `docs/platform-status.md` lists
-  what is untested.
 
 ### Changed
 
@@ -74,12 +70,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The sizes no longer go missing for up to 15 minutes when they are counted at
   the moment a file is being folded. Files that come and go meanwhile are not
   counted, and a count that fails is repeated within seconds.
-- On Windows, a write no longer fails because something else reads the state of
-  the same session at that moment.
+- `fs restore-all` lists the sessions that exist only in `fold-store` because they
+  were folded by hand and their original was removed. Whoever followed the steps
+  for removing CodexFold deleted them without a warning.
 - `fs restore-all` and `fs rollback` wait for a service that is busy instead of
   giving up. A rollback that fails removes the file it wrote, and one that was
   cut off can be repeated, also after the session has grown. Before, the file
   left behind made every later one refuse.
+- On Windows, a write no longer fails because something else reads the state of
+  the same session at that moment.
 
 ## [0.6.0-beta.2] - 2026-12-26
 

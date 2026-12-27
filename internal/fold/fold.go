@@ -18,7 +18,6 @@ import (
 
 	"github.com/jstar0/codexfold/internal/cdc"
 	"github.com/jstar0/codexfold/internal/jsonraw"
-	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -51,10 +50,7 @@ type FoldOptions struct {
 	// same store, so a fold whose content the store already holds can run
 	// on a nearly full disk.
 	NewBytesEstimate int64
-	// StoreBytes, when positive, is what the store holds on disk. The fold then
-	// does not measure it, before or after.
-	StoreBytes   int64
-	beforeCommit func() error
+	beforeCommit     func() error
 }
 
 type Session struct {
@@ -146,7 +142,7 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 		content = options.Content
 	} else {
 		var err error
-		file, err = replacefile.Open(session.RolloutPath)
+		file, err = os.Open(session.RolloutPath)
 		if err != nil {
 			return FoldResult{}, fmt.Errorf("open rollout: %w", err)
 		}
@@ -166,9 +162,6 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 				return FoldResult{}, err
 			}
 			budget = guard
-			if options.StoreBytes > 0 {
-				budget = storage.KnownBytesGuard{Guard: guard, PhysicalBytes: options.StoreBytes}
-			}
 		}
 		persistentBytes, err := estimateFoldStorageBytes(contentBytes)
 		if options.NewBytesEstimate > 0 {
@@ -460,9 +453,7 @@ complete:
 		}
 		result.RemovedSource = true
 	}
-	if options.StoreBytes == 0 {
-		result.Storage = storage.CompleteAccounting(ctx, storageAssessment, options.StoreDir)
-	}
+	result.Storage = storage.CompleteAccounting(ctx, storageAssessment, options.StoreDir)
 	return result, nil
 }
 
@@ -525,7 +516,7 @@ func estimateFoldStorageBytes(rawBytes int64) (int64, error) {
 }
 
 func verifyCurrentSource(path string, initial os.FileInfo, source ManifestSource) error {
-	file, err := replacefile.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("reopen rollout for commit verification: %w", err)
 	}
