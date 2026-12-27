@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,10 +213,12 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 }
 
 // nothingToRecover reports, from reading alone, that recovery would find
-// nothing to do: no operation was cut off, the published state is the one that was opened, its checkpoint belongs
-// to it, and the file with its changes is the one the checkpoint recorded.
+// nothing to do: no operation was cut off, nothing unfinished was left behind,
+// the published state is the one that was opened, its checkpoint belongs to it,
+// and the file with its changes is the one the checkpoint recorded.
 // Almost every session is like this when the service starts, and taking the
-// writer's lock for each is most of what opening them costs.
+// writer's lock for each is most of what opening them costs. Whatever recovery
+// learns to do must be looked for here too.
 func (s *Session) nothingToRecover() bool {
 	if records, err := readJournal(s.directory); err != nil || len(records) != 0 {
 		return false
@@ -232,7 +235,13 @@ func (s *Session) nothingToRecover() bool {
 	if err != nil || state != s.state {
 		return false
 	}
-	chain, err := loadCatalogStateCheckpoint(s.directory, state.SessionID)
+	// Files that a crash left behind stand in the way of a deletion. The exact
+	// history is needed for the same reason: it has no checkpoint too many.
+	entries, err := os.ReadDir(s.directory)
+	if err != nil || slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return workingFile(entry.Name()) }) {
+		return false
+	}
+	chain, err := loadStateCheckpointChain(s.directory, state.SessionID, true)
 	if err != nil {
 		return false
 	}
