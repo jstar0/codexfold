@@ -2941,16 +2941,9 @@ func recoverInterruptedCanonicalMigrationsWithOwnerHandoff(
 	handoff canonicalRetirementOwnerHandoff,
 ) (retiredSessions []string, resultErr error) {
 	var recoveryErrors []error
-	// The list of names holds every session, so it is read once for all of them.
-	// It only rules sessions out here: a name that is taken away meanwhile
-	// belongs to a session that is finished with, and a session without a name
-	// is checked against the list as it is then.
-	var names mountfs.ManagedNamespaceSnapshot
-	if slices.ContainsFunc(states, func(state vfs.SessionState) bool { return state.NativeSnapshot.Path != "" }) {
-		var err error
-		if names, err = mountfs.ManagedNamespaceSnapshotFromStore(store); err != nil {
-			return nil, err
-		}
+	names, err := namesOfUnfinishedSessions(store, states)
+	if err != nil {
+		return nil, err
 	}
 	for _, state := range states {
 		if state.NativeSnapshot.Path == "" || names.Complete {
