@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: vip.jstar.codexfold
 settings:
   base:
-    MACOSX_DEPLOYMENT_TARGET: "27.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
     DEVELOPMENT_TEAM: Y987FUR837
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
