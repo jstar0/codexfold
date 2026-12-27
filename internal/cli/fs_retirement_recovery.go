@@ -359,14 +359,11 @@ func reserveCanonicalRetirement(
 	if err := cleanupStaleRetirementControlTemporaries(transaction.Directory); err != nil {
 		return plan, false, fmt.Errorf("clean stale retirement control temporaries for %s: %w", transaction.SessionID, err)
 	}
-	if err := vfs.RemoveStaleNativeRetirementFiles(transaction.Directory); err != nil {
-		return plan, false, fmt.Errorf("remove what an interrupted retirement left for %s: %w", transaction.SessionID, err)
-	}
 	if transaction.Active {
 		if _, err := vfs.RecoverSessionJournalWithWriterLease(ctx, filepath.Join(transaction.Directory, "state.json")); err != nil {
 			return plan, false, fmt.Errorf("recover active retirement session journal for %s: %w", transaction.SessionID, err)
 		}
-	} else if err := vfs.RemoveAbandonedCopies(transaction.Directory); err != nil {
+	} else if err := vfs.RemoveWorkingFiles(transaction.Directory); err != nil {
 		return plan, false, fmt.Errorf("remove what a crash left for %s: %w", transaction.SessionID, err)
 	}
 	plan, err = prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, sessions, transaction)

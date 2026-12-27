@@ -192,7 +192,7 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 		return err
 	}
 	s.state = persisted
-	if err := RemoveAbandonedCopies(s.directory); err != nil {
+	if err := RemoveWorkingFiles(s.directory); err != nil {
 		return err
 	}
 	if err := refreshSessionStateCheckpoint(s.statePath, persisted); err != nil {
@@ -204,9 +204,11 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 			return errors.Join(err, recoverErr)
 		}
 		s.state = recovered
-		return refreshSessionStateCheckpoint(s.statePath, recovered)
+		if err := refreshSessionStateCheckpoint(s.statePath, recovered); err != nil {
+			return err
+		}
 	}
-	return nil
+	return setAsideUnfinishedCheckpoints(s.directory, s.state.SessionID)
 }
 
 func (s *Session) loadJournalReplayState(writerLeaseHeld bool) (SessionState, error) {
@@ -342,36 +344,6 @@ func (s *Session) cleanupUnrecordedBacking(record JournalRecord, writerLeaseHeld
 		return fmt.Errorf("remove a copy that was never used: %w", err)
 	}
 	return syncStateDirectory(s.directory)
-}
-
-// RemoveAbandonedCopies removes the unfinished copies that a program left in
-// directory when it was ended before the journal knew about them. The caller
-// holds the session's writer lease, as whoever makes such a copy does, so none
-// of them is still being written.
-func RemoveAbandonedCopies(directory string) error {
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return err
-	}
-	removed := false
-	for _, entry := range entries {
-		number, found := strings.CutPrefix(entry.Name(), ".backing-")
-		if !found {
-			continue
-		}
-		number, found = strings.CutSuffix(number, ".tmp")
-		if !found || number == "" || strings.Trim(number, "0123456789") != "" || !entry.Type().IsRegular() {
-			continue
-		}
-		if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
-			return fmt.Errorf("remove an unfinished copy: %w", err)
-		}
-		removed = true
-	}
-	if !removed {
-		return nil
-	}
-	return syncStateDirectory(directory)
 }
 
 func cowOperationGeneration(operationID string) (uint64, bool) {

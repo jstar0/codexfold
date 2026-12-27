@@ -116,24 +116,24 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 	return proof, nil
 }
 
-// RemoveStaleNativeRetirementFiles removes the working files that a retirement
-// left in directory when it was cut off. The caller holds the session's writer
-// lease, as every retirement does, so none of them is still in use.
-func RemoveStaleNativeRetirementFiles(directory string) error {
+// RemoveWorkingFiles removes the unfinished files that a program left in
+// directory when it was cut off. The caller holds the session's writer lease,
+// as whoever makes such a file does, so none of them is still in use.
+func RemoveWorkingFiles(directory string) error {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return err
 	}
 	removed := false
 	for _, entry := range entries {
-		if !nativeRetirementWorkingFile(entry.Name()) {
+		if !workingFile(entry.Name()) {
 			continue
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("native retirement working file has an unsafe type: %s", entry.Name())
+			return fmt.Errorf("working file has an unsafe type: %s", entry.Name())
 		}
 		if err := os.Remove(filepath.Join(directory, entry.Name())); err != nil {
-			return err
+			return fmt.Errorf("remove an unfinished file: %w", err)
 		}
 		removed = true
 	}
@@ -149,9 +149,9 @@ func NativeRetirementProofPath(directory string) string {
 	return filepath.Join(directory, fmt.Sprintf(".native-retirement-proof-%d.jsonl", time.Now().UnixNano()))
 }
 
-func nativeRetirementWorkingFile(name string) bool {
+func workingFile(name string) bool {
 	for _, form := range [][2]string{
-		{".native-retirement-proof-", ".jsonl"}, {".native-retirement-", ".tmp"}, {".materialize-", ".tmp"},
+		{".native-retirement-proof-", ".jsonl"}, {".native-retirement-", ".tmp"}, {".materialize-", ".tmp"}, {".backing-", ".tmp"},
 	} {
 		number, ok := strings.CutPrefix(name, form[0])
 		if !ok {

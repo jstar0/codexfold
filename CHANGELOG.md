@@ -64,6 +64,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A crash at the very moment a change makes CodexFold write a session out in full
   no longer stands in the way of turning CodexFold off or of deleting that
   session. The unfinished copy it left is removed.
+- The same is now true for a crash at any other step of changing or deleting a
+  folded session. The tests kill CodexFold at every single one of them.
 - A file that is changed again at the very moment CodexFold folds it no longer
   leaves part of a fold behind that later could neither be removed nor let
   CodexFold be turned off. The file itself was never touched.

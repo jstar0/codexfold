@@ -1342,6 +1342,26 @@ func loadCatalogStateCheckpoint(metadataDirectory string, sessionID string) (sta
 	return stateCheckpointChain{catalog: catalog, checkpoint: checkpoint}, nil
 }
 
+// setAsideUnfinishedCheckpoints puts aside a checkpoint that a crash kept from
+// becoming the current one, or from being removed after it was replaced. The
+// caller has just made sure that the current one describes the files. Without
+// this, nothing that needs the exact history works until the next change, and
+// the file cannot be deleted.
+func setAsideUnfinishedCheckpoints(directory string, sessionID string) error {
+	if present, err := regularStateCatalogPresent(directory); err != nil || !present {
+		return err
+	}
+	if _, err := loadStateCheckpointChain(directory, sessionID, true); err == nil {
+		return nil
+	}
+	lock, err := acquireSessionCheckpointLock(directory, sessionID)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return reconcileStateCheckpointHistory(directory, sessionID)
+}
+
 func reconcileStateCheckpointHistory(metadataDirectory string, sessionID string) error {
 	chain, err := loadStateCheckpointChain(metadataDirectory, sessionID, false)
 	if err != nil {
