@@ -69,6 +69,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A file that is changed again at the very moment CodexFold folds it no longer
   leaves part of a fold behind that later could neither be removed nor let
   CodexFold be turned off. The file itself was never touched.
+- A file no longer disappears from its folder after another file has replaced it,
+  was deleted, and a new one was created with the same name. The record of the
+  first file's removal hid the new one. Nothing was lost: such a file was still on
+  the disk, and is back in its folder once CodexFold is turned off.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
