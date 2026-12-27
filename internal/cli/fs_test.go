@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -80,6 +81,58 @@ func TestDoctorFoldStoreVerifiesPackOnlyManifests(t *testing.T) {
 	if err != nil || report.IssueCount != 0 || report.VerifiedManifestCount != 1 {
 		t.Fatalf("pack-only fold doctor: report=%#v err=%v", report, err)
 	}
+}
+
+// What was folded since the last pack is still loose. Restoring it by hand has
+// to find it there, and in the new pack if the service packs it meanwhile.
+func TestRestoringByHandFindsWhatIsNotPackedYet(t *testing.T) {
+	storeDir, sources := t.TempDir(), t.TempDir()
+	content := func(id string) []byte { return bytes.Repeat([]byte("{\"session\":\""+id+"\"}\n"), 4096) }
+	foldOne := func(id string) {
+		t.Helper()
+		source := filepath.Join(sources, id)
+		if err := os.WriteFile(source, content(id), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fold.Fold(t.Context(), fold.Session{ID: id, RolloutPath: source, Archived: true}, fold.FoldOptions{StoreDir: storeDir, Apply: true, RemoveSource: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packAll := func() {
+		t.Helper()
+		if _, err := pack.Build(t.Context(), storeDir, pack.BuildOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pack.RetireLoose(t.Context(), storeDir, pack.RetireLooseOptions{Apply: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := func(id string, options fold.UnfoldOptions) {
+		t.Helper()
+		if _, err := unfoldFromStore(t.Context(), storeDir, id, options); err != nil {
+			t.Fatalf("restore %s: %v", id, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(sources, id)); err != nil || !bytes.Equal(data, content(id)) {
+			t.Fatalf("%s changed: %d bytes, %v", id, len(data), err)
+		}
+	}
+	foldOne("no pack yet")
+	restore("no pack yet", fold.UnfoldOptions{})
+	foldOne("packed")
+	packAll()
+	foldOne("loose")
+	restore("packed", fold.UnfoldOptions{})
+	restore("loose", fold.UnfoldOptions{})
+	// The budget is looked at after the pack was opened and before it is read.
+	foldOne("packed meanwhile")
+	restore("packed meanwhile", fold.UnfoldOptions{Budget: checkerFunc(sync.OnceFunc(packAll))})
+}
+
+type checkerFunc func()
+
+func (f checkerFunc) Check(context.Context, storage.Projection) (storage.Assessment, error) {
+	f()
+	return storage.Assessment{}, nil
 }
 
 func TestDoctorFoldStoreDoesNotMaskBrokenCurrentPackWithLooseObjects(t *testing.T) {
