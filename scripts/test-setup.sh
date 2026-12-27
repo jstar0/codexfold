@@ -108,7 +108,9 @@ cp "$only" "$work/only.jsonl"
 "$programs/codexfold.exe" fold only-copy --path "$(cygpath -w "$only")" --apply --remove-source --allow-active >/dev/null
 [[ ! -e "$only" ]] || fail "the original is still there"
 refused "a session is only in the store"
-"$programs/codexfold.exe" materialize only-copy >/dev/null
+# The service may be packing at this moment, and the command then fails once.
+put_back() { "$programs/codexfold.exe" materialize only-copy >/dev/null; }
+wait_for put_back || fail "the only copy did not come back"
 cmp "$work/only.jsonl" "$only" || fail "the only copy came back changed"
 
 step "remove next to somebody else who uses CodexFold"
