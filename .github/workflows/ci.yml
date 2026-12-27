@@ -4,19 +4,17 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
-    name: probe ${{ matrix.os }}
+  mount:
+    name: mount on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-latest]
+        os: [macos-26]
     steps:
-      - run: |
-          sw_vers; uname -m; csrutil status; nvram boot-args 2>&1 || true
-          ls -d /Applications/Xcode*.app; xcodebuild -version
-          id; sudo -n true && echo sudo works
-          ls /System/Library/Frameworks/FSKit.framework >/dev/null && echo has FSKit
-          pluginkit -m -p com.apple.fskit.fsmodule 2>&1 | head
-          pgrep -lf fskit || true
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: bash bench/mount.sh
