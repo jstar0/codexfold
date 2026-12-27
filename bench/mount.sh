@@ -42,7 +42,11 @@ if [ "$what" = crash ]; then
 fi
 
 log serve
-w=$out/w; res="$group/t"; mkdir -p "$w/home/sessions" "$w/native" "$w/mount" "$res"
+w=$out/w
+if [ "$what" = full ]; then
+  hdiutil create -size 200m -fs APFS -volname CFSmall "$out/small.dmg" >/dev/null && hdiutil attach "$out/small.dmg" | tail -1; w=/Volumes/CFSmall/w
+fi
+ res="$group/t"; mkdir -p "$w/home/sessions" "$w/native" "$w/mount" "$res"
 nohup "$out/codexfold" fs serve --apply --canonical-namespace --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$res" > "$out/serve.log" 2>&1 &
 for i in $(seq 1 40); do [ -S "$res/daemon.sock" ] && break; sleep 0.5; done
 ls -la "$res"; tail -5 "$out/serve.log"
@@ -56,6 +60,7 @@ if [ $code -ne 0 ]; then
   exit 1
 fi
 
+if [ "$what" = full ]; then log full; python3 -u "$root/bench/full.py" "$w/mount" "$w/native" /Volumes/CFSmall; code=$?; tail -20 "$out/serve.log"; exit $code; fi
 if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests
 cd "$root" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$w/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$w/native" CODEXFOLD_NATIVE_FSKIT_RESOURCE="$res" \

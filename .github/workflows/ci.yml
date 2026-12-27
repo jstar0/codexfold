@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [tests, caches, crash 1 6 kill, crash 2 6 quiet]
+        what: [full, own]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: bash bench/mount.sh ${{ matrix.what }}
+      - run: if [ "${{ matrix.what }}" = own ]; then ./scripts/test-macos-mount.sh; else bash bench/mount.sh ${{ matrix.what }}; fi
