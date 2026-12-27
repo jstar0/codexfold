@@ -59,6 +59,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
 | Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
+| Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 173 times at random moments, 8 hours in four runs | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last run of 40 minutes |
 | Killing the program that keeps the mount running | The mount comes back by itself, within a minute |
 | Killing the service while it reads its own mount, 6 times | The mount is gone within about a second each time |
 | Updating with `fs service update-binary` and with `fs service install --binary-source` | Works, both programs are replaced, files unchanged |
