@@ -56,7 +56,7 @@ Quit CodexFold in the menu bar, then delete:
 
 ### Windows
 
-**With the setup**: close Codex, then open **Settings > Apps**, choose CodexFold and **Uninstall**. It first writes every session back, for which you need as much free space as they take at their original size. If one cannot be written back, nothing is removed. Nor if a session you folded by hand has no ordinary file any more: it then names those and says how to put them back. Then everything CodexFold added goes, and the setting of WinFsp and Codex's own compression are as before. WinFsp itself goes only if the setup installed it and no other program uses it. WinFsp and its setting stay while somebody else on the computer uses CodexFold. Windows asks for permission if WinFsp or its setting has to be changed.
+**With the setup**: close Codex, then open **Settings > Apps**, choose CodexFold and **Uninstall**. It first writes every session back, for which you need as much free space as they take at their original size. If one cannot be written back, nothing is removed. If a session you folded by hand has no ordinary file any more, or its record is damaged, it names it first. You can cancel and put it back, or choose to delete it for good and go on. Then everything CodexFold added goes, and the setting of WinFsp and Codex's own compression are as before. WinFsp itself goes only if the setup installed it and no other program uses it. WinFsp and its setting stay while somebody else on the computer uses CodexFold. Windows asks for permission if WinFsp or its setting has to be changed.
 
 **Without the setup**, turn it off as above, then run in PowerShell:
 
