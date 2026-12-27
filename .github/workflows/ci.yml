@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [full, own]
+        what: [crash 1 6 trace, crash 2 6 trace, crash 3 6 trace]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

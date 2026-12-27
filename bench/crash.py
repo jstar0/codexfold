@@ -19,7 +19,7 @@ class Mac(Crash):
         self.log = open("serve.log", "ab", buffering=0)
         self.arguments = [self.binary, "fs", "serve", "--apply", "--canonical-namespace", "--frontend", "native-fskit", "--codex-home", h, "--store", home.store,
                           "--mount", h / "fold-fs", "--native-root", h / "fold-native", "--fskit-resource", self.resource,
-                          "--enrollment-interval", "2s", "--enrollment-stable-for", "1s", "--enrollment-batch-size", "64"]
+                          "--enrollment-interval", "2s", "--enrollment-stable-for", "1s", "--enrollment-batch-size", "64", *(["--operation-trace", Path("trace.log").resolve()] if MODE == "trace" else [])]
         (h / "fold-fs").mkdir(); (h / "fold-native").mkdir(); Path(self.resource).mkdir(parents=True, exist_ok=True)
         threading.Thread(target=self.serve, daemon=True).start()
         for _ in range(60):
@@ -81,5 +81,41 @@ class Mac(Crash):
         print(Path("serve.log").read_text(errors="replace")[-4000:], flush=True)
         os._exit(1)
 
-KILL = sys.argv[5] == "kill"
-Mac(Path(sys.argv[1]).resolve(), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]).run()
+MODE = sys.argv[5]
+KILL = MODE == "kill"
+
+
+class Trace(Mac):
+    """One writer; stops at the first surprise and prints what both sides noted."""
+
+    def run(self):
+        import datetime, traceback
+        rng = random.Random(self.seed)
+        mine = list(self.content)[:12]
+        for n in range(3000):
+            path = rng.choice(mine)
+            old, before = self.content[path], self.cut
+            mark = os.path.getsize("trace.log")
+            began = datetime.datetime.now()
+            self.step(rng, mine)
+            wrong = self.cut != before or self.problems
+            if not wrong:
+                for p in mine:
+                    if self.content[p] is None and p.exists():
+                        print("STILL THERE", p.name, self.history[p][-3:]); wrong = True
+            if wrong:
+                time.sleep(3)
+                with open("trace.log", "rb") as f:
+                    f.seek(mark); text = f.read().decode(errors="replace")
+                print("RESULT trace: step", n, "began", began.time(), [(p.name, self.history[p][-2:]) for p in mine if self.history[p] and self.history[p][-1][0] > began.timestamp() - 0.01])
+                print("--- service"); print(text[:14000])
+                print("--- extension")
+                print(subprocess.run(["/usr/bin/log", "show", "--info", "--debug", "--style", "compact", "--start", (began - datetime.timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"),
+                                      "--predicate", 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"'], capture_output=True, text=True).stdout[:14000])
+                print("--- serve.log"); print(Path("serve.log").read_text(errors="replace")[-3000:])
+                os._exit(1)
+        print("RESULT trace: 3000 steps, nothing wrong", flush=True)
+        os._exit(0)
+
+
+(Trace if MODE == "trace" else Mac)(Path(sys.argv[1]).resolve(), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4]).run()
