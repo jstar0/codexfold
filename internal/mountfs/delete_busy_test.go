@@ -259,7 +259,7 @@ func copyStore(to, from string) error {
 		var data []byte
 		// Windows lets nobody read a file that is locked, and a lock does not
 		// outlive a crash.
-		if entry.Name() != "writer.lease" {
+		if extension := filepath.Ext(name); extension != ".lease" && extension != ".lock" {
 			if data, err = os.ReadFile(name); err != nil {
 				return err
 			}
