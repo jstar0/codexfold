@@ -101,7 +101,7 @@ func newFSNamespaceActivateCommand() *cobra.Command {
 
 func newFSNamespaceDeactivateCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
-	var apply, jsonOutput bool
+	var apply, keepSetting, jsonOutput bool
 	command := &cobra.Command{
 		Use:   "deactivate",
 		Short: "Restore ordinary Codex session directories from the retained native tree",
@@ -141,7 +141,10 @@ func newFSNamespaceDeactivateCommand() *cobra.Command {
 			if _, err := codexconfig.RestoreCompression(options.Home, resolveFoldStore(options.Home, storeDir)); err != nil {
 				_, _ = fmt.Fprintf(command.ErrOrStderr(), "Codex's own compression is still off, turn it on in Codex if you want it: %v\n", err)
 			}
-			if err := service.RestoreMountSetting(command.ErrOrStderr()); err != nil {
+			if keepSetting {
+				// The uninstaller puts it back together with WinFsp, so that
+				// Windows asks once.
+			} else if err := service.RestoreMountSetting(command.ErrOrStderr()); err != nil {
 				fmt.Fprintf(command.ErrOrStderr(), "%v\n", err)
 			}
 			return writeNamespaceResult(command, FSNamespaceResult{Result: result}, jsonOutput)
@@ -150,6 +153,8 @@ func newFSNamespaceDeactivateCommand() *cobra.Command {
 	addNamespaceFlags(command, &codexHome, &mountPoint, &nativeRoot)
 	command.Flags().StringVar(&storeDir, "store", "", "Fold store directory; defaults to <codex-home>/fold-store")
 	command.Flags().BoolVar(&apply, "apply", false, "Remove canonical links and restore native directories")
+	command.Flags().BoolVar(&keepSetting, "keep-winfsp-setting", false, "Leave the setting of WinFsp to the caller")
+	_ = command.Flags().MarkHidden("keep-winfsp-setting")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
 }
