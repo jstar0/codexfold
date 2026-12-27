@@ -1175,9 +1175,14 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 items.removeValue(forKey: item.entry.nodeID)
             }
         }
+        // macOS 26 cannot say whether a lookup is just returning the item. There
+        // it stays known until FSKit lets go of it as well.
         #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
-            _ = item.tryReclaim(reclaim)
+            _ = item.tryReclaim {
+                reclaim()
+                self.known.forget(item, at: item.entry.path)
+            }
         } else {
             reclaim()
         }

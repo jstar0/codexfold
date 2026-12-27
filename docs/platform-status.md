@@ -47,7 +47,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
-**Tested on every change, on macOS 26**: CI builds the App, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
+**Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
 
 @@KILLS@@
 
@@ -57,17 +57,20 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## Windows
 
-**Tested by hand from December 25 to 27, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
+**Tested by hand from December 25 to 28, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
 
 | | Result |
 |---|---|
 | Installing, folding, appending, overwriting, truncating, killing the service and turning off, with the real Codex CLI | Works, files unchanged |
 | Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
+| The setup of v0.6.0-beta.3, as built for the release, on December 28: installing and turning on in the window, folding, appending, overwriting, truncating, a full disk, and removing | Works, files unchanged, nothing is left |
+| Killing the service 6 times in a few minutes, while all files are read without a break and new ones are folded | It comes back by itself every time, files unchanged. Each time in a row it waits longer before it starts again, up to a minute |
+| Updating a setup from before the last changes to the start of the service, with folded files | Works, files unchanged |
 | The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
 | Going by hand from the setup to the window and turning CodexFold on there | Works, files unchanged |
 | Saying no when Windows asks for permission, while installing and while removing | Nothing changes, and the setup offers to try again. Saying yes then works |
 | A full disk with the setup: writing, killing the service, and trying to remove | Files unchanged. Removing is refused, CodexFold stays on, and everything works once there is room |
-| Installing with the setup and restarting the computer right after writing, once | The service starts by itself at sign-in, files unchanged. Removing afterwards leaves nothing |
+| Installing with the setup and restarting the computer right after writing, twice | The service starts by itself at sign-in, files unchanged. Removing afterwards leaves nothing |
 | Removing with the setup while Codex is open | Refused, files unchanged, and CodexFold goes on working |
 | Removing by hand while a session is only in the store or its record is damaged | The setup names them and asks. Cancel changes nothing. After agreeing they are deleted, CodexFold is removed, and all other files are unchanged. A removal without a window refuses |
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
@@ -75,7 +78,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
 | Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 173 times at random moments, 8 hours in four runs | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last run of 40 minutes |
 | Killing the program that keeps the mount running | The mount comes back by itself, within a minute |
-| Killing the service while it reads its own mount, 6 times | The mount is gone within about a second each time |
+| Killing the service while it reads its own mount, 36 times | The mount is gone each time |
 | Updating with `fs service update-binary` and with `fs service install --binary-source` | Works, both programs are replaced, files unchanged |
 | Updating while Codex runs | Refused, nothing changed |
 | Updating to a program that does not work | The old one is put back, files unchanged |
@@ -102,6 +105,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Known limits**
 
+- If the service is killed on a completely full disk, right after a write, the file that was written last may not open until there is room. It stays in the list, programs get an input/output error, and nothing can take its place. Nothing is lost, and it is complete a few seconds after there is room.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
