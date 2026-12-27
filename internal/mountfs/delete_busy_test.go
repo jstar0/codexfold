@@ -206,7 +206,7 @@ func TestAReplacedFileIsDeletedAfterACrashAtAnyMoment(t *testing.T) {
 	aside := t.TempDir()
 	stop := dirsync.Watch(func() {
 		moment := filepath.Join(aside, strconv.Itoa(len(moments)))
-		if err := os.CopyFS(moment, os.DirFS(store)); err != nil {
+		if err := copyStore(moment, store); err != nil {
 			t.Error(err)
 		}
 		moments = append(moments, moment)
@@ -223,7 +223,7 @@ func TestAReplacedFileIsDeletedAfterACrashAtAnyMoment(t *testing.T) {
 	}
 
 	for number, moment := range moments {
-		if err := errors.Join(os.RemoveAll(store), os.CopyFS(store, os.DirFS(moment))); err != nil {
+		if err := errors.Join(os.RemoveAll(store), copyStore(store, moment)); err != nil {
 			t.Fatal(err)
 		}
 		restarted := NewCanonical()
@@ -242,4 +242,28 @@ func TestAReplacedFileIsDeletedAfterACrashAtAnyMoment(t *testing.T) {
 			t.Errorf("moment %d of %d: the new file reads %q", number+1, len(moments), got)
 		}
 	}
+}
+
+func copyStore(to, from string) error {
+	return filepath.WalkDir(from, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(from, name)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(to, relative), 0o700)
+		}
+		var data []byte
+		// Windows lets nobody read a file that is locked, and a lock does not
+		// outlive a crash.
+		if entry.Name() != "writer.lease" {
+			if data, err = os.ReadFile(name); err != nil {
+				return err
+			}
+		}
+		return os.WriteFile(filepath.Join(to, relative), data, 0o600)
+	})
 }
