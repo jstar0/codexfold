@@ -20,7 +20,7 @@ const patience = 2 * time.Second
 // Replace puts source in the place of target in one step and has it on disk when
 // it returns. Who has target open keeps reading the old file.
 func Replace(source, target string) error {
-	err := retry(func() error { return replace(source, target) })
+	err := WhileBusy(func() error { return replace(source, target) })
 	if err != nil {
 		return &os.LinkError{Op: "replace", Old: source, New: target, Err: err}
 	}
@@ -40,7 +40,7 @@ func Read(path string) ([]byte, error) {
 // Open opens a file to read without keeping others from replacing it.
 func Open(path string) (*os.File, error) {
 	var file *os.File
-	err := retry(func() error {
+	err := WhileBusy(func() error {
 		name, err := windows.UTF16PtrFromString(path)
 		if err != nil {
 			return err
@@ -61,7 +61,7 @@ func Open(path string) (*os.File, error) {
 // Move renames a file or a folder. Windows does not rename a folder while a file
 // in it is open, or a file that something reads, so Move waits for them.
 func Move(source, target string) error {
-	return retry(func() error { return os.Rename(source, target) })
+	return WhileBusy(func() error { return os.Rename(source, target) })
 }
 
 // MoveNew is Move for a name that must be free. It never replaces anything.
@@ -74,7 +74,7 @@ func MoveNew(source, target string) error {
 	if err != nil {
 		return err
 	}
-	if err := retry(func() error { return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH) }); err != nil {
+	if err := WhileBusy(func() error { return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH) }); err != nil {
 		return &os.LinkError{Op: "rename", Old: source, New: target, Err: err}
 	}
 	return nil
@@ -82,12 +82,14 @@ func MoveNew(source, target string) error {
 
 // Remove deletes a file. Who opened it with Open keeps reading it.
 func Remove(path string) error {
-	return retry(func() error { return os.Remove(path) })
+	return WhileBusy(func() error { return os.Remove(path) })
 }
 
 const shareAll = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
-func retry(attempt func() error) error {
+// WhileBusy tries again for a moment while another program keeps the file to
+// itself, or while the file is just being replaced or deleted.
+func WhileBusy(attempt func() error) error {
 	deadline := time.Now().Add(patience)
 	for wait := time.Millisecond; ; wait = min(2*wait, 50*time.Millisecond) {
 		err := attempt()
