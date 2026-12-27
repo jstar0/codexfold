@@ -194,6 +194,48 @@ func (g SharedInventoryGuard) Check(ctx context.Context, projection Projection) 
 	return g.Guard.checkWithInventory(ctx, store, inventory, projection)
 }
 
+// KnownBytes returns what the store holds on disk without measuring it for this
+// call: from the last inventory, which is refreshed in the background, and what
+// NoteAdded was told since.
+func (g SharedInventoryGuard) KnownBytes(ctx context.Context) (int64, error) {
+	store, err := g.Guard.absoluteStore()
+	if err != nil {
+		return 0, err
+	}
+	maxAge := g.MaxAge
+	if maxAge <= 0 {
+		maxAge = DefaultSharedInventoryMaxAge
+	}
+	inventory, err := sharedInventoryFor(store).get(ctx, store, maxAge)
+	return inventory.TotalPhysicalBytes, err
+}
+
+// NoteAdded counts bytes that were written into store after its shared inventory
+// was taken. Counting some twice only makes the guard more careful.
+func NoteAdded(store string, bytes int64) {
+	if store, err := filepath.Abs(store); err == nil && bytes > 0 {
+		cache := sharedInventoryFor(filepath.Clean(store))
+		cache.mu.Lock()
+		cache.inv.TotalPhysicalBytes += bytes
+		cache.mu.Unlock()
+	}
+}
+
+// KnownBytesGuard prices an operation against a size of the store that the
+// caller knows already. Free space is probed as always.
+type KnownBytesGuard struct {
+	Guard         Guard
+	PhysicalBytes int64
+}
+
+func (g KnownBytesGuard) Check(ctx context.Context, projection Projection) (Assessment, error) {
+	store, err := g.Guard.absoluteStore()
+	if err != nil {
+		return Assessment{}, err
+	}
+	return g.Guard.checkWithInventory(ctx, store, Inventory{StoreDir: store, TotalPhysicalBytes: g.PhysicalBytes}, projection)
+}
+
 func (g Guard) Check(ctx context.Context, projection Projection) (Assessment, error) {
 	if err := ctx.Err(); err != nil {
 		return Assessment{}, err
