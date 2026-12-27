@@ -56,7 +56,9 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing, folding, appending, overwriting, truncating, killing the service and turning off, with the real Codex CLI | Works, files unchanged |
 | Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
 | The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
-| Removing with the setup while Codex is open, and while a session folded by hand is only in the store | Refused, files unchanged, and CodexFold goes on working |
+| Going by hand from the setup to the window and turning CodexFold on there | Works, files unchanged |
+| Removing with the setup while Codex is open | Refused, files unchanged, and CodexFold goes on working |
+| Removing by hand while a session is only in the store or its record is damaged | The setup names them and asks. Cancel changes nothing. After agreeing they are deleted, CodexFold is removed, and all other files are unchanged. A removal without a window refuses |
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
 | Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
@@ -74,7 +76,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | The service hangs | `fs service status` says so after 4 seconds. Stopping it, or ending its task, takes the mount away too |
 | Signing in after turning off, simulated by running the task, with `fold-store` already deleted | The task and `.codexfold` are gone |
 
-Opening a folded session and reading its first 4 KB took about 0.5 ms, against 0.03 ms for an ordinary file. Reading all of a 50 MB one took 350 ms the first time and 36 ms after that, against 17 ms. Folding a file took about a second, with 100 folded files as with 3,000, and writing one back 0.9 seconds.
+Opening a folded session and reading its first 4 KB took about 0.5 ms, against 0.03 ms for an ordinary file. Reading all of a 50 MB one took 350 ms the first time and 36 ms after that, against 17 ms. On the Windows Server of the CI, opening a folded session took 5.3 ms, and 12.9 ms with the real-time protection of Microsoft Defender on. An ordinary file took 0.6 ms both times. Folding a file took about a second, with 100 folded files as with 3,000, and writing one back 0.9 seconds.
 
 | Folded sessions | After sign-in, readable after | Idle, share of one core | Memory |
 |---|---|---|---|
@@ -93,7 +95,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
-**Not tested**: saying no when Windows asks for permission, two people on one computer who both use CodexFold, going by hand from the finished setup to the window that turns CodexFold on, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, arm64 beyond opening the window, and the speed with Microsoft Defender turned on; the numbers above were measured with another antivirus program running. The race detector has not run on Windows.
+**Not tested**: saying no when Windows asks for permission, two people on one computer who both use CodexFold, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
 
 The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
 

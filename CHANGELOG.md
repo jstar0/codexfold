@@ -53,7 +53,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A crash at one moment of folding a file for the first time no longer stops all
   folding and restoring until somebody removes what was left of it.
 - `fs restore-all` goes on while files still come back, instead of giving up when
-  a program writes to one of them.
+  a program writes to one of them. It also waits for a file that was deleted just
+  before.
 - `materialize` also restores a session that was folded after the last pack was
   built. It failed with "object is not packed", every time while the service was
   not running, and now and then while it was packing.
