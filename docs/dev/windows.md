@@ -6,7 +6,7 @@ What is different from the other systems, and why. What has been tested is in [P
 
 Before it resumes a session, Codex asks Windows for the real path of the file (`GetFinalPathNameByHandle`). Windows only knows that path when the mount is registered with its Mount Manager. An ordinary WinFsp folder mount is not: files read correctly, but the question fails with error 1005 and Codex refuses to resume.
 
-Only administrators may register a mount. WinFsp can do it for others when `MountUseMountmgrFromFSD` is 1. WinFsp describes this setting as a way around the administrator requirement and does not recommend it for general use. The installation therefore says what it is about to change and lets Windows ask for permission. Before it does, it writes the old value to `HKLM\SOFTWARE\CodexFold`, and turning CodexFold off puts that back. A setting that was on already, or that somebody changed since, stays as it is.
+Only administrators may register a mount. WinFsp can do it for others when `MountUseMountmgrFromFSD` is 1. WinFsp describes this setting as a way around the administrator requirement and does not recommend it for general use. The installation therefore says what it is about to change and lets Windows ask for permission. Before it does, it writes the old value to `HKLM\SOFTWARE\CodexFold`, and turning CodexFold off puts that back. A setting that was on already, or that somebody changed since, stays as it is. So does one that somebody else on the computer still needs: everybody who uses CodexFold has a task of their own in the Task Scheduler, named after their user ID, and the part that runs as administrator looks for those of others. An installation that fails puts the setting back too.
 
 WinFsp then writes a device name into the mount point. Windows drops such a mount from its records as soon as any program lists the volumes of the computer. CodexFold therefore replaces the device name with the volume name that Windows gave the mount.
 
@@ -24,7 +24,7 @@ WinFsp then writes a device name into the mount point. Windows drops such a moun
 
 ## The setup
 
-`scripts/build-windows-setup.sh` builds one file with the three programs and the unmodified installer of WinFsp. `cmd/codexfold-setup` unpacks them for the person who runs it and calls the ordinary commands. Only installing WinFsp, changing its setting and undoing both run with administrator rights. What was changed is written to `HKLM\SOFTWARE\CodexFold` first.
+`scripts/build-windows-setup.sh` builds one file with the three programs and the unmodified installer of WinFsp. `cmd/codexfold-setup` unpacks them for the person who runs it and opens the window, which turns CodexFold on as on Linux. To update and remove, it calls the ordinary commands. Only installing WinFsp, changing its setting and undoing both run with administrator rights. What was changed is written to `HKLM\SOFTWARE\CodexFold` first.
 
 The license of WinFsp allows this for open source programs that name it and its author and link to it, in the interface and in the documentation for users. Keep both when you change the setup window or [Install](../install.md#windows).
 

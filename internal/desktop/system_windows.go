@@ -63,7 +63,9 @@ func hideConsole(command *exec.Cmd) {
 }
 
 // Start runs the app.
-func Start(program string) error { return exec.Command(program).Start() }
+func Start(program string, arguments ...string) error {
+	return exec.Command(program, arguments...).Start()
+}
 
 const (
 	runKey  = `Software\Microsoft\Windows\CurrentVersion\Run`

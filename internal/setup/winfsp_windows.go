@@ -142,51 +142,27 @@ func recorded() bool {
 	return key.Close() == nil
 }
 
-// asAdministrator runs this program again with administrator rights.
+// asAdministrator runs this program again with administrator rights. An
+// administrator who gives permission may be somebody else, so it is told for
+// whom it works.
 func (s *Setup) asAdministrator(action string) error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	person := user.User.Sid.String()
 	if windows.GetCurrentProcessToken().IsElevated() {
-		return exitError(Administrator(action, s.Payload))
+		return exitError(Administrator(action, person, s.Payload))
 	}
 	program, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	// SHELLEXECUTEINFOW
-	type execute struct {
-		size                              uint32
-		mask                              uint32
-		window                            uintptr
-		verb, file, parameters, directory *uint16
-		show                              int32
-		instance                          uintptr
-		list                              uintptr
-		class                             *uint16
-		key                               uintptr
-		hotKey                            uint32
-		icon                              uintptr
-		process                           windows.Handle
+	code, err := service.RunAsAdministrator(program, AdministratorFlag+" "+action+" "+person)
+	if errors.Is(err, windows.ERROR_CANCELLED) {
+		return ErrStopped
 	}
-	const keepProcess, noQuestions = 0x40, 0x400
-	arguments, _ := windows.UTF16PtrFromString(AdministratorFlag + " " + action)
-	file, err := windows.UTF16PtrFromString(program)
 	if err != nil {
-		return err
-	}
-	verb, _ := windows.UTF16PtrFromString("runas")
-	run := execute{mask: keepProcess | noQuestions, verb: verb, file: file, parameters: arguments, show: windows.SW_HIDE}
-	run.size = uint32(unsafe.Sizeof(run))
-	if ok, _, err := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW").Call(uintptr(unsafe.Pointer(&run))); ok == 0 {
-		if errors.Is(err, windows.ERROR_CANCELLED) {
-			return ErrStopped
-		}
-		return fmt.Errorf("ask for administrator rights: %w", err)
-	}
-	defer windows.CloseHandle(run.process)
-	if _, err := windows.WaitForSingleObject(run.process, windows.INFINITE); err != nil {
-		return err
-	}
-	var code uint32
-	if err := windows.GetExitCodeProcess(run.process, &code); err != nil {
 		return err
 	}
 	return exitError(int(code))
@@ -206,13 +182,13 @@ var errRestart = errors.New("Windows has to be restarted")
 
 // Administrator is what runs with administrator rights. It returns the exit
 // code, an error number of Windows.
-func Administrator(action string, payload fs.FS) int {
+func Administrator(action, person string, payload fs.FS) int {
 	var err error
 	switch action {
 	case administratorAllow:
-		err = allowAll(payload)
+		err = allowAll(person, payload)
 	case administratorUndo:
-		err = undoAll()
+		err = undoAll(person)
 	default:
 		return int(windows.ERROR_INVALID_PARAMETER)
 	}
@@ -226,7 +202,7 @@ func Administrator(action string, payload fs.FS) int {
 	return int(windows.ERROR_INSTALL_FAILURE)
 }
 
-func allowAll(payload fs.FS) error {
+func allowAll(person string, payload fs.FS) error {
 	found, err := installedWinFsp()
 	if err != nil {
 		return err
@@ -267,12 +243,21 @@ func allowAll(payload fs.FS) error {
 			return err
 		}
 	}
-	return errors.Join(service.ChangeWinFspSetting(true), restart)
+	return errors.Join(service.ChangeWinFspSetting(true, person), restart)
 }
 
-func undoAll() error {
+// undoAll leaves everything as it is while somebody else on this computer has
+// CodexFold. The record stays too, so that the last one takes it away.
+func undoAll(person string) error {
+	others, err := service.OthersUseCodexFold(person)
+	if err == nil && !others {
+		others, err = othersInstalled(registry.LOCAL_MACHINE, profileList, person)
+	}
+	if err != nil || others {
+		return err
+	}
 	// The setting goes first: it can only be put back while WinFsp is there.
-	if err := service.ChangeWinFspSetting(false); err != nil {
+	if err := service.ChangeWinFspSetting(false, person); err != nil {
 		return err
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, recordKey, registry.QUERY_VALUE|registry.SET_VALUE)
@@ -298,6 +283,40 @@ func undoAll() error {
 		return err
 	}
 	return registry.DeleteKey(registry.LOCAL_MACHINE, recordKey)
+}
+
+const profileList = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
+
+// othersInstalled reports whether somebody else has installed CodexFold here,
+// also if they have not turned it on yet.
+func othersInstalled(root registry.Key, list, person string) (bool, error) {
+	key, err := registry.OpenKey(root, list, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return false, err
+	}
+	defer key.Close()
+	people, err := key.ReadSubKeyNames(-1)
+	if err != nil {
+		return false, err
+	}
+	for _, other := range people {
+		if strings.EqualFold(other, person) {
+			continue
+		}
+		profile, err := registry.OpenKey(key, other, registry.QUERY_VALUE)
+		if err != nil {
+			return false, err
+		}
+		folder, _, err := profile.GetStringValue("ProfileImagePath")
+		_ = profile.Close()
+		if err == nil {
+			folder, err = registry.ExpandString(folder)
+		}
+		if err == nil && exists(filepath.Join(folder, `AppData\Local\Programs\CodexFold`, commandProgram)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // usedByOthers reports whether another program registered itself with WinFsp,

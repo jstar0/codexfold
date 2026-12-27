@@ -194,7 +194,7 @@ func TestManagedReloadPublishesRecoveredGeneration(t *testing.T) {
 	knownPacks := make(map[string]string)
 	if err := upsertCanonicalManagedState(
 		fixture.store, filesystem, stale, fixture.request.Route,
-		known, knownRoutes, knownPacks, mountAcknowledgement{},
+		known, knownRoutes, knownPacks,
 		func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
 			return openManagedSession(context.Background(), fixture.store, state)
 		},

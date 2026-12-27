@@ -132,3 +132,129 @@ func TestSupervisorStopsItsServiceCleanly(t *testing.T) {
 		t.Fatalf("log = %q, %v", data, err)
 	}
 }
+
+// A start that goes on is never given up, one that failed is not waited for.
+func TestStartWaitsAsLongAsItGoesOn(t *testing.T) {
+	const interval = 60 * time.Millisecond
+	for name, test := range map[string]struct {
+		healthyAfter, failsAfter time.Duration
+		wantError                bool
+	}{
+		"long start": {healthyAfter: 15 * interval, failsAfter: time.Hour},
+		"failed":     {healthyAfter: time.Hour, failsAfter: 3 * interval, wantError: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			begun := time.Now()
+			status := func() Status {
+				healthy := time.Since(begun) > test.healthyAfter
+				return Status{DaemonRunning: healthy, MountHealthy: healthy}
+			}
+			starting := func() bool { return time.Since(begun) < test.failsAfter }
+			err := waitWhileStarting(t.Context(), interval, interval, status, starting)
+			if (err != nil) != test.wantError {
+				t.Fatalf("after %s: %v", time.Since(begun), err)
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*interval)
+	defer cancel()
+	never := func() Status { return Status{} }
+	if err := waitWhileStarting(ctx, interval, interval, never, func() bool { return true }); err == nil {
+		t.Fatal("it went on although the caller gave up")
+	}
+}
+
+// A task that was there before may be all that leads to folded sessions, so a
+// failed start leaves it. One that this start made goes again.
+func TestWindowsFailedStartKeepsAnEarlierTask(t *testing.T) {
+	if os.Getenv("CODEXFOLD_RUN_WINFSP_TEST") == "" {
+		t.Skip("set CODEXFOLD_RUN_WINFSP_TEST=1 to use the Task Scheduler")
+	}
+	grace := windowsStartGrace
+	windowsStartGrace = 3 * time.Second
+	defer func() { windowsStartGrace = grace }()
+	root := t.TempDir()
+	label := "com.codexfold.test-" + filepath.Base(filepath.Dir(root))
+	defer func() { _ = deleteWindowsTask(context.Background(), label) }()
+	// A supervisor that ends at once.
+	ends, err := os.ReadFile(filepath.Join(windowsSystemDirectory(), "where.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	supervisor := filepath.Join(root, windowsSupervisorName)
+	if err := os.WriteFile(supervisor, ends, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(WindowsDefinition{Label: label, Program: filepath.Join(root, "codexfold.exe"), Stderr: filepath.Join(root, "log")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := filepath.Join(root, label+".json")
+	if err := os.WriteFile(definition, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, installed := range []bool{false, true} {
+		if installed {
+			if err := createWindowsTask(t.Context(), label, supervisor, definition, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := (WindowsAdapter{}).Start(t.Context(), definition, filepath.Join(root, "mount")); err == nil {
+			t.Fatal("a service that never started counts as started")
+		}
+		if got := windowsTaskExists(t.Context(), label); got != installed {
+			t.Fatalf("installed before = %t, there afterwards = %t", installed, got)
+		}
+	}
+}
+
+// WinFsp and its setting stay while somebody else on the computer needs them.
+func TestOtherPeopleWhoUseCodexFold(t *testing.T) {
+	const me, other = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
+	root := t.TempDir()
+	tasks, home := filepath.Join(root, "Tasks"), filepath.Join(root, "人 & codex")
+	for _, folder := range []string{tasks, home} {
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	definition := filepath.Join(home, "definition.json")
+	task, err := renderWindowsTask(filepath.Join(root, windowsSupervisorName), definition, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.Marshal(WindowsDefinition{Label: "com.codexfold.fs", Program: `C:\codexfold.exe`, Arguments: []string{"--codex-home", home}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(when string, want bool) {
+		t.Helper()
+		if got, err := othersUseCodexFold(tasks, me); err != nil || got != want {
+			t.Fatalf("%s: others = %t, %v; want %t", when, got, err, want)
+		}
+	}
+	write(definition, data)
+	write(filepath.Join(tasks, "Something else"), task)
+	write(filepath.Join(tasks, windowsTaskName("com.codexfold.fs", me)), task)
+	expect("only my own", false)
+	theirs := filepath.Join(tasks, windowsTaskName("com.codexfold.fs", other))
+	write(theirs, task)
+	expect("another person", true)
+	write(filepath.Join(home, nsroots.RetiredMountFile), nil)
+	expect("another person who turned it off", false)
+	if err := os.Remove(definition); err != nil {
+		t.Fatal(err)
+	}
+	expect("another person who deleted it", false)
+	write(theirs, []byte("unreadable"))
+	expect("a task nobody can read", true)
+	if _, err := othersUseCodexFold(filepath.Join(root, "missing"), me); err == nil {
+		t.Fatal("a list that cannot be read counts as empty")
+	}
+}

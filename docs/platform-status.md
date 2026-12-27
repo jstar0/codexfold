@@ -56,6 +56,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing, folding, appending, overwriting, truncating, killing the service and turning off, with the real Codex CLI | Works, files unchanged |
 | Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
 | The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
+| Removing with the setup while Codex is open, and while a session folded by hand is only in the store | Refused, files unchanged, and CodexFold goes on working |
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
 | Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
@@ -82,7 +83,7 @@ Opening a folded session and reading its first 4 KB took about 0.5 ms, against 0
 
 Idle means the default settings and 40 minutes in which nothing changed, while another test ran on the computer. The average leaves out one check that runs only once, 15 minutes after each start, and takes about 15 seconds of processor time with 1,000 sessions. With it, the first 40 minutes average 1.3%. The numbers for 3,000 sessions include it. After 1,500 sessions had been folded in one go, removing the originals took 6 to 7 minutes at about 80% of one core.
 
-**Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, folds, updates and removes it, and does it again on one that has WinFsp. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
+**Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
 **The tray icon and window**: the pages, buttons and menus were used on the same machine, in light and dark, at 100, 125 and 150%, in English, Simplified and Traditional Chinese. A notification about a failure has not been seen there yet.
 
@@ -92,7 +93,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
-**Not tested**: saying no when Windows asks for permission, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, arm64 beyond opening the window, and the speed with Microsoft Defender turned on; the numbers above were measured with another antivirus program running. The race detector has not run on Windows.
+**Not tested**: saying no when Windows asks for permission, two people on one computer who both use CodexFold, going by hand from the finished setup to the window that turns CodexFold on, a power cut, a full disk and a restart with the finished setup (both were tested with builds from the days before), everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, arm64 beyond opening the window, and the speed with Microsoft Defender turned on; the numbers above were measured with another antivirus program running. The race detector has not run on Windows.
 
 The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
 

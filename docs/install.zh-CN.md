@@ -72,15 +72,17 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 1. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 `codexfold_…_windows_x86_64_setup.exe` 并打开。安装程序还没有签名，Windows 可能提示**Windows 已保护你的电脑**：点**更多信息**，再点**仍要运行**。同一页的 `checksums.txt` 里有它的 SHA-256。如果智能应用控制或杀毒软件直接拦下，不给选择，那暂时还装不了。
 
-2. 关掉 Codex，点**安装**。Windows 会请你授权一次。
+2. 点**安装**。Windows 会请你授权一次。程序复制好以后会打开 CodexFold 的窗口，这时还没有动过你的会话。
 
-这样就装好了，可以重新打开 Codex。托盘图标会显示省了多少空间，也能开关自动折叠。服务随登录启动。
+3. 关掉 Codex，在窗口里点**启用 CodexFold**。什么时候能重新打开 Codex，窗口会告诉你。
+
+这样就装好了。托盘图标会显示省了多少空间，也能开关自动折叠。服务随登录启动。
 
 这些文档里的 `codexfold` 命令，先在 PowerShell 里运行 `cd "$env:LOCALAPPDATA\Programs\CodexFold"`，再写成 `.\codexfold`。
 
-授权是为了 WinFsp（挂载用的驱动，安装程序自带）和它的一项设置 `MountUseMountmgrFromFSD`。这项设置让 WinFsp 可以替非管理员用户向 Windows 登记挂载。没有登记，Windows 就没法告诉 Codex 会话文件的真实路径，Codex 会拒绝继续这段会话。它对电脑上所有用 WinFsp 的程序都有效，WinFsp 默认是关着的，卸载 CodexFold 时会改回原样。你本来就有 WinFsp 的话，不会动它；设置也本来就开着的话，Windows 不会弹窗。CodexFold 平时运行不需要管理员权限。
+授权是为了 WinFsp（挂载用的驱动，安装程序自带）和它的一项设置 `MountUseMountmgrFromFSD`。这项设置让 WinFsp 可以替非管理员用户向 Windows 登记挂载。没有登记，Windows 就没法告诉 Codex 会话文件的真实路径，Codex 会拒绝继续这段会话。它对电脑上所有用 WinFsp 的程序都有效，WinFsp 默认是关着的，卸载 CodexFold 时会改回原样，它装上的 WinFsp 也会一起卸掉；电脑上还有别人在用 CodexFold 的话，两样都留着。你本来就有 WinFsp 的话，不会动它；设置也本来就开着的话，Windows 不会弹窗。CodexFold 平时运行不需要管理员权限。
 
-安装程序还会关掉 Codex 自带的压缩，因为它会妨碍折叠，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
+窗口里还可以关掉 Codex 自带的压缩，它会妨碍折叠，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
 
 **不用安装程序的话**，先装 [WinFsp](https://winfsp.dev/rel/) 2.1 或更新的版本，把 Windows 压缩包里的 `codexfold.exe` 和 `codexfold-service.exe` 一起放进一个固定的、已加入 `PATH` 的文件夹，关掉 Codex，然后运行下面这条命令。这样装没有托盘图标。
 
@@ -120,7 +122,7 @@ codexfold fs service status
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` | `%LOCALAPPDATA%\Programs\CodexFold`，以及**设置 > 应用**里的一项；不用安装程序的话，在你放的地方 |
-| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs`，以及 `%USERPROFILE%\.codexfold` |
+| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs-` 加你的用户 ID，以及 `%USERPROFILE%\.codexfold` |
 | 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 里的 `CodexFold`、开始菜单里的 `CodexFold`，以及 `%LOCALAPPDATA%\CodexFold` |
 | Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 | 同左 |
 | 折好的内容 | `~/.codex/fold-store` | 同左 | 同左 |

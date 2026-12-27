@@ -26,7 +26,7 @@ pre-1.0, so a minor version may contain compatibility changes.
   those of the other systems. It is a preview: `docs/platform-status.md` lists
   what is untested.
 - One file installs CodexFold on Windows, with WinFsp, the tray icon and the
-  window. Windows asks for permission once. Opening a newer file updates it, and
+  window, which then turns it on. Windows asks for permission once. Opening a newer file updates it, and
   removing it under Settings > Apps writes every session back first and takes
   everything away. The file is not signed yet, so Windows warns about it.
 
@@ -91,12 +91,19 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The sizes no longer go missing for up to 15 minutes when they are counted at
   the moment a file is being folded. Files that come and go meanwhile are not
   counted, and a count that fails is repeated within seconds.
-- On Windows, a write no longer fails because something else reads the state of
-  the same session at that moment.
+- When turning CodexFold on or off is cut off and Codex has made its session
+  folder again meanwhile, the next try no longer gets stuck. An empty folder
+  gives way to the files; one that has files stops it, names both folders, and
+  can be tried again once they are sorted out.
+- `fs restore-all` lists the sessions that exist only in `fold-store` because they
+  were folded by hand and their original was removed. Whoever followed the steps
+  for removing CodexFold deleted them without a warning.
 - `fs restore-all` and `fs rollback` wait for a service that is busy instead of
   giving up. A rollback that fails removes the file it wrote, and one that was
   cut off can be repeated, also after the session has grown. Before, the file
   left behind made every later one refuse.
+- On Windows, a write no longer fails because something else reads the state of
+  the same session at that moment.
 
 ## [0.6.0-beta.2] - 2026-12-26
 

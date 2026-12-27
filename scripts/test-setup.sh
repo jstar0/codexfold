@@ -3,7 +3,9 @@
 #
 # Installs CodexFold with the setup like a person does, folds made-up sessions,
 # updates and removes it, and compares every file after each step. Then it does
-# it again on a computer that has WinFsp already. Run it under Git Bash with
+# it again next to somebody else who uses CodexFold, and on a computer that has
+# WinFsp already. The setup only installs; the command that turns CodexFold on
+# is the one its first window runs. Run it under Git Bash with
 # administrator rights on a computer without CodexFold and WinFsp, such as a CI
 # machine: it installs and removes both.
 set -euo pipefail
@@ -14,6 +16,7 @@ listed='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold'
 work=$(mktemp -d)
 export CODEX_HOME="$(cygpath -w "$work")\\codex" MSYS_NO_PATHCONV=1
 expected="$work/expected"
+task="com.codexfold.fs-$("$SYSTEMROOT/System32/whoami.exe" /user /fo csv /nh | tr -d '"\r' | cut -d, -f2)"
 
 step() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; cat "$TEMP/codexfold-setup.log" >&2 || true; exit 1; }
@@ -40,6 +43,9 @@ sessions() {
 }
 install_and_fold() {
   "$old" --quiet || fail "install"
+  [[ ! -L "$CODEX_HOME/sessions" && ! -e "$USERPROFILE/.codexfold" ]] || fail "it was turned on without being asked"
+  same
+  "$programs/codexfold.exe" setup start --apply --codex-compression-off || fail "turn on"
   [[ -L "$CODEX_HOME/sessions" ]] || fail "the sessions do not lead into the mount"
   same
   has "$listed" || fail "not in the list of apps"
@@ -52,17 +58,17 @@ install_and_fold() {
 }
 remove() {
   "$programs/codexfold-uninstall.exe" --quiet || fail "uninstall"
-  gone() { [[ ! -e "$programs" ]] && ! has "$listed"; }
-  wait_for gone || fail "the programs are still there"
+  # It returns once it is done, so nothing is waited for.
+  [[ ! -e "$programs" ]] && ! has "$listed" || fail "the programs are still there"
   [[ ! -L "$CODEX_HOME/sessions" ]] || fail "sessions is still a link"
   same
   cmp "$expected/config.toml" "$CODEX_HOME/config.toml" || fail "the settings of Codex are not what they were"
   for path in "$CODEX_HOME/fold-store" "$CODEX_HOME/fold-native" "$USERPROFILE/.codexfold" "$LOCALAPPDATA/CodexFold" "$APPDATA/Microsoft/Windows/Start Menu/Programs/CodexFold.lnk"; do
     [[ ! -e "$path" ]] || fail "still there: $path"
   done
-  ! schtasks /Query /TN com.codexfold.fs >/dev/null 2>&1 || fail "the task is still there"
+  ! schtasks /Query /TN "$task" >/dev/null 2>&1 || fail "the task is still there"
   ! has 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v CodexFold || fail "it still starts at login"
-  ! has 'HKLM\SOFTWARE\CodexFold' || fail "the record about WinFsp is still there"
+  [[ -n "${neighbor:-}" ]] || ! has 'HKLM\SOFTWARE\CodexFold' || fail "the record about WinFsp is still there"
   copies_gone() { [[ -z $(find "$TEMP" -maxdepth 1 -name 'codexfold-uninstall-*') ]]; }
   wait_for copies_gone || fail "the uninstaller left a copy of itself"
 }
@@ -80,7 +86,48 @@ echo "$before, then $(version)"
 same
 wait_for all_folded || fail "folded $(folded) of 4 after the update"
 
+refused() {
+  ! "$programs/codexfold-uninstall.exe" --quiet || fail "it was removed although $1"
+  same
+  wait_for all_folded || fail "folded $(folded) of 4 after it was refused"
+  has "$listed" || fail "not in the list of apps any more"
+}
+
+step "refuse to remove while Codex is open"
+cp "$SYSTEMROOT/System32/PING.EXE" "$work/codex.exe"
+"$work/codex.exe" -n 600 127.0.0.1 >/dev/null &
+codex=$!
+refused "Codex is open"
+kill "$codex"
+wait "$codex" 2>/dev/null || true
+
+step "refuse to remove a session that is only in the store"
+only="$CODEX_HOME/only.jsonl"
+printf '{"only":"copy"}\n' > "$only"
+cp "$only" "$work/only.jsonl"
+"$programs/codexfold.exe" fold only-copy --path "$(cygpath -w "$only")" --apply --remove-source --allow-active >/dev/null
+[[ ! -e "$only" ]] || fail "the original is still there"
+refused "a session is only in the store"
+# The service may be packing at this moment, and the command then fails once.
+put_back() { "$programs/codexfold.exe" materialize only-copy >/dev/null; }
+wait_for put_back || fail "the only copy did not come back"
+cmp "$work/only.jsonl" "$only" || fail "the only copy came back changed"
+
+step "remove next to somebody else who uses CodexFold"
+neighbor="com.codexfold.fs-S-1-5-21-1-1-1-1234"
+mkdir "$work/neighbor"
+definition="$(cygpath -m "$work/neighbor")/definition.json"
+printf '{"label":"com.codexfold.fs","program":"C:/codexfold.exe","arguments":["--codex-home","%s"]}' "$(cygpath -m "$work/neighbor")" > "$definition"
+schtasks /Create /F /TN "$neighbor" /SC ONLOGON /TR "C:\\codexfold-service.exe $definition" >/dev/null
+remove
+has "$winfsp" /v InstallDir || fail "WinFsp was taken away from somebody else"
+reg query "$winfsp" /v "$setting" | grep -q 0x1 || fail "the setting of WinFsp was taken away from somebody else"
+schtasks /Delete /F /TN "$neighbor" >/dev/null
+neighbor=
+
 step "remove"
+sessions
+install_and_fold
 remove
 ! has "$winfsp" /v InstallDir || fail "WinFsp is still there"
 

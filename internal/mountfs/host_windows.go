@@ -316,7 +316,7 @@ func (h *windowsHost) open(operation, name string, flags int) (int, uint64) {
 	handle, errno := h.core.Open(real, flags)
 	// Windows reports a closed file to its program before it tells the
 	// filesystem, so a program that reopens a file can meet its own writer.
-	for deadline := time.Now().Add(250 * time.Millisecond); errno == syscall.EBUSY && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(250 * time.Millisecond); inUse(errno) && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 		handle, errno = h.core.Open(real, flags)
 	}
@@ -325,6 +325,10 @@ func (h *windowsHost) open(operation, name string, flags int) (int, uint64) {
 	}
 	return h.answer(operation, 0), handle
 }
+
+// inUse tells whether another open file is in the way. The filesystem says so
+// with EBUSY for a folded file, Windows with an error of its own for any other.
+func inUse(errno syscall.Errno) bool { return fuseResult(errno) == -fuse.EBUSY }
 
 // openFlags translates the flags of an open. WinFsp may read through a handle
 // that was opened only for writing, so that one can do both.

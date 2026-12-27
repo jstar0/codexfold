@@ -968,6 +968,36 @@ func TestSessionDeletionPurgePreservesUnknownNonemptyContent(t *testing.T) {
 	}
 }
 
+// A program that is ended while it writes a control file leaves the file it was
+// writing to. That is no reason to keep a deleted session forever.
+func TestSessionDeletionPurgesWhatACrashLeftOfAControlFile(t *testing.T) {
+	for _, control := range []string{"mounted.json", "retire.request.json", "retire.ack.json"} {
+		t.Run(control, func(t *testing.T) {
+			root, _, tombstone := sessionDeletionFixture(t)
+			if err := os.WriteFile(filepath.Join(tombstone.SessionPath, "."+control+"-3409729775.tmp"), []byte("{\"generation\":3}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if completed, err := AdvanceSessionDeletion(root, tombstone); !completed || err != nil {
+				t.Fatalf("completed=%t err=%v", completed, err)
+			}
+			if _, err := os.Lstat(tombstone.RetiredSessionPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the deleted session is still there: %v", err)
+			}
+		})
+	}
+	for _, name := range []string{".mounted.json-.tmp", ".mounted.json-12x.tmp", ".mounted.json-12", ".other.json-12.tmp"} {
+		t.Run("not "+name, func(t *testing.T) {
+			root, _, tombstone := sessionDeletionFixture(t)
+			if err := os.WriteFile(filepath.Join(tombstone.SessionPath, name), []byte("preserve"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if completed, err := AdvanceSessionDeletion(root, tombstone); completed || err == nil {
+				t.Fatalf("completed=%t err=%v", completed, err)
+			}
+		})
+	}
+}
+
 func TestSessionDeletionPurgePreservesUnknownNonemptyContentInsideKnownDirectories(t *testing.T) {
 	for _, relative := range []string{
 		filepath.Join(stateGenerationsDirectoryName, "foreign-evidence"),

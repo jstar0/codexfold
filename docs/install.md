@@ -72,15 +72,17 @@ If you mounted your session folders with v0.5.0-beta.1 or earlier, first go back
 
 1. Download `codexfold_…_windows_x86_64_setup.exe` from [Releases](https://github.com/jstar0/codexfold/releases) and open it. The file is not signed yet, so Windows may say **Windows protected your PC**: choose **More info**, then **Run anyway**. `checksums.txt` on the same page has its SHA-256. If Smart App Control or your antivirus blocks the file without such a choice, it cannot be installed yet.
 
-2. Close Codex and click **Install**. Windows asks for permission once.
+2. Click **Install**. Windows asks for permission once. The programs are copied and the window of CodexFold opens. Your sessions have not been touched yet.
 
-That is all. You can open Codex again. The tray icon shows how much space you have saved and has the switch for automatic folding. The service starts when you sign in.
+3. Close Codex and click **Enable CodexFold** in that window. It says when you can open Codex again.
+
+That is all. The tray icon shows how much space you have saved and has the switch for automatic folding. The service starts when you sign in.
 
 For the `codexfold` commands in these documents, first run `cd "$env:LOCALAPPDATA\Programs\CodexFold"` in PowerShell and write `.\codexfold`.
 
-The permission is for WinFsp, the driver behind the mount, which the setup brings along, and for one of its settings, `MountUseMountmgrFromFSD`. It lets WinFsp register a mount with Windows for people who are not administrators. Without that, Windows cannot tell Codex the real path of a session, and Codex refuses to resume it. The setting holds for every program on the computer that uses WinFsp, and WinFsp leaves it off by default. Removing CodexFold puts it back. If you had WinFsp already, it stays as it was, and if the setting was on too, Windows does not ask. CodexFold itself runs without administrator rights.
+The permission is for WinFsp, the driver behind the mount, which the setup brings along, and for one of its settings, `MountUseMountmgrFromFSD`. It lets WinFsp register a mount with Windows for people who are not administrators. Without that, Windows cannot tell Codex the real path of a session, and Codex refuses to resume it. The setting holds for every program on the computer that uses WinFsp, and WinFsp leaves it off by default. Removing CodexFold puts it back and removes the WinFsp it installed, unless somebody else on the computer uses CodexFold too. If you had WinFsp already, it stays as it was, and if the setting was on too, Windows does not ask. CodexFold itself runs without administrator rights.
 
-The setup also turns off Codex's own compression, which works against folding. [Settings](settings.md#codexs-own-compression) says why.
+The window can also turn off Codex's own compression, which works against folding. [Settings](settings.md#codexs-own-compression) says why.
 
 **Without the setup**, install [WinFsp](https://winfsp.dev/rel/) 2.1 or newer, put `codexfold.exe` and `codexfold-service.exe` from the Windows archive together in a folder where they can stay and that is on your `PATH`, close Codex and run this. There is no tray icon then.
 
@@ -120,7 +122,7 @@ Quit Codex completely first, or the command refuses. Everything already folded s
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | The programs | `codexfold` and `codexfold-app` in `~/.local/bin`. They stay where they are if that folder is on your `PATH` | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` | `%LOCALAPPDATA%\Programs\CodexFold`, with an entry under **Settings > Apps**. Without the setup, where you put them |
-| Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name | The task `com.codexfold.fs` in the Task Scheduler, and `%USERPROFILE%\.codexfold` |
+| Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name | The task `com.codexfold.fs-` and your user ID in the Task Scheduler, and `%USERPROFILE%\.codexfold` |
 | The tray icon and window | `codexfold.desktop` in `~/.config/autostart` and `~/.local/share/applications`, an icon in `~/.local/share/icons`, and `~/.local/state/codexfold` | In the App | The value `CodexFold` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `CodexFold` in the Start menu, and `%LOCALAPPDATA%\CodexFold` |
 | Codex's settings | One line in `~/.codex/config.toml`, if you let CodexFold turn off Codex's own compression | The same | The same |
 | Folded content | `~/.codex/fold-store` | The same | The same |
