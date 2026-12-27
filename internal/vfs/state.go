@@ -246,9 +246,10 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 	found := make([]SessionState, len(entries))
 	problems := make([]*SessionStateIssue, len(entries))
 	inspect := func(entry os.DirEntry) (SessionState, *SessionStateIssue) {
-		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
-			// An initial publication's lock file stays after the publication;
-			// it is never session state.
+		if entry.Type().IsRegular() && (strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) || strings.HasPrefix(entry.Name(), writerLeaseAliasPrefix)) {
+			// An initial publication's lock file stays after the publication,
+			// and a crash can leave the second name of a writer lease. Neither
+			// is ever session state.
 			return SessionState{}, nil
 		}
 		entryRelative := entry.Name()

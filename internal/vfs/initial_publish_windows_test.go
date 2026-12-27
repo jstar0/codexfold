@@ -97,3 +97,30 @@ func TestPublishedWriterLeaseSurvivesWindowsRetirement(t *testing.T) {
 		t.Fatalf("restore guarded session: %v", err)
 	}
 }
+
+// A program that is ended between making the external name of a writer lease
+// and removing it leaves that name behind. It names a lock, not a session.
+func TestALeftoverWriterLeaseNameIsNoSession(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "fs", "sessions")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, writerLeaseAliasPrefix+"A2AUICPHAQZIT7E7CQXNBFMQ6X.lease"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	states, issues, err := DiscoverSessionStatesDetailedReadOnly(root)
+	if err != nil || len(states) != 0 || len(issues) != 0 {
+		t.Fatalf("states=%v issues=%v err=%v", states, issues, err)
+	}
+	// Only the lock's own kind of file is passed over; anything else is reported.
+	if err := os.Mkdir(filepath.Join(directory, writerLeaseAliasPrefix+"directory"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "unknown"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, issues, err = DiscoverSessionStatesDetailedReadOnly(root); err != nil || len(issues) != 2 {
+		t.Fatalf("issues=%v err=%v", issues, err)
+	}
+}
