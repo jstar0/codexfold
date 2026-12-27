@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +18,6 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
-	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -102,7 +100,7 @@ func submitEnrollment(ctx context.Context, store string, request enrollmentReque
 				return enrollmentResult{}, errors.New("no daemon picked up the enrollment request; is `fs serve` running for this store?")
 			}
 		}
-		if data, err := replacefile.Read(resultPath); err == nil {
+		if data, err := os.ReadFile(resultPath); err == nil {
 			var result enrollmentResult
 			if err := json.Unmarshal(data, &result); err != nil {
 				return enrollmentResult{}, fmt.Errorf("decode enrollment result: %w", err)
@@ -308,18 +306,6 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 	if known != source {
 		args = append(args, "--recorded-path", known)
 	}
-	// Measuring the store takes longer the more it holds. The service knows its
-	// size well enough; free space is looked up for every file.
-	guard, err := storage.DefaultGuard(store)
-	if err != nil {
-		return nil, nil, err
-	}
-	budget := storage.SharedInventoryGuard{Guard: guard}
-	if bytes, err := budget.KnownBytes(ctx); err != nil {
-		return nil, nil, err
-	} else if bytes > 0 {
-		args = append(args, "--store-bytes", strconv.FormatInt(bytes, 10))
-	}
 	if err := runEnrollmentCommand(ctx, args); err != nil {
 		return nil, nil, err
 	}
@@ -358,8 +344,7 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 		closeResolver()
 		return nil, nil, err
 	}
-	storage.NoteAdded(store, addedByFold(manifest))
-	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256}, budget)
+	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256}, nil)
 	if err != nil {
 		closeResolver()
 		return nil, nil, err
@@ -371,20 +356,6 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 		return nil, nil, err
 	}
 	return session, reader, nil
-}
-
-// addedByFold is the most a fold can have added to the store: the kept original
-// and every object it names, as if none had been there before.
-func addedByFold(manifest fold.Manifest) int64 {
-	added := manifest.Source.Bytes
-	seen := make(map[string]struct{}, len(manifest.Parts))
-	for _, part := range manifest.Parts {
-		if _, counted := seen[part.Object.SHA256]; !counted {
-			seen[part.Object.SHA256] = struct{}{}
-			added += part.Object.StoredBytes
-		}
-	}
-	return added
 }
 
 // discardEnrollmentArtifacts removes what a rejected or failed enrollment

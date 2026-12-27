@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -37,7 +36,7 @@ type enrollmentCandidate struct {
 // file object, so a replaced file starts its stability observation afresh.
 // The returned sessions are what the planner consumes: RolloutPath is the
 // Codex-visible path.
-func scanEnrollmentCandidates(ctx context.Context, home, nativeRoot, store string) ([]codex.Session, map[string]enrollmentCandidate, error) {
+func scanEnrollmentCandidates(home, nativeRoot, store string) ([]codex.Session, map[string]enrollmentCandidate, error) {
 	if restoreAllInProgress(store) {
 		// Everything is being turned back into ordinary files.
 		return nil, map[string]enrollmentCandidate{}, nil
@@ -102,7 +101,7 @@ func scanEnrollmentCandidates(ctx context.Context, home, nativeRoot, store strin
 			return nil, nil, err
 		}
 	}
-	written, err := writtenSinceFolded(ctx, store)
+	written, err := writtenSinceFolded(store)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,7 +119,7 @@ const foldAgainBytes = 1 << 20
 // write into the middle of a folded file makes all of it an ordinary file; what
 // is added at the end is kept next to the folded part, and folding that means
 // reading the whole file, so it also has to be a sixteenth of it.
-func writtenSinceFolded(ctx context.Context, store string) ([]enrollmentCandidate, error) {
+func writtenSinceFolded(store string) ([]enrollmentCandidate, error) {
 	retention, err := storage.LoadRetentionPolicy(store)
 	if err != nil {
 		return nil, err
@@ -134,11 +133,9 @@ func writtenSinceFolded(ctx context.Context, store string) ([]enrollmentCandidat
 		return nil, err
 	}
 	// What is wrong with a file is reported elsewhere; it is left alone here.
-	states, err := enrollmentSessionStates(ctx, store, vfs.DiscoverSessionStates)
+	states, _, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
 	if err != nil {
-		if states, _, err = vfs.DiscoverSessionStatesDetailedReadOnly(store); err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	var written []enrollmentCandidate
 	for _, state := range states {

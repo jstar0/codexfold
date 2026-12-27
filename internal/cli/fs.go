@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -661,11 +660,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 				}()
 			}
-			// A service that will serve reads the sessions once it holds its lock.
-			var states []vfs.SessionState
-			if !apply || !canonicalNamespace {
-				states, _, err = vfs.DiscoverSessionStatesDetailedReadOnly(store)
-			}
+			states, _, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
 			if err != nil && !(errors.Is(err, os.ErrNotExist) && !apply) {
 				return err
 			}
@@ -707,13 +702,11 @@ func newFSServeCommand() *cobra.Command {
 				return err
 			}
 			defer processLock.Close()
-			var firstRead sessionStatesRead
 			if canonicalNamespace {
-				firstRead, err = readSessionStates(store)
+				states, _, err = vfs.DiscoverSessionStatesDetailedReadOnly(store)
 				if err != nil {
 					return err
 				}
-				states = firstRead.states
 				deletions, err = vfs.DiscoverSessionDeletions(store)
 				if err != nil {
 					return err
@@ -943,16 +936,16 @@ func newFSServeCommand() *cobra.Command {
 				// The first resolver loads the shared pack index. Overlap that work
 				// with read-only state and route discovery, then keep its reference
 				// until session owners have opened their own resolvers.
-				warmResolver := func() *pack.Resolver { return nil }
+				var warmResolver <-chan *pack.Resolver
 				if canonicalNamespace && len(known) == 0 && result.ManagedSessions >= 64 {
 					ready := make(chan *pack.Resolver, 1)
-					warmResolver = sync.OnceValue(func() *pack.Resolver { return <-ready })
+					warmResolver = ready
 					go func() {
 						resolver, _ := pack.Open(store, pack.OpenOptions{})
 						ready <- resolver
 					}()
 					defer func() {
-						if resolver := warmResolver(); resolver != nil {
+						if resolver := <-warmResolver; resolver != nil {
 							_ = resolver.Close()
 						}
 					}()
@@ -962,13 +955,7 @@ func newFSServeCommand() *cobra.Command {
 				}
 				observation.ManagedSessions = len(known)
 
-				// At the start everybody waits for this pass. It uses what was read
-				// a moment ago, unless a recovery step changed something since.
-				discover := inspectionCache.Discover
-				if len(known) == 0 {
-					discover = firstRead.again
-				}
-				initialStates, initialIssues, err := discover(store)
+				initialStates, initialIssues, err := inspectionCache.Discover(store)
 				if err != nil {
 					observation.Fatal = err
 					return observation
@@ -1208,12 +1195,6 @@ func newFSServeCommand() *cobra.Command {
 				profileStep("pack-and-routes")
 				var prepared []preparedManagedOpen
 				if canonicalNamespace && len(known) == 0 && len(states) >= 64 {
-					openFirst := openState
-					if warm := warmResolver(); warm != nil && warm.Generation() == currentPack {
-						openFirst = func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
-							return openManagedSessionWith(ctx, store, state, true, warm.Share)
-						}
-					}
 					prepared = prepareManagedOpens(ctx, states, func(state vfs.SessionState) bool {
 						if _, exists := routes[state.SessionID]; !exists {
 							return false
@@ -1223,7 +1204,7 @@ func newFSServeCommand() *cobra.Command {
 						}
 						_, retiring, err := readRetirementRequest(store, state.SessionID)
 						return err == nil && !retiring
-					}, openFirst, func(id string) mountAcknowledgement { return writtenMountAcknowledgement(store, id) }, preopenWorkers)
+					}, openState, 12)
 					defer closePreparedManagedOpens(prepared)
 				}
 				profileStep("parallel-preopen")
@@ -1236,9 +1217,7 @@ func newFSServeCommand() *cobra.Command {
 				for index, state := range states {
 					if canonicalNamespace {
 						stateOpen := openState
-						var written mountAcknowledgement
 						if prepared != nil {
-							written = prepared[index].written
 							stateOpen = func(current vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
 								return prepared[index].take(current, openState)
 							}
@@ -1319,7 +1298,7 @@ func newFSServeCommand() *cobra.Command {
 							continue
 						}
 						stepStarted = time.Now()
-						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, written, stateOpen, &upsertProfile); err != nil {
+						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, stateOpen, &upsertProfile); err != nil {
 							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 							continue
 						}
@@ -1351,17 +1330,7 @@ func newFSServeCommand() *cobra.Command {
 					_, _ = fmt.Fprintf(command.ErrOrStderr(), "startup-profile loop retirement_sync=%s upsert=%s open=%s attach=%s ack=%s states=%d\n", retirementSyncTime, upsertTime, upsertProfile.Open, upsertProfile.Attach, upsertProfile.Ack, len(states))
 				}
 				profileStep("state-publication")
-				if canonicalNamespace && prepared != nil {
-					// The first pass with many sessions. They can be read now, so
-					// the mount does not wait for the final fence: a whole pass
-					// that ends with it follows right away, as it would after any
-					// other change.
-					observation.Pending = true
-					select {
-					case recoveryRequested <- struct{}{}:
-					default:
-					}
-				} else if canonicalNamespace {
+				if canonicalNamespace {
 					publishedStates := states
 					finalSnapshot, registryErr := publishManagedSessionRegistryAtFinalFence(store, known, registryRemovals, filesystem.ManagedNamespaceSnapshot)
 					if registryErr != nil {
@@ -1416,16 +1385,7 @@ func newFSServeCommand() *cobra.Command {
 			// The periodic reload only runs a full pass when something it reads
 			// changed; see managedReloadGate.
 			periodicLoad := func() error {
-				lookedAt := time.Now()
-				glance, glanceErr := managedReloadGlanceOf(store, filesystem.NamespaceVersion())
-				if glanceErr == nil && reloadGate.glanced(glance) {
-					managedStatus.Unchanged()
-					return nil
-				}
 				if fingerprint, err := managedReloadFingerprintOf(store, filesystem.NamespaceVersion()); err == nil && reloadGate.skip(fingerprint) {
-					if glanceErr == nil {
-						reloadGate.looked(glance, lookedAt)
-					}
 					managedStatus.Unchanged()
 					return nil
 				}
@@ -1463,7 +1423,7 @@ func newFSServeCommand() *cobra.Command {
 				command.ErrOrStderr(),
 				store,
 				service.FSKitStatusPath(nativeFSKitResource, "storage"),
-				storageStatusInterval,
+				10*time.Minute,
 				storageMaintenanceDone,
 				storageStatusRefresh,
 				storageScan,
@@ -2944,24 +2904,7 @@ func recoverInterruptedCanonicalMigrationsWithOwnerHandoff(
 	handoff canonicalRetirementOwnerHandoff,
 ) (retiredSessions []string, resultErr error) {
 	var recoveryErrors []error
-	// The list of names holds every session, so it is read once for all of them.
-	// It only rules sessions out here: a name that is taken away meanwhile
-	// belongs to a session that is finished with, and a session without a name
-	// is checked against the list as it is then.
-	var names mountfs.ManagedNamespaceSnapshot
-	if slices.ContainsFunc(states, func(state vfs.SessionState) bool { return state.NativeSnapshot.Path != "" }) {
-		var err error
-		if names, err = mountfs.ManagedNamespaceSnapshotFromStore(store); err != nil {
-			return nil, err
-		}
-	}
 	for _, state := range states {
-		if state.NativeSnapshot.Path == "" || names.Complete {
-			continue
-		}
-		if _, named := names.Routes[state.SessionID]; named {
-			continue
-		}
 		changed, err := recoverInterruptedCanonicalMigrationWithSnapshotAndHandoff(home, store, nativeRoot, state, sessions, handoff)
 		if changed {
 			retiredSessions = append(retiredSessions, state.SessionID)
@@ -3321,15 +3264,11 @@ func openManagedNamespaceSession(ctx context.Context, store string, state vfs.Se
 }
 
 func openManagedSessionWithNamespace(ctx context.Context, store string, state vfs.SessionState, namespace bool) (*vfs.Session, *pack.Resolver, error) {
-	return openManagedSessionWith(ctx, store, state, namespace, func() (*pack.Resolver, error) { return pack.Open(store, pack.OpenOptions{}) })
-}
-
-func openManagedSessionWith(ctx context.Context, store string, state vfs.SessionState, namespace bool, openPack func() (*pack.Resolver, error)) (*vfs.Session, *pack.Resolver, error) {
 	manifest, err := fold.LoadManifestPath(state.ManifestPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	resolver, err := openPack()
+	resolver, err := pack.Open(store, pack.OpenOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -3419,7 +3358,6 @@ func upsertCanonicalManagedState(
 	known map[string]uint64,
 	knownRoutes map[string]string,
 	knownPacks map[string]string,
-	written mountAcknowledgement,
 	openState func(vfs.SessionState) (*vfs.Session, *pack.Resolver, error),
 	profiles ...*managedUpsertProfile,
 ) error {
@@ -3452,10 +3390,8 @@ func upsertCanonicalManagedState(
 	knownPacks[state.SessionID] = resolver.Generation()
 	delete(knownRoutes, state.SessionID)
 	started = time.Now()
-	if written != (mountAcknowledgement{Generation: recovered.Generation, Route: route}) {
-		if err := writeMountAcknowledgement(store, state.SessionID, recovered.Generation, route); err != nil {
-			return err
-		}
+	if err := writeMountAcknowledgement(store, state.SessionID, recovered.Generation, route); err != nil {
+		return err
 	}
 	if profile != nil {
 		profile.Ack += time.Since(started)
@@ -3615,11 +3551,6 @@ func storageStatusSnapshot(inventory storage.Inventory, scanErr error, observedA
 // storageStatusFirstLook is how soon a new installation looks for its files
 // again, and how soon a count that failed is repeated.
 var storageStatusFirstLook = 5 * time.Second
-
-// storageStatusInterval is how often the store is counted without a reason. It
-// is counted right away after files were folded or cleaned up; this only finds
-// what a conversation added to folded files, and counting reads the whole store.
-const storageStatusInterval = time.Hour
 
 func startStorageStatusReporter(
 	ctx context.Context,

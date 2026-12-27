@@ -18,6 +18,8 @@ import (
 // namespace is deactivated and the mount is gone, so links back to the plain
 // directories take the mount's place.
 
+const retiredMountFile = ".codexfold-retired-mount"
+
 // linkRetiredMount leaves <mount>/<root> pointing at <home>/<root>, and a note
 // that it did. The mount must be gone.
 func linkRetiredMount(options Options) error {
@@ -33,7 +35,7 @@ func linkRetiredMount(options Options) error {
 	} else if err := os.Chmod(options.Mount, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(options.Home, nsroots.RetiredMountFile), []byte(options.Mount+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(options.Home, retiredMountFile), []byte(options.Mount+"\n"), 0o600); err != nil {
 		return err
 	}
 	for _, name := range nsroots.Names() {
@@ -43,7 +45,7 @@ func linkRetiredMount(options Options) error {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := createNamespaceLink(filepath.Join(options.Home, name), link); err != nil {
+		if err := os.Symlink(filepath.Join(options.Home, name), link); err != nil {
 			return fmt.Errorf("keep mount path %s usable: %w", link, err)
 		}
 	}
@@ -55,7 +57,7 @@ func linkRetiredMount(options Options) error {
 // the mount path is not touched: it may be a live mount waiting for this very
 // process to answer.
 func UnlinkRetiredMount(home string) error {
-	note := filepath.Join(home, nsroots.RetiredMountFile)
+	note := filepath.Join(home, retiredMountFile)
 	recorded, err := os.ReadFile(note)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -79,7 +81,7 @@ func UnlinkRetiredMount(home string) error {
 		if err != nil {
 			return err
 		}
-		if !isNamespaceLink(info) {
+		if info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
 		if target, err := os.Readlink(link); err != nil || filepath.Clean(target) != filepath.Join(filepath.Clean(home), name) {

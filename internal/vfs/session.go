@@ -189,10 +189,6 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 	if options.DeferRecovery {
 		return session, nil, nil
 	}
-	if reservedLease == nil && session.nothingToRecover() {
-		session.prepareReading(session.state.Generation)
-		return session, nil, nil
-	}
 	if err := session.recover(ctx, reservedLease != nil); err != nil {
 		if writer != nil {
 			_ = writer.Close()

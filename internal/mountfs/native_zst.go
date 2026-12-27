@@ -84,7 +84,7 @@ func (f *Filesystem) restoreFoldedNative(nativePath string) error {
 	for _, handle := range readers {
 		handle.mu.Lock()
 		if folded := handle.folded; folded != nil {
-			native, err := openNative(nativePath, os.O_RDONLY)
+			native, err := os.OpenFile(nativePath, os.O_RDONLY, 0)
 			if err != nil {
 				handle.mu.Unlock()
 				return err
