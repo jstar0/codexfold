@@ -41,11 +41,11 @@ sub("        try client.rename(sourcePath, destinationPath)\n",
         }
         logger.notice("NOTE rename to \\(destinationPath, privacy: .public) done")
 """)
-sub("""                logger.notice("getAttributes during backend recovery""", """                logger.notice("NOTE getAttributes during backend recovery""")
+sub("""            logger.notice("getAttributes during backend recovery""", """            logger.notice("NOTE getAttributes during backend recovery""")
 open(p, "w").write(s)
 p = sys.argv[1] + "/platform/darwin/fskit/Extension/Wire.swift"
 s = open(p).read()
 sub("                guard isWireTransportError(error) else { throw error }\n                // The service is there and still at it.",
-    "                changeLog.notice(\"NOTE change sent=\\(sent) error=\\(String(describing: error), privacy: .public)\")\n                guard isWireTransportError(error) else { throw error }\n                // The service is there and still at it.")
+    "                changeLog.notice(\"NOTE change sent=\\(requests) error=\\(String(describing: error), privacy: .public)\")\n                guard isWireTransportError(error) else { throw error }\n                // The service is there and still at it.")
 sub("import Foundation\n", "import Foundation\nimport os\nprivate let changeLog = Logger(subsystem: \"vip.jstar.codexfold.fskitprofileprobe.module\", category: \"notes\")\n")
 open(p, "w").write(s)

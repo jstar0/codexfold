@@ -37,6 +37,7 @@ class Mac(Crash):
         while self.up:
             self.service = subprocess.Popen([str(a) for a in self.arguments], stdout=self.log, stderr=self.log)
             self.started = time.time()
+            if MODE == "look": watch_calls(self.service.pid)
             self.service.wait()
             time.sleep(12 if MODE == "aimed" and self.up else 0.3)
 
@@ -142,6 +143,22 @@ class Mac(Crash):
 
 MODE = sys.argv[5]
 KILL = MODE in ("kill", "aimed")
+
+def watch_calls(pid):
+    """look: every file call of the service itself, to see whether it goes into its own mount."""
+    import atexit
+    out = open("usage.txt", "wb")
+    tool = subprocess.Popen(["sudo", "fs_usage", "-w", "-f", "filesys", str(pid)], stdout=out, stderr=subprocess.STDOUT)
+    def report():
+        subprocess.run(["sudo", "pkill", "-INT", "fs_usage"]); time.sleep(2)
+        lines = Path("usage.txt").read_text(errors="replace").splitlines()
+        inside = [l for l in lines if re.search(r"/fold-fs|/codex/(archived_)?sessions/", l)]
+        kinds = collections.Counter((l.split()[1], re.sub(r"[0-9a-f]{6,}|\d+", "#", " ".join(w for w in l.split() if "/" in w))[-110:]) for l in inside if len(l.split()) > 1)
+        print(f"RESULT look: {len(lines)} file calls of the service, {len(inside)} into its own mount", flush=True)
+        for (call, path), count in kinds.most_common(40): print(f"  {count:6} {call:16} {path}", flush=True)
+        print("  for example", *inside[:12], sep="\n    ", flush=True)
+        print("  others, for example", *lines[2000:2010], sep="\n    ", flush=True)
+    atexit.register(report)
 
 # "aimed" kills the service within milliseconds of a change being asked for, and
 # keeps it away for longer than the extension waits for most answers.
