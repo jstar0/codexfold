@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/fskitproto"
@@ -756,6 +757,59 @@ func TestFileIsNeverMissingWhileItIsFolded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Two changes in the same moment can leave a file with the same time. So a file
+// that was changed just now is read only once a new change would show.
+func TestAFileIsReadForFoldingOnlyWhenAChangeWouldShow(t *testing.T) {
+	root := t.TempDir()
+	native, store := filepath.Join(root, "native"), filepath.Join(root, "store")
+	for _, folder := range []string{filepath.Join(native, "sessions"), filepath.Join(store, "fs")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	content, reads := []byte("content\n"), 0
+	prepare := func(_ context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		reads++
+		info, err := os.Stat(source)
+		if err != nil {
+			return nil, nil, err
+		}
+		if age := time.Since(info.ModTime()); age < fileClockStep {
+			t.Errorf("%s was read %v after it was changed", source, age)
+		}
+		return mountSessionFixture(t, id, content), nil, nil
+	}
+	name := "/sessions/first.jsonl"
+	target := nativePathFromRoot(native, name)
+	if err := os.WriteFile(target, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filesystem.EnrollNativeFile(t.Context(), "first", name, NativeFileIdentity(info), EnrollOptions{Prepare: prepare}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target+".new", content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errno := filesystem.Rename(name+".new", name); errno != 0 {
+		t.Fatal(errno)
+	}
+	if err := filesystem.FoldNativeReplacements(t.Context(), prepare); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 {
+		t.Fatalf("%d files were read, want 2", reads)
 	}
 }
 

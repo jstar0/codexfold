@@ -27,6 +27,29 @@ func NativeFileIdentity(info os.FileInfo) NativeIdentity {
 	return NativeIdentity{Object: fileObjectIdentity(info), Size: info.Size(), ModTimeNs: info.ModTime().UnixNano()}
 }
 
+// fileClockStep is longer than any system lets pass between two values of the
+// clock it stamps files with. On Linux that is up to 10 ms.
+const fileClockStep = 50 * time.Millisecond
+
+// awaitFileClock waits until a new change of a file that was last changed at
+// modified gets another time. Whoever reads the file only then, and finds the
+// same size and time afterwards, has read what is in it. Before, a second change
+// in the same moment could go unnoticed.
+func awaitFileClock(ctx context.Context, modified time.Time) error {
+	age := time.Since(modified)
+	if age < 0 || age >= fileClockStep {
+		return nil
+	}
+	timer := time.NewTimer(fileClockStep - age)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // EnrollOptions supplies the work EnrollNativeFile cannot do itself.
 type EnrollOptions struct {
 	// Prepare folds source under id and opens the managed session.
@@ -93,7 +116,12 @@ func (f *Filesystem) EnrollNativeFile(ctx context.Context, id, route string, obs
 	f.mu.Unlock()
 	f.renameMu.Unlock()
 
-	session, closer, prepareErr := prepare(ctx, source, id)
+	var session *vfs.Session
+	var closer io.Closer
+	prepareErr := awaitFileClock(ctx, before.ModTime())
+	if prepareErr == nil {
+		session, closer, prepareErr = prepare(ctx, source, id)
+	}
 	owner := newSessionOwner(session, closer)
 	// Prove, outside the locks, that the native file still holds exactly the
 	// bytes that were folded. Under the locks below only its identity, size
