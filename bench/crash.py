@@ -81,6 +81,11 @@ class Mac(Crash):
             if Path("trace.log").exists():
                 lines = [l for l in Path("trace.log").read_text(errors="replace").splitlines() if p.name in l]
                 print("\n".join(l[:230] for l in lines[-60:]))
+            for when, what in [h for h in self.history[p] if h[1].split()[0] in ("remove", "replace", "truncate", "create")][-3:]:
+                stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+                seen = subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", stamp(when - 1), "--end", stamp(when + 75), "--predicate",
+                                       'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"'], capture_output=True, text=True).stdout.splitlines()
+                print(f"  extension after {what}:"); print("\n".join("    " + l[:260] for l in seen if p.name in l or "NOTE" in l)[:9000])
         if self.problems or wrong:
             print(Path("serve.log").read_text(errors="replace")[-6000:])
             os._exit(1)
