@@ -11,7 +11,9 @@ out=$HOME/cf; mkdir -p "$out"
 sw_vers; xcodebuild -version
 
 log build
-[ "$what" = crash ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
+[ "$what" = crash ] || [ "$what" = away ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
+# away ERRNO: the extension answers with another error while the service is away.
+[ "$what" = away ] && sed -i '' "s/POSIXError(\.EAGAIN)/POSIXError(.${2:-EAGAIN})/" "$root/platform/darwin/fskit/Extension/ProfileModule.swift" && grep -c "POSIXError(.${2:-EAGAIN})" "$root/platform/darwin/fskit/Extension/ProfileModule.swift"
 (cd "$root" && go build -o "$out/codexfold" ./cmd/codexfold) &
 (cd "$root/platform/darwin/fskit" && xcodebuild -project CodexFoldFSKit.xcodeproj -scheme CodexFoldFSKit -configuration Release \
   -derivedDataPath "$out/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build > "$out/build.log" 2>&1) || { grep -E "error:|warning:" "$out/build.log" | sort -u | head -40; exit 1; }
@@ -62,6 +64,10 @@ if [ $code -ne 0 ]; then
 fi
 
 if [ "$what" = full ]; then log full; python3 -u "$root/bench/full.py" "$w/mount" "$w/native" /Volumes/CFSmall; code=$?; tail -20 "$out/serve.log"; exit $code; fi
+if [ "$what" = away ]; then
+  log away; begin=$(date "+%Y-%m-%d %H:%M:%S"); cd "$out"; python3 -u "$root/bench/away.py" "$out/codexfold" "$w" "$res"; code=$?
+  /usr/bin/log show --info --style compact --start "$begin" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep "NOTE\|failed" | cut -c12-24,60-330 | tail -150; exit $code
+fi
 if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests
 cd "$root" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$w/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$w/native" CODEXFOLD_NATIVE_FSKIT_RESOURCE="$res" \
