@@ -82,6 +82,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   being folded, can no longer be folded with the content from before the second
   change. Linux gives both changes the same time, so the second one could go
   unnoticed. A later check caught every case the tests produced.
+- A file that replaced a folded one, and that is renamed away and back at the very
+  moment it is folded, keeps its content. Before, a file that had its name in
+  between could be folded in its place, and the right content was gone.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
