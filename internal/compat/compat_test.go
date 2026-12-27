@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -145,8 +146,11 @@ func TestSaveAndLoadContractRoundTrip(t *testing.T) {
 
 func TestDetectCLIVersionParsesCommandOutput(t *testing.T) {
 	root := t.TempDir()
-	command := filepath.Join(root, "codex-test")
-	if err := os.WriteFile(command, []byte("#!/bin/sh\necho 'codex-cli 9.8.7'\n"), 0o700); err != nil {
+	command, script := filepath.Join(root, "codex-test"), "#!/bin/sh\necho 'codex-cli 9.8.7'\n"
+	if runtime.GOOS == "windows" {
+		command, script = command+".cmd", "@echo codex-cli 9.8.7\r\n"
+	}
+	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
 		t.Fatalf("write fake CLI: %v", err)
 	}
 	version, err := DetectCLIVersion(context.Background(), command)

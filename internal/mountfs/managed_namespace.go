@@ -83,7 +83,7 @@ func newNativeCleanup(path string, info os.FileInfo, knownSHA256 string) (native
 }
 
 func hashNativeFile(path string) (string, error) {
-	file, err := os.Open(path)
+	file, err := replacefile.Open(path)
 	if err != nil {
 		return "", err
 	}
@@ -919,7 +919,7 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	if err := f.publishManagedNamespaceLocked(n); err != nil {
 		return errnoFor(err)
 	}
-	if err := os.Rename(source, target); err != nil {
+	if err := renameNative(source, target); err != nil {
 		n.Move = nil
 		_ = f.publishManagedNamespaceLocked(n)
 		return errnoFor(err)

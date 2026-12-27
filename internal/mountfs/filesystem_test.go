@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -733,7 +734,7 @@ func TestCanonicalFilesystemMovesAppleDoubleSidecarWithManagedRoute(t *testing.T
 	if got, err := os.ReadFile(newSidecar); err != nil || string(got) != "appledouble-metadata" {
 		t.Fatalf("new AppleDouble sidecar = %q err=%v", got, err)
 	}
-	entries, errno := filesystem.ReadDir(filepath.Dir(newPath))
+	entries, errno := filesystem.ReadDir(path.Dir(newPath))
 	if errno != 0 || len(entries) != 2 || entries[0] != "._"+filename || entries[1] != filename {
 		t.Fatalf("session directory entries = %#v errno=%v", entries, errno)
 	}

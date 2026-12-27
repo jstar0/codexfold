@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// writerLeaseAliasPrefix starts the second name that writer_lock_windows.go
-// gives a session's writer lease while it opens it. A crash can leave that name
+// writerLeaseAliasPrefix starts the second name that a session's writer lease
+// has on Windows while it is opened. A crash can leave that name
 // behind. It is never session state.
 const writerLeaseAliasPrefix = ".codexfold-writer-"
 

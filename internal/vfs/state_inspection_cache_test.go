@@ -23,6 +23,9 @@ func TestStateInspectionCacheTracksPublishedStateAndCheckpointChanges(t *testing
 	// notices, so let the entry exist immediately.
 	oldWindow := storage.SetMetadataSettleWindow(0)
 	t.Cleanup(func() { storage.SetMetadataSettleWindow(oldWindow) })
+	// Nothing is cached in the clock step in which a file was written, and on
+	// Windows a step can take 16 ms.
+	time.Sleep(20 * time.Millisecond)
 	cache := &StateInspectionCache{}
 	original, err := cache.Inspect(path)
 	if err != nil {
