@@ -115,7 +115,7 @@ codexfold fs service status
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` | 你放的 `codexfold.exe` 和 `codexfold-service.exe` |
-| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs`，以及 `%USERPROFILE%\.codexfold` |
+| 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs-` 加你的用户 ID，以及 `%USERPROFILE%\.codexfold` |
 | 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 | 还没有 |
 | Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 | 同左 |
 | 折好的内容 | `~/.codex/fold-store` | 同左 | 同左 |

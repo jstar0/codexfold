@@ -115,7 +115,7 @@ Quit Codex completely first, or the command refuses. Everything already folded s
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | The programs | `codexfold` and `codexfold-app` in `~/.local/bin`. They stay where they are if that folder is on your `PATH` | `~/Applications/CodexFoldFSKit.app` and `~/Library/Application Support/CodexFold` | `codexfold.exe` and `codexfold-service.exe`, where you put them |
-| Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name | The task `com.codexfold.fs` in the Task Scheduler, and `%USERPROFILE%\.codexfold` |
+| Starts at login | `~/.config/systemd/user/com.codexfold.fs.service` | The files in `~/Library/LaunchAgents` with `codexfold` in their name | The task `com.codexfold.fs-` and your user ID in the Task Scheduler, and `%USERPROFILE%\.codexfold` |
 | The tray icon and window | `codexfold.desktop` in `~/.config/autostart` and `~/.local/share/applications`, an icon in `~/.local/share/icons`, and `~/.local/state/codexfold` | In the App | None yet |
 | Codex's settings | One line in `~/.codex/config.toml`, if you let CodexFold turn off Codex's own compression | The same | The same |
 | Folded content | `~/.codex/fold-store` | The same | The same |
