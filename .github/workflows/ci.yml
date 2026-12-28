@@ -7,14 +7,14 @@ permissions:
   contents: read
 jobs:
   recover:
-    name: ${{ matrix.job.os }} ${{ matrix.job.ref }} ${{ matrix.job.args }}
+    name: ${{ matrix.job.os }} ${{ matrix.job.ref }} ${{ matrix.job.args }} delete ${{ matrix.job.delete }}
     runs-on: ${{ matrix.job.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         job: ${{ fromJSON(inputs.jobs) }}
-    env: { CGO_ENABLED: "0" }
+    env: { CGO_ENABLED: "0", DELETE: "${{ matrix.job.delete }}" }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1

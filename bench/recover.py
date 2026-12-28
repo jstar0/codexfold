@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """How long files cannot be read after the service was killed in the middle of folding.
 
-recover.py CODEXFOLD LABEL KILLS NEW_FILES [install argument ...]   (Linux and Windows)"""
+recover.py CODEXFOLD LABEL KILLS NEW_FILES [install argument ...]   (Linux and Windows)
+With DELETE=n in the environment, n folded files are deleted right before each kill."""
 import json, os, random, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ home = Path(tempfile.mkdtemp(dir=os.environ.get("BENCH_DIR"))) / "codex"
 os.environ["CODEX_HOME"] = str(home)
 store = home / "fold-store"
 rng = random.Random(7)
+delete = int(os.environ.get("DELETE") or 0)
 expected = {}
 
 
@@ -29,9 +31,13 @@ def logs(lines, since=""):
         print(f"--- {log.name}\n" + "\n".join(l[:300] for l in text[-lines:]), flush=True)
 
 
+made = 0
+
+
 def make(count):
+    global made
     for _ in range(count):
-        n = len(expected)
+        n, made = made, made + 1
         path = home / "sessions" / "2026" / f"{1 + n % 12:02}" / f"rollout-{n:05}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         data = "".join(json.dumps({"n": n, "line": i, "text": f"{rng.getrandbits(400):x} the same words again and again"}) + "\n" for i in range(rng.randint(20, 300))).encode()
@@ -44,6 +50,14 @@ def folded():
         return sum(os.path.exists(d.path + "/state.json") for d in os.scandir(store / "fs/sessions"))
     except FileNotFoundError:
         return 0
+
+
+def waiting():
+    """Deleted sessions that are not cleared yet."""
+    try:
+        return sum(1 for d in (store / "fs/deletions").glob("*.json") if (store / "fs/sessions" / d.stem).exists())
+    except OSError:
+        return -1
 
 
 def originals():
@@ -92,6 +106,15 @@ for n in range(kills):
     at = folded()
     wait("new files folded", lambda: folded() >= at + rng.randint(3, 12), 120)
     time.sleep(rng.random() * 4)
+    gone = []
+    if delete:
+        wait("everything folded", lambda: folded() - waiting() >= len(expected) and originals() == 0, 400)
+        gone = [p for p in expected if p != old][:delete]
+        begin = time.time()
+        for path in gone:
+            path.unlink()
+            del expected[path]
+        print(f"RESULT {label}: {len(gone)} deleted in {time.time() - begin:.1f} s, {waiting()} wait to be cleared", flush=True)
     victim, state = pid(), f"{folded() - at} of {new} new ones folded, {originals()} originals left"
     since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
     if windows:
@@ -106,6 +129,12 @@ for n in range(kills):
     while left and time.time() - start < 400:
         left = [p for p in left if not readable(p)]
     every.append(time.time() - start)
+    back = [str(p) for p in gone if p.exists()]
+    if delete:
+        began, slow, left_over = time.time(), 0, waiting()
+        while waiting() > 0 and time.time() - began < 600:
+            t = time.time(); readable(old); slow = max(slow, time.time() - t); time.sleep(0.2)
+        print(f"RESULT {label}: {left_over} still waited when all could be read, cleared {time.time() - began:.0f} s later; an open took {slow:.2f} s at most meanwhile; {len(back)} deleted files are back {back[:2]}", flush=True)
     print(f"RESULT {label}: kill {n + 1} with {state}: the first file after {first[-1]:.1f} s, all after {every[-1]:.1f} s, never {len(left)}", flush=True)
     if every[-1] > 8 or n == 0:
         logs(60, since)
