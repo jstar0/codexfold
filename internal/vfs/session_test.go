@@ -670,6 +670,21 @@ func TestRetireNativeSnapshotKeepsManagedSessionReadableAndRestartable(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The service has agreed to turn the session as it is now back into an
+	// ordinary file, and finishes that in a later round.
+	before, request := session.State(), filepath.Join(root, "fs", "sessions", "session", "retire.request.json")
+	if err := os.WriteFile(request, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.RetireNativeSnapshot(snapshot, visible); !errors.Is(err, storage.ErrManagedSessionBusy) {
+		t.Fatalf("the original was dropped while the session was written back: %v", err)
+	}
+	if persisted, err := LoadSessionState(session.statePath); err != nil || persisted != before || session.State() != before {
+		t.Fatalf("the state changed while the session was written back: %+v, %v", persisted, err)
+	}
+	if err := os.Remove(request); err != nil {
+		t.Fatal(err)
+	}
 	proof, err := session.RetireNativeSnapshot(snapshot, visible)
 	if err != nil {
 		_ = writer.Close()
