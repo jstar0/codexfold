@@ -2,44 +2,58 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
-      jobs: { required: true }
+      jobs: { required: true, description: "the released version" }
 permissions:
   contents: read
 jobs:
-  recover:
-    name: ${{ matrix.job.os }} ${{ matrix.job.ref }} ${{ matrix.job.args }} delete ${{ matrix.job.delete }}
-    runs-on: ${{ matrix.job.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        job: ${{ fromJSON(inputs.jobs) }}
-    env: { CGO_ENABLED: "0", DELETE: "${{ matrix.job.delete }}" }
+  windows:
+    name: published setup on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      WINFSP_MSI: ${{ github.workspace }}/.tmp/winfsp.msi
+      GH_TOKEN: ${{ github.token }}
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { fetch-depth: 0 }
+        with: { ref: "${{ inputs.jobs }}" }
       - uses: actions/setup-go@v7.0.0
-        with: { go-version-file: go.mod, cache: true }
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = "$env:RUNNER_TEMP\winfsp.msi"
-          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
-          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
-          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
-          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
-      - if: runner.os == 'Linux'
-        run: |
+        with: { go-version-file: go.mod }
+      - run: |
+          mkdir -p .tmp got
+          curl -fsSL --retry 3 -o .tmp/winfsp.msi https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi
+          gh release download "${{ inputs.jobs }}" --dir got --pattern '*windows_x86_64_setup.exe' --pattern checksums.txt
+          (cd got && grep 'windows_x86_64_setup.exe' checksums.txt | sha256sum -c -)
+          ./scripts/build-windows-setup.sh 0.0.1 amd64 .tmp/old-setup.exe
+          ./scripts/test-setup.sh .tmp/old-setup.exe got/*_setup.exe
+  linux:
+    name: published archive on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: x86_64 }
+          - { os: ubuntu-26.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { ref: "${{ inputs.jobs }}" }
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod }
+      - run: |
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - run: |
-          git worktree add ../tested ${{ matrix.job.ref }} && cd ../tested
-          x=; [ "$RUNNER_OS" = Windows ] && x=.exe
-          go build -o "$GITHUB_WORKSPACE/got/codexfold$x" ./cmd/codexfold
-          [ -z "$x" ] || go build -ldflags=-H=windowsgui -o "$GITHUB_WORKSPACE/got/codexfold-service.exe" ./cmd/codexfold-service
-          cd "$GITHUB_WORKSPACE"
-          python -u bench/${{ matrix.job.script }}.py got/codexfold$x ${{ matrix.job.ref }} ${{ matrix.job.args }}
+          mkdir got archive
+          gh release download "${{ inputs.jobs }}" --dir got --pattern '*linux_${{ matrix.arch }}.tar.gz' --pattern checksums.txt
+          (cd got && grep 'linux_${{ matrix.arch }}.tar.gz' checksums.txt | sha256sum -c -)
+          tar -xzf got/*.tar.gz -C archive
+          archive/codexfold --version
+          npm install --global @openai/codex@0.177.3 >/dev/null
+          ./scripts/test-install.sh "$PWD/archive/codexfold" codex
