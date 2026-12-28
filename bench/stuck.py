@@ -111,7 +111,7 @@ for n in range(count):
     expected[path] = "".join(json.dumps({"n": n, "line": i, "text": f"{rng.getrandbits(400):x} the same words again"}) + "\n" for i in range(rng.randint(20, 300))).encode()
     path.write_bytes(expected[path])
 wait("everything folded", lambda: sessions.exists() and sum((d / "state.json").exists() for d in sessions.iterdir()) >= count, 600)
-chosen = [d.name for d in sessions.iterdir() if state(d)["native_snapshot"].get("path")][:12]
+chosen = [d.name for d in sessions.iterdir() if (d / "state.json").is_file() and state(d)["native_snapshot"].get("path")][:12]
 children = [subprocess.Popen([str(used / f"codexfold{exe}"), "fs", "rollback", s, "--canonical-namespace", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for s in chosen]
 dropped = []
 end = time.time() + 120
