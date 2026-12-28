@@ -109,12 +109,17 @@ class Mac(Crash):
         used = subprocess.run(["ps", "-o", "time=,etime=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.split()
         print(f"RESULT service: processor time and age since its last start {used}", flush=True)
         # Nobody writes any more: how soon does the service come to rest?
-        self.stage = "coming to rest", time.time() + 300
+        self.stage = "coming to rest", time.time() + 600
+        logs = self.home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
         spent = lambda: sum(float(x) * 60 ** n for n, x in enumerate(reversed(subprocess.run(["ps", "-o", "time=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.strip().split(":"))))
         before, shares = spent(), []
-        for _ in range(15):
+        for n in range(36):
+            if n == 30: self.service.send_signal(signal.SIGUSR2)
             time.sleep(10)
             now = spent(); shares.append(f"{(now - before) * 10:.0f}%"); before = now
+        for file in logs.glob("cpu-*.pprof"):
+            for more in (["-top"], ["-top", "-cum"]):
+                print("--- profile", *more); print(subprocess.run(["go", "tool", "pprof", *more, "-nodecount=60", str(self.binary), str(file)], capture_output=True, text=True).stdout[:9000], flush=True)
         waiting = len(list((self.home.store / "fs/deletions").glob("*.json"))) if hasattr(self, "home") and hasattr(self.home, "store") else "?"
         print(f"RESULT coming to rest, share of one core in each 10 s: {' '.join(shares)}; deletions noted {waiting}, folded {self.home.folded() if hasattr(self, 'home') and hasattr(self.home, 'folded') else '?'}", flush=True)
         self.stage = "the last comparison", time.time() + 200
