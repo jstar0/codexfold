@@ -20,6 +20,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Turning CodexFold off takes less time. Several files at once now wait for the
   service instead of one after another. They are still written one at a time, so
   each is checked against the free space that is really there.
+- When some files cannot be turned back, for example because the disk is nearly full,
+  `codexfold fs restore-all` lists each one with the reason instead of only how many.
 
 ## [0.6.0-beta.3] - 2026-12-28
 

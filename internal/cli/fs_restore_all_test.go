@@ -240,6 +240,9 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 	if err == nil || len(result.Failed) != 1 || result.Ready {
 		t.Fatalf("restore = %+v, %v", result, err)
 	}
+	if want := filepath.Join(home, "sessions", "stuck") + ": busy"; !slices.Equal(result.failedFiles, []string{want}) {
+		t.Fatalf("failed files = %q, want %q", result.failedFiles, want)
+	}
 	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
 		t.Fatalf("restored = %v", result.Restored)
 	}
@@ -381,6 +384,18 @@ func TestRestoreAllWaitsForADeletionUnderWay(t *testing.T) {
 		result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
 		if result.Ready != finishes || (err == nil) != finishes {
 			t.Fatalf("finishes %t: %+v, %v", finishes, result, err)
+		}
+	}
+}
+
+func TestPlainReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"busy": "busy",
+		"fs rollback one --apply: exit status 1: error: the file is open":                                              "the file is open",
+		"fs rollback one: exit status 1: error: storage budget exceeded: fs-rollback rejected by [free-space-reserve]": "there is not enough room on the disk beyond the space that CodexFold always leaves free",
+	} {
+		if got := plainReason(reason); got != want {
+			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)
 		}
 	}
 }
