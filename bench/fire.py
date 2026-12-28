@@ -205,7 +205,7 @@ print(f"RESULT {name}: failed checksums {text.count('CRC check failed')}, failed
 for l in text.splitlines():
     if "CRC check failed" in l or "verification failed" in l: print("  ", l[:700], flush=True)
 # Each different message once: names, paths and numbers left out.
-seen, sample, holders = collections.Counter(), {}, collections.Counter()
+seen, sample, holders, diagnoses = collections.Counter(), {}, collections.Counter(), collections.Counter()
 for l in text.splitlines():
     if "failed" in l or "error" in l.lower():
         short = re.sub(r"^\d{4}[-/]\S+( [\d:.]+)?\s*", "", l)
@@ -213,15 +213,29 @@ for l in text.splitlines():
         if held:
             holders[held[2][:300]] += 1
             short = short[:held.start()]
+        for found in re.findall(r"DIAG\[(.*?)\]", short):
+            diagnoses[found[:400]] += 1
+        short = re.sub(r" DIAG\[.*", "", short)
         short = re.sub(r"[A-Za-z]:\\[^\s:\"]*|/[^\s:\"]+/[^\s:\"]*", "PATH", short)
         short = re.sub(r"file-\w+|\b[0-9a-f]{16,}\b", "ID", short)
         short = re.sub(r"\d+", "N", short)
         seen[short[:400]] += 1
         sample.setdefault(short[:400], l[:900])
+for what, times in diagnoses.most_common(20):
+    print(f"MESSAGE diagnosis {times} x {what}", flush=True)
 for who, times in holders.most_common(12):
     print(f"MESSAGE holder {times} x {who}", flush=True)
 for short, times in seen.most_common(40):
     print(f"MESSAGE {times:5} x {short}\n        first: {sample[short]}", flush=True)
+if "quiet" in sys.argv[5:]:
+    # With nothing running: pack what is not packed, then read everything.
+    run("fs", "service", "stop", "--apply")
+    for command in (["pack", "build", "--store", str(store)], ["pack", "doctor", "--store", str(store)], ["doctor", "--store", str(store)]):
+        quiet = run(*command, check=False)
+        print(f"RESULT {name}: nothing running, {command[:2]}: {quiet.returncode} {(quiet.stdout + quiet.stderr).strip()[-300:]!r}", flush=True)
+    run("fs", "service", "start", "--apply")
+    while not serving():
+        time.sleep(0.2)
 began = time.time()
 done = run("fs", "restore-all", "--apply", check=False)
 print(f"RESULT {name}: restore-all {done.returncode} after {time.time() - began:.0f} s {(done.stdout + done.stderr).strip().splitlines()[-1:]}", flush=True)
