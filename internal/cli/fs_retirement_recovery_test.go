@@ -605,6 +605,29 @@ func TestARefusalIsSaidOnce(t *testing.T) {
 	}
 }
 
+func TestTheWayOutIsNamedOnlyWhenItGivesTheAgreedBytes(t *testing.T) {
+	fixture := originalDroppedAfterCutover(t)
+	directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
+	transaction := pendingCanonicalRetirement{SessionID: fixture.sessionID, Directory: directory, Active: true}
+	// Something was added to this one after it was folded. `materialize` would leave that out.
+	if got := wayOut(fixture.home, transaction); got != "" {
+		t.Fatalf("way out = %q", got)
+	}
+	state, err := managedState(fixture.store, fixture.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := fixture.request
+	request.Bytes, request.SHA256 = state.BaseBytes, state.BaseSHA256
+	if err := writeJSONAtomically(filepath.Join(directory, retirementRequestFilename), request); err != nil {
+		t.Fatal(err)
+	}
+	want := "codexfold materialize " + fixture.sessionID + ` --to "` + homeRolloutPath(fixture.home, fixture.route) + `"`
+	if got := wayOut(fixture.home, transaction); !strings.HasSuffix(got, want) {
+		t.Fatalf("way out = %q, want %q", got, want)
+	}
+}
+
 func TestRestoreAllNamesWhatItCannotFinish(t *testing.T) {
 	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
 	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
@@ -623,7 +646,7 @@ func TestRestoreAllNamesWhatItCannotFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
-	if err == nil || !strings.Contains(err.Error(), fixture.sessionID+": ") || !strings.Contains(err.Error(), "no longer there") || !strings.Contains(err.Error(), "codexfold materialize "+fixture.sessionID+" --to ") || result.Ready || len(result.Refused) != 1 {
+	if err == nil || !strings.Contains(err.Error(), fixture.sessionID+": ") || !strings.Contains(err.Error(), "no longer there") || result.Ready || len(result.Refused) != 1 {
 		t.Fatalf("%+v, %v", result, err)
 	}
 	// Once the file is back, it waits for the service to finish.

@@ -893,7 +893,7 @@ func wayOut(home string, transaction pendingCanonicalRetirement) string {
 	if err != nil {
 		return ""
 	}
-	state, err := vfs.LoadSessionState(filepath.Join(transaction.Directory, "state.json"))
+	state, err := vfs.InspectSessionState(filepath.Join(transaction.Directory, "state.json"))
 	if err != nil || state.BaseBytes != request.Bytes || state.BaseSHA256 != request.SHA256 {
 		return ""
 	}
