@@ -16,11 +16,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -51,6 +53,8 @@ type canonicalRetirementRecoveryResult struct {
 	CompletedSessionIDs []string
 	RestoredSessionIDs  []string
 	DeferredSessionIDs  []string
+	// Refused are the sessions that stay as they are, with the reason.
+	Refused map[string]string
 }
 
 type canonicalRetirementRecoveryHook func(sessionID string, phase string) error
@@ -269,6 +273,13 @@ func recoverCanonicalRetirementsWithOptions(
 			return result, errors.Join(problems.error(), err)
 		}
 		plan, ready, err := reserveCanonicalRetirement(ctx, home, store, mount, nativeRoot, sessions, transaction)
+		if refused := (*retirementRefused)(nil); errors.As(err, &refused) {
+			if result.Refused == nil {
+				result.Refused = make(map[string]string)
+			}
+			result.Refused[transaction.SessionID] = refused.Error()
+			continue
+		}
 		if err != nil {
 			problems = append(problems, err)
 			continue
@@ -578,7 +589,7 @@ func prepareCanonicalRetirementPlan(
 		return canonicalRetirementPlan{}, err
 	}
 	if acknowledgement.Acknowledged {
-		if err := requireAcknowledgedRetirementState(nativeRoot, targetPath, pending, request, stateProof); err != nil {
+		if err := requireAcknowledgedRetirementState(nativeRoot, targetPath, pending, request, stateProof, fileBeginsRemembered); err != nil {
 			return canonicalRetirementPlan{}, err
 		}
 	}
@@ -783,27 +794,134 @@ func onlyOriginalDropped(directory string, request retirementControl, bound, cur
 		proof.Visible.Bytes == request.Bytes && proof.Visible.SHA256 == request.SHA256
 }
 
+// retirementRefused is why a session stays although the service has agreed to
+// give it up. That does not change by itself. It is not a fault of the round.
+type retirementRefused struct {
+	reason string
+	gone   bool // The ordinary file is not there.
+}
+
+func (r *retirementRefused) Error() string { return r.reason }
+
 // requireAcknowledgedRetirementState decides whether a session that the service
 // has agreed to give up can go. It can when it is still what the service agreed
 // to. If the original was dropped since, the ordinary file has to begin with the
-// bytes that were agreed to as well: Codex may have added to it. That is asked
-// only until the session is moved away, which is the decision.
-func requireAcknowledgedRetirementState(nativeRoot, targetPath string, pending pendingCanonicalRetirement, request retirementControl, proof retirementStateProof) error {
+// bytes that were agreed to as well: Codex may have added to it, or archived it.
+// That is asked only until the session is moved away, which is the decision.
+func requireAcknowledgedRetirementState(nativeRoot, targetPath string, pending pendingCanonicalRetirement, request retirementControl, proof retirementStateProof, begins func(string, int64, string) (bool, error)) error {
 	if proof.RequestBindingMatches || proof.OriginalDropped && !pending.Active {
 		return nil
 	}
 	if !proof.OriginalDropped {
-		return errors.New("acknowledged retirement managed checkpoint changed after cutover")
+		return &retirementRefused{reason: "acknowledged retirement managed checkpoint changed after cutover"}
 	}
-	if err := validateRetirementPathComponents(nativeRoot, targetPath, false); err != nil {
-		return fmt.Errorf("the original was dropped after cutover and the ordinary file cannot be checked: %w", err)
+	places := []string{targetPath}
+	for _, root := range nsroots.All() {
+		if archived := filepath.Join(nativeRoot, root.Name, filepath.Base(targetPath)); root.Archived && archived != targetPath {
+			places = append(places, archived)
+		}
 	}
-	if _, matches, err := hashPathPrefix(targetPath, request.Bytes, request.SHA256); err != nil {
-		return fmt.Errorf("the original was dropped after cutover and the ordinary file cannot be checked: %w", err)
-	} else if !matches {
-		return errors.New("the original was dropped after cutover and the ordinary file no longer begins with the bytes that were agreed to")
+	found := false
+	for _, place := range places {
+		if _, err := os.Lstat(place); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := validateRetirementPathComponents(nativeRoot, place, false); err != nil {
+			return fmt.Errorf("the original was dropped after cutover and the ordinary file cannot be checked: %w", err)
+		}
+		found = true
+		if matches, err := begins(place, request.Bytes, request.SHA256); err != nil {
+			return fmt.Errorf("the original was dropped after cutover and the ordinary file cannot be checked: %w", err)
+		} else if matches {
+			return nil
+		}
 	}
-	return nil
+	if !found {
+		return &retirementRefused{reason: "the original was dropped after cutover and the ordinary file is no longer there", gone: true}
+	}
+	return &retirementRefused{reason: "the original was dropped after cutover and the ordinary file no longer begins with the bytes that were agreed to"}
+}
+
+func fileBegins(path string, size int64, sum string) (bool, error) {
+	_, matches, err := hashPathPrefix(path, size, sum)
+	return matches, err
+}
+
+// rememberedBeginnings keeps what fileBegins said. A session that is refused is
+// looked at in every round, and its file can be large.
+var rememberedBeginnings = struct {
+	sync.Mutex
+	answers map[string]beginningAnswer
+}{answers: make(map[string]beginningAnswer)}
+
+type beginningAnswer struct {
+	file    mountfs.NativeIdentity
+	bytes   int64
+	sum     string
+	matches bool
+}
+
+// fileBeginsRemembered is for looking. Right before a session goes, its file is
+// read again.
+func fileBeginsRemembered(path string, size int64, sum string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	file := mountfs.NativeFileIdentity(info)
+	rememberedBeginnings.Lock()
+	answer, known := rememberedBeginnings.answers[path]
+	rememberedBeginnings.Unlock()
+	if known && answer.file == file && answer.bytes == size && answer.sum == sum {
+		return answer.matches, nil
+	}
+	// A file that is being written can change again without another time.
+	settled := time.Since(info.ModTime()) > managedReloadStampMargin
+	matches, err := fileBegins(path, size, sum)
+	if err == nil && settled {
+		rememberedBeginnings.Lock()
+		rememberedBeginnings.answers[path] = beginningAnswer{file: file, bytes: size, sum: sum, matches: matches}
+		rememberedBeginnings.Unlock()
+	}
+	return matches, err
+}
+
+// wayOut says how to finish a session whose file is gone. There is one when the
+// record holds exactly the bytes that were agreed to.
+func wayOut(home string, transaction pendingCanonicalRetirement) string {
+	request, err := loadRetirementRequestAt(transaction.Directory)
+	if err != nil {
+		return ""
+	}
+	state, err := vfs.LoadSessionState(filepath.Join(transaction.Directory, "state.json"))
+	if err != nil || state.BaseBytes != request.Bytes || state.BaseSHA256 != request.SHA256 {
+		return ""
+	}
+	return fmt.Sprintf("If you deleted it, put it back, run this again, and then delete it once more: codexfold materialize %s --to \"%s\"", transaction.SessionID, homeRolloutPath(home, request.Route))
+}
+
+// refusedRetirements lists the sessions that the service cannot finish, with the
+// reason, and counts those it still can.
+func refusedRetirements(home, store, mount, nativeRoot string) (map[string]string, int, error) {
+	pending, err := discoverPendingCanonicalRetirements(store)
+	if err != nil {
+		return nil, 0, err
+	}
+	refused := make(map[string]string)
+	waiting := 0
+	for _, transaction := range pending {
+		_, err := prepareCanonicalRetirementPlan(home, store, mount, nativeRoot, nil, transaction)
+		var reason *retirementRefused
+		if errors.As(err, &reason) {
+			refused[transaction.SessionID] = reason.Error()
+			if out := wayOut(home, transaction); reason.gone && out != "" {
+				refused[transaction.SessionID] += "\n  " + out
+			}
+		} else {
+			waiting++
+		}
+	}
+	return refused, waiting, nil
 }
 
 func validateRetirementStateValue(store string, activeDirectory string, state vfs.SessionState) error {
@@ -1543,7 +1661,7 @@ func revalidateCanonicalRetirementPlan(home string, store string, mount string, 
 		return err
 	}
 	if acknowledgement.Acknowledged {
-		if err := requireAcknowledgedRetirementState(nativeRoot, plan.TargetPath, plan.Pending, plan.Request, proof); err != nil {
+		if err := requireAcknowledgedRetirementState(nativeRoot, plan.TargetPath, plan.Pending, plan.Request, proof, fileBegins); err != nil {
 			return err
 		}
 	}

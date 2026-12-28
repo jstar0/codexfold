@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -425,6 +426,17 @@ func TestCanonicalRetirementFinishesWhenOnlyTheOriginalWasDropped(t *testing.T) 
 			t.Fatalf("file = %+v, %v", got, err)
 		}
 	})
+	t.Run("the file was archived", func(t *testing.T) {
+		fixture := originalDroppedAfterCutover(t)
+		archived := filepath.Join(fixture.nativeRoot, "archived_sessions", filepath.Base(fixture.targetPath))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(archived), 0o700), os.Rename(fixture.targetPath, archived)); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, fixture)
+		if got, err := hashPath(archived); err != nil || got.SHA256 != fixture.request.SHA256 {
+			t.Fatalf("file = %+v, %v", got, err)
+		}
+	})
 	t.Run("Codex added to the file", func(t *testing.T) {
 		fixture := originalDroppedAfterCutover(t)
 		before, err := os.ReadFile(fixture.targetPath)
@@ -503,6 +515,12 @@ func TestCanonicalRetirementLeavesEverythingElseAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"another file is in the archive": func(t *testing.T, fixture retirementRecoveryFixture) {
+			archived := filepath.Join(fixture.nativeRoot, "archived_sessions", filepath.Base(fixture.targetPath))
+			if err := errors.Join(os.MkdirAll(filepath.Dir(archived), 0o700), os.Remove(fixture.targetPath), os.WriteFile(archived, bytes.Repeat([]byte("x"), int(fixture.request.Bytes)), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"there is no proof": func(t *testing.T, fixture retirementRecoveryFixture) {
 			if err := os.Remove(proofPath(fixture)); err != nil {
 				t.Fatal(err)
@@ -526,7 +544,7 @@ func TestCanonicalRetirementLeavesEverythingElseAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := recoverCanonicalRetirements(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
-			if err == nil || !strings.Contains(err.Error(), "after cutover") || result.Completed != 0 || result.Restored != 0 {
+			if err != nil || !strings.Contains(result.Refused[fixture.sessionID], "after cutover") || result.Completed != 0 || result.Restored != 0 {
 				t.Fatalf("result = %+v, %v", result, err)
 			}
 			if after, err := managedState(fixture.store, fixture.sessionID); err != nil || after != state {
@@ -539,6 +557,90 @@ func TestCanonicalRetirementLeavesEverythingElseAlone(t *testing.T) {
 				t.Fatalf("the file changed: %v", err)
 			}
 		})
+	}
+}
+
+// A file that was refused can be large, and the service looks again and again.
+func TestARefusedFileIsReadOnceUntilItChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	right, wrong := []byte("the right bytes"), []byte("the wrong bytes")
+	write := func(data []byte, at time.Time) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(path, data, 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(right))
+	begins := func(want bool) {
+		t.Helper()
+		if got, err := fileBeginsRemembered(path, int64(len(right)), sum); err != nil || got != want {
+			t.Fatalf("begins = %t, %v", got, err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	write(wrong, old)
+	begins(false)
+	write(right, old) // Same size and time: only reading it would tell.
+	begins(false)
+	if got, err := fileBegins(path, int64(len(right)), sum); err != nil || !got {
+		t.Fatalf("read again = %t, %v", got, err)
+	}
+	write(right, old.Add(time.Second))
+	begins(true)
+	// One that was only just written is not remembered.
+	write(wrong, time.Now())
+	begins(false)
+	write(right, time.Now())
+	begins(true)
+}
+
+func TestARefusalIsSaidOnce(t *testing.T) {
+	var output bytes.Buffer
+	said := map[string]string{}
+	for _, refused := range []map[string]string{{"a": "gone"}, {"a": "gone"}, {"a": "gone", "b": "other"}, {"a": "different", "b": "other"}, nil, {"b": "other"}} {
+		reportRefusedRetirements(&output, refused, said)
+	}
+	if got := strings.Count(output.String(), "\n"); got != 4 || strings.Count(output.String(), "session a ") != 2 {
+		t.Fatalf("%d lines:\n%s", got, output.String())
+	}
+}
+
+func TestRestoreAllNamesWhatItCannotFinish(t *testing.T) {
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
+	restorePatience, restorePause = time.Minute, 10*time.Millisecond
+	fixture := originalDroppedAfterCutover(t)
+	names := filepath.Join(fixture.store, "fs", "namespace.json")
+	if err := os.WriteFile(names, []byte(`{"version":2,"names":{},"complete":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(fixture.targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(fixture.targetPath); err != nil {
+		t.Fatal(err)
+	}
+	result, err := restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err == nil || !strings.Contains(err.Error(), fixture.sessionID+": ") || !strings.Contains(err.Error(), "no longer there") || !strings.Contains(err.Error(), "codexfold materialize "+fixture.sessionID+" --to ") || result.Ready || len(result.Refused) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	// Once the file is back, it waits for the service to finish.
+	if err := os.WriteFile(fixture.targetPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		_, err := recoverCanonicalRetirements(context.Background(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+		service <- err
+	})
+	result, err = restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err := <-service; err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !result.Ready || len(result.Refused) != 0 {
+		t.Fatalf("%+v, %v", result, err)
 	}
 }
 
