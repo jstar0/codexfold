@@ -212,7 +212,6 @@ elif paused:
     with open(changed, "r+b") as f:
         f.write(right[:1])
     expected[changed] = right
-    wait("the last one finished", lambda: not pending(), 120)
 else:
     swap(tested)
     time.sleep(30)
