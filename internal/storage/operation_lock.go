@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -103,7 +104,8 @@ func AcquireOperationLock(storeDir string, name string) (*OperationLock, error) 
 	}
 	if !locked {
 		_ = file.Close()
-		return nil, fmt.Errorf("%w: %q", ErrOperationLockHeld, name)
+		who, _ := os.ReadFile(filepath.Join(storeDir, "locks", name+".who"))
+		return nil, fmt.Errorf("%w: %q HELDBY %s NOW %s", ErrOperationLockHeld, name, who, time.Now().Format("15:04:05.000"))
 	}
 	afterLock, err := root.Lstat(lockPath)
 	if err != nil || !afterLock.Mode().IsRegular() || !os.SameFile(opened, afterLock) {
@@ -114,6 +116,19 @@ func AcquireOperationLock(storeDir string, name string) (*OperationLock, error) 
 		return nil, errors.Join(err, closeErr)
 	}
 	closeRoot = false
+	if name == "objects" {
+		pc := make([]uintptr, 12)
+		frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+		text := fmt.Sprintf("pid %d since %s", os.Getpid(), time.Now().Format("15:04:05.000"))
+		for {
+			frame, more := frames.Next()
+			text += " < " + filepath.Base(frame.Function)
+			if !more {
+				break
+			}
+		}
+		_ = os.WriteFile(filepath.Join(storeDir, "locks", name+".who"), []byte(text), 0o600)
+	}
 	return &OperationLock{file: file, root: root}, nil
 }
 
