@@ -6,6 +6,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Old packed data goes away again while many deleted sessions are being cleared.
+  Each cleared session stopped the removal of old data, so with hundreds of them
+  waiting the store kept growing. The two now take turns.
+
 ## [0.6.0-beta.3] - 2026-12-28
 
 ### Added

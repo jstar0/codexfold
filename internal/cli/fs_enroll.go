@@ -103,7 +103,21 @@ var runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.St
 	return collectOldGenerations(ctx, store)
 }
 
+// generationRemovalLock is held while old pack generations are removed, and
+// while the mount clears deleted sessions.
+const generationRemovalLock = "generation-removal"
+
+// generationRemovalLockWait outlasts one pass of clearing deleted sessions.
+const generationRemovalLockWait = 15 * time.Second
+
 func collectOldGenerations(ctx context.Context, store string) (storage.StorageGCResult, error) {
+	lock, err := storage.AcquireOperationLockWithin(store, generationRemovalLock, generationRemovalLockWait)
+	// Going on without the lock is safe: a proof that a cleared session voids
+	// only keeps the old generation until the next time.
+	if err != nil && !errors.Is(err, storage.ErrOperationLockHeld) {
+		return storage.StorageGCResult{}, fmt.Errorf("lock removal of old pack generations: %w", err)
+	}
+	defer lock.Close()
 	return storage.Collect(pack.WithKnownDigests(ctx, store), storage.GCOptions{
 		StoreDir: store, Apply: true,
 		// Old packs are retained only by live leases or failed recovery proof,
