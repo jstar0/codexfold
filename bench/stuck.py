@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Finishes sessions that main leaves stuck.   stuck.py CODEXFOLD LABEL FILES   (Linux and Windows)
+"""Finishes sessions that main leaves stuck.   stuck.py CODEXFOLD LABEL FILES paused|folded   (Linux and Windows)
 
 A copy of main that waits right after the service agreed to a file makes the moment long enough to drop
-the original in between. Main then has to leave those sessions stuck, and CODEXFOLD has to finish them."""
+the original in between. "paused" keeps folding paused, as turning CodexFold off does. With "folded" it goes on,
+and the ordinary files are folded again as new sessions while the old ones are stuck. Main then has to leave those sessions stuck, and CODEXFOLD has to finish them."""
 import json, os, random, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 windows = os.name == "nt"
 exe = ".exe" if windows else ""
 tested, label, count = Path(sys.argv[1]).resolve().parent, sys.argv[2], int(sys.argv[3])
+paused = sys.argv[4] == "paused"
+label += " " + sys.argv[4]
 top = Path(tempfile.mkdtemp())
 home, used = top / "codex", top / "used"
 os.environ["CODEX_HOME"] = str(home)
@@ -81,6 +84,10 @@ def pending():
     return sorted(d.name for d in sessions.iterdir() if (d / "retire.request.json").exists())
 
 
+def folded():
+    return sum((d / "state.json").exists() for d in sessions.glob("file-*"))
+
+
 def wrong():
     bad = []
     for path, data in expected.items():
@@ -123,6 +130,8 @@ for n in range(count):
     path.write_bytes(expected[path])
 wait("everything folded", lambda: sum((d / "state.json").exists() for d in sessions.glob("file-*")) >= count, 300)
 time.sleep(15)
+if paused:
+    (store / "fs/restore-all.json").write_text('{"started_at": "2026-01-01T00:00:00Z"}')
 chosen, answers, dropped = sorted(d.name for d in sessions.glob("file-*"))[:10], {}, []
 children = {}
 end = time.time() + 180
@@ -160,25 +169,31 @@ swap(main)
 time.sleep(40)
 left = pending()
 print(f"RESULT {label}: main before the fix left {len(left)} stuck, said so {said('acknowledged retirement managed checkpoint changed')} times, wrong {wrong()}", flush=True)
-# Codex goes on with one file and something else changes another from the start.
+# Codex goes on with one file.
 grown, changed = by_route[stuck[0]], by_route[stuck[1]]
 with open(grown, "ab") as f:
     f.write(b'{"more": true}\n')
 expected[grown] += b'{"more": true}\n'
-right = expected[changed]
-expected[changed] = b"X" + right[1:]
-with open(changed, "r+b") as f:
-    f.write(b"X")
-swap(tested)
-took = wait("all but one finished", lambda: len(pending()) <= 1, 120)
-time.sleep(20)
-print(f"RESULT {label}: this branch finished all but {len(pending())} after {took:.0f} s, the one left is the changed one: {pending() == [stuck[1]]}, said so {said('no longer begins with the bytes')} times, wrong {wrong()}", flush=True)
-with open(changed, "r+b") as f:
-    f.write(right[:1])
-expected[changed] = right
-wait("the last one finished", lambda: not pending(), 120)
+if paused:
+    # Something else changes another from the start. That one has to stay as it is.
+    right = expected[changed]
+    expected[changed] = b"X" + right[1:]
+    with open(changed, "r+b") as f:
+        f.write(b"X")
+    swap(tested)
+    took = wait("all but one finished", lambda: len(pending()) <= 1, 120)
+    time.sleep(20)
+    print(f"RESULT {label}: this branch finished all but {len(pending())} after {took:.0f} s, the one left is the changed one: {pending() == [stuck[1]]}, said so {said('no longer begins with the bytes')} times, wrong {wrong()}", flush=True)
+    with open(changed, "r+b") as f:
+        f.write(right[:1])
+    expected[changed] = right
+    wait("the last one finished", lambda: not pending(), 120)
+else:
+    swap(tested)
+    time.sleep(30)
+    print(f"RESULT {label}: while the files are folded again, {len(pending())} are left alone, said so {said('the ordinary file cannot be checked')} times, wrong {wrong()}", flush=True)
 done = run("fs", "restore-all", "--apply", check=False)
-print(f"RESULT {label}: with its bytes back that one finished too, restore-all {done.returncode}, wrong {wrong()} {(done.stdout + done.stderr).strip().splitlines()[-1:]}", flush=True)
+print(f"RESULT {label}: restore-all {done.returncode}, {len(pending())} not finished, {folded()} sessions left, wrong {wrong()} {(done.stdout + done.stderr).strip().splitlines()[-1:]}", flush=True)
 run("fs", "service", "stop", "--apply")
 run("fs", "namespace", "deactivate", "--apply")
 print(f"RESULT {label}: as ordinary folders wrong {wrong()} of {len(expected)}", flush=True)
