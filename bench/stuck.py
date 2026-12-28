@@ -15,17 +15,24 @@ os.environ["CODEX_HOME"] = str(home)
 store = home / "fold-store"
 sessions = store / "fs/sessions"
 expected, rng = {}, random.Random(7)
+OLD = "62dbe6bd9fc813a"  # main right before #81, which keeps new sessions from getting stuck
 
 
 def build(name, wait):
     tree, out = top / f"tree-{name}", top / name
-    subprocess.run(["git", "worktree", "add", "-f", "--detach", str(tree), "origin/main"], check=True, capture_output=True)
+    subprocess.run(["git", "worktree", "add", "-f", "--detach", str(tree), OLD], check=True, capture_output=True)
     if wait:
         file = tree / "internal/cli/fs_retirement_recovery.go"
         text = file.read_text(encoding="utf8")
         before = "\tif _, err := vfs.LoadSessionDeletion(store, transaction.SessionID); err == nil {\n\t\treturn plan, false, fmt"
         assert text.count(before) == 1
         file.write_text(text.replace(before, '\tif _, err := os.Stat(filepath.Join(store, "wait")); err == nil {\n\t\tif _, err := os.Stat(filepath.Join(transaction.Directory, "retire.ack.json")); err == nil {\n\t\t\treturn plan, false, nil\n\t\t}\n\t}\n' + before), encoding="utf8", newline="\n")
+        # The service leaves the originals alone meanwhile: this script drops them.
+        file = tree / "internal/cli/fs_enroll.go"
+        text = file.read_text(encoding="utf8")
+        before = "if !retireNative ||"
+        assert text.count(before) == 1
+        file.write_text(text.replace(before, 'if _, err := os.Stat(filepath.Join(store, "wait")); err == nil || !retireNative ||'), encoding="utf8", newline="\n")
     subprocess.run(["go", "build", "-o", str(out / f"codexfold{exe}"), "./cmd/codexfold"], cwd=tree, check=True)
     if windows:
         subprocess.run(["go", "build", "-ldflags=-H=windowsgui", "-o", str(out / "codexfold-service.exe"), "./cmd/codexfold-service"], cwd=tree, check=True)
@@ -99,6 +106,7 @@ def swap(folder):
     run("fs", "service", "start", "--apply")
 
 
+# main is what it was before #81.
 main, waiting = build("main", False), build("waiting", True)
 use(waiting)
 (home / "archived_sessions").mkdir(parents=True)
@@ -110,16 +118,15 @@ for n in range(count):
     path.parent.mkdir(parents=True, exist_ok=True)
     expected[path] = "".join(json.dumps({"n": n, "line": i, "text": f"{rng.getrandbits(400):x} the same words again"}) + "\n" for i in range(rng.randint(20, 300))).encode()
     path.write_bytes(expected[path])
-children, tries, answers, dropped = {}, {}, {}, []
+wait("everything folded", lambda: sum((d / "state.json").exists() for d in sessions.glob("file-*")) >= count, 300)
+time.sleep(15)
+chosen, answers, dropped = sorted(d.name for d in sessions.glob("file-*"))[:10], {}, []
+children = {}
 end = time.time() + 180
-while time.time() < end and len(dropped) < 8:
-    for d in sessions.glob("file-*") if sessions.exists() else ():
-        s = d.name
-        try:
-            has_original = bool(state(d)["native_snapshot"].get("path"))
-        except (OSError, ValueError):
-            continue
-        if s in dropped or not has_original:
+while time.time() < end and len(dropped) < len(chosen):
+    for s in chosen:
+        d = sessions / s
+        if s in dropped:
             continue
         if (d / "retire.ack.json").exists():
             done = run("fs", "retire-native", s, "--apply", check=False)
@@ -127,16 +134,14 @@ while time.time() < end and len(dropped) < 8:
                 dropped.append(s)
             else:
                 answers[(done.stdout + done.stderr).strip()[-200:]] = s
-        elif not (d / "retire.request.json").exists() and (s not in children or children[s].poll() is not None) and tries.get(s, 0) < 20 and sum(c.poll() is None for c in children.values()) < 12:
-            tries[s] = tries.get(s, 0) + 1
+        elif not (d / "retire.request.json").exists() and (s not in children or children[s].poll() is not None):
             if s in children:
                 answers[children[s].stderr.read().strip()[-200:]] = s
             children[s] = subprocess.Popen([str(used / f"codexfold{exe}"), "fs", "rollback", s, "--canonical-namespace", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
-    time.sleep(0.05)
+    time.sleep(0.1)
 for c in children.values():
     c.wait()
 print("answers:", *answers, sep="\n  ", flush=True)
-chosen = list(children)
 left = pending()
 print(f"RESULT {label}: {len(chosen)} chosen, originals of {len(dropped)} dropped after the service agreed, {len(left)} not finished, wrong {wrong()}", flush=True)
 by_route = {}
