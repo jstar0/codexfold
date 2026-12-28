@@ -1031,11 +1031,12 @@ func newFSServeCommand() *cobra.Command {
 					mergeManagedSessionRegistryGenerations(expectedManaged, registry)
 					registryMissing = false
 				}
-				clearingShare := time.Duration(0)
+				clearing := &deletionClearing{store: store}
 				if serving.Load() {
-					clearingShare = deletionClearingShare
+					clearing.share = deletionClearingShare
 				}
-				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearDeletionsFor(clearingShare))
+				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearing.allows)
+				cleanupErr = errors.Join(cleanupErr, clearing.Close())
 				if err != nil {
 					observation.Fatal = err
 					return observation
@@ -1043,10 +1044,11 @@ func newFSServeCommand() *cobra.Command {
 				observation.CleanupError = cleanupErr
 				// A deletion waiting for a reader is retried on the next pass.
 				observation.Pending = deletionReplay.Unfinished != 0
-				if deletionReplay.Postponed != 0 && clearingShare != 0 {
-					select {
-					case recoveryRequested <- struct{}{}:
-					default:
+				if deletionReplay.Postponed != 0 && clearing.share != 0 {
+					if clearing.refused {
+						time.AfterFunc(deletionClearingRetry, startClearing)
+					} else {
+						startClearing()
 					}
 				}
 				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
@@ -1789,14 +1791,53 @@ func reconcileManagedSessionDeletionSetRemembering(
 // session that is not loaded yet waits for the pass.
 const deletionClearingShare = 500 * time.Millisecond
 
-// clearDeletionsFor allows replays until the time is used up, and at least
-// until one session is cleared: one that cannot be cleared must not keep the
-// others waiting. Without a share it allows none.
-func clearDeletionsFor(share time.Duration) func(purged int) bool {
-	started := time.Now()
-	return func(purged int) bool {
-		return share > 0 && (purged == 0 || time.Since(started) < share)
+// deletionClearingRetry is when a pass that found old pack generations being
+// removed is followed by the next one.
+const deletionClearingRetry = time.Second
+
+// deletionClearing allows replays until the share of time is used up, and at
+// least until one session is cleared: one that cannot be cleared must not keep
+// the others waiting. Without a share it allows none.
+//
+// It also allows none while old pack generations are being removed. That needs
+// a proof over every manifest, and each session cleared meanwhile takes one
+// away and voids it, so with many sessions to clear no old generation would
+// ever go.
+//
+// When the lock cannot be made, clearing goes on without it. A voided proof only
+// keeps an old generation for longer, and on a full disk clearing makes room.
+type deletionClearing struct {
+	store   string
+	share   time.Duration
+	started time.Time
+	lock    *storage.OperationLock
+	refused bool
+	err     error
+}
+
+// acquireClearingLock is replaced in tests.
+var acquireClearingLock = storage.AcquireOperationLock
+
+func (c *deletionClearing) allows(purged int) bool {
+	if c.share <= 0 || c.refused {
+		return false
 	}
+	if c.started.IsZero() {
+		lock, err := acquireClearingLock(c.store, generationRemovalLock)
+		if errors.Is(err, storage.ErrOperationLockHeld) {
+			c.refused = true
+			return false
+		}
+		if err != nil {
+			c.err = fmt.Errorf("clear deleted sessions without a lock: %w", err)
+		}
+		c.lock, c.started = lock, time.Now()
+	}
+	return purged == 0 || time.Since(c.started) < c.share
+}
+
+func (c *deletionClearing) Close() error {
+	return errors.Join(c.err, c.lock.Close())
 }
 
 type managedDeletionReplay struct {
