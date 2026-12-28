@@ -44,6 +44,11 @@ if [ "$what" = crash ]; then
   cd "$out" && python3 -u "$root/bench/crash.py" "$out/codexfold" "$2" "$3" "$group/c" "$4"; exit $?
 fi
 
+if [ "$what" = back ]; then
+  log back
+  cd "$out" && python3 -u "$root/bench/back_mac.py" "$out/codexfold" "$2" "$3" "$4" "$5" "$group/b"; exit $?
+fi
+
 log serve
 w=$out/w
 if [ "$what" = full ]; then
