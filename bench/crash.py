@@ -6,6 +6,18 @@ source = (Path(__file__).parent / "bench.py").read_text()
 exec(compile(source.rsplit("\nmain()", 1)[0], "bench.py", "exec"))
 import shutil, signal, traceback
 
+def generations(label, store):
+    """How many pack generations are left, how much they take up, and what the log says about packing."""
+    seen, folders = {}, [d for d in (store / "packs").iterdir() if d.name.startswith("gen-")]
+    for d in folders:
+        for p in d.rglob("*"):
+            s = p.stat()
+            if p.is_file(): seen[s.st_ino] = s.st_size
+    logs = [p for p in [*(store / "service/logs").glob("*.log"), Path("serve.log")] if p.exists()]
+    text = "\n".join(p.read_text(errors="replace") for p in logs)
+    waiting = [p.stem for p in (store / "fs/deletions").glob("*.json") if (store / "fs/sessions" / p.stem).is_dir()]
+    print(f"RESULT generations {label}: {len(folders)} left, {sum(seen.values()) / 1e6:.1f} MB; deleted sessions still waiting {len(waiting)}; failed removals {text.count('collect old storage generations')}, failed checksums {text.count('CRC check failed')}, log {len(text)} bytes", flush=True)
+
 class Mac(Crash):
     def __init__(self, binary, seed, minutes, resource):
         global UNIT
@@ -112,6 +124,7 @@ class Mac(Crash):
         self.stage = "coming to rest", time.time() + 600
         logs = self.home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
         spent = lambda: sum(float(x) * 60 ** n for n, x in enumerate(reversed(subprocess.run(["ps", "-o", "time=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.strip().split(":"))))
+        generations("when the writing ends", self.home.store)
         before, shares = spent(), []
         for n in range(36):
             if n == 30: self.service.send_signal(signal.SIGUSR2)
@@ -120,6 +133,7 @@ class Mac(Crash):
         for file in logs.glob("cpu-*.pprof"):
             for more in (["-top"], ["-top", "-cum"]):
                 print("--- profile", *more); print(subprocess.run(["go", "tool", "pprof", *more, "-nodecount=60", str(self.binary), str(file)], capture_output=True, text=True).stdout[:9000], flush=True)
+        generations("after the rest", self.home.store)
         waiting = len(list((self.home.store / "fs/deletions").glob("*.json"))) if hasattr(self, "home") and hasattr(self.home, "store") else "?"
         print(f"RESULT coming to rest, share of one core in each 10 s: {' '.join(shares)}; deletions noted {waiting}, folded {self.home.folded() if hasattr(self, 'home') and hasattr(self.home, 'folded') else '?'}", flush=True)
         self.stage = "the last comparison", time.time() + 200
