@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Finishes sessions that main leaves stuck.   stuck.py CODEXFOLD LABEL FILES paused|folded   (Linux and Windows)
+"""Finishes sessions that main leaves stuck.   stuck.py CODEXFOLD LABEL FILES paused|folded|moved   (Linux and Windows)
 
 A copy of main that waits right after the service agreed to a file makes the moment long enough to drop
 the original in between. "paused" keeps folding paused, as turning CodexFold off does. With "folded" it goes on,
@@ -10,7 +10,8 @@ from pathlib import Path
 windows = os.name == "nt"
 exe = ".exe" if windows else ""
 tested, label, count = Path(sys.argv[1]).resolve().parent, sys.argv[2], int(sys.argv[3])
-paused = sys.argv[4] == "paused"
+moved = sys.argv[4] == "moved"  # as paused, but one file is archived and one deleted
+paused = sys.argv[4] == "paused" or moved
 label += " " + sys.argv[4]
 top = Path(tempfile.mkdtemp())
 home, used = top / "codex", top / "used"
@@ -174,7 +175,31 @@ grown, changed = by_route[stuck[0]], by_route[stuck[1]]
 with open(grown, "ab") as f:
     f.write(b'{"more": true}\n')
 expected[grown] += b'{"more": true}\n'
-if paused:
+if moved:
+    archived, deleted = by_route[stuck[2]], by_route[stuck[3]]
+    now = home / "archived_sessions" / archived.name
+    archived.rename(now)
+    expected[now] = expected.pop(archived)
+    gone = expected.pop(deleted)
+    deleted.unlink()
+    swap(tested)
+    wait("all but two finished", lambda: len(pending()) <= 2, 120)
+    time.sleep(30)
+    print(f"RESULT {label}: archived finished {stuck[2] not in pending()}, deleted finished {stuck[3] not in pending()}, others left {len(set(pending()) - set(stuck[2:4]))}, wrong {wrong()}", flush=True)
+    done = run("fs", "restore-all", "--apply", check=False)
+    print(f"RESULT {label}: restore-all {done.returncode}: {(done.stdout + done.stderr).strip()[-900:]}", flush=True)
+    for s in pending():
+        # The way out: write the file where it was.
+        out = by_route[s]
+        done = run("materialize", s, "--to", str(out), check=False)
+        same = out.exists() and out.read_bytes() in (gone, expected.get(now))
+        print(f"RESULT {label}: written back to its place: {done.returncode} {same} {(done.stdout + done.stderr).strip()[-300:]}", flush=True)
+        expected[out] = out.read_bytes() if out.exists() else b""
+    try:
+        wait("the rest finished", lambda: not pending(), 90)
+    except SystemExit:
+        pass
+elif paused:
     # Something else changes another from the start. That one has to stay as it is.
     right = expected[changed]
     expected[changed] = b"X" + right[1:]
