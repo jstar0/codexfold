@@ -315,13 +315,13 @@ func TestOneFileIsWrittenBackAtATime(t *testing.T) {
 // Many deletions may be waiting, one after another. Turning off goes on as long
 // as they become fewer.
 func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
-	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
-	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	oldRunner, oldPause, oldClock := runEnrollmentCommand, restorePause, deletionClock
+	t.Cleanup(func() { runEnrollmentCommand, restorePause, deletionClock = oldRunner, oldPause, oldClock })
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
-	restorePatience, restorePause = 500*time.Millisecond, 10*time.Millisecond
+	restorePause = time.Millisecond
 	home := t.TempDir()
 	store := filepath.Join(home, "fold-store")
-	var names []string
+	var names, waiting []string
 	for i := range 4 {
 		id := fmt.Sprintf("deleted-%d", i)
 		deleted := filepath.Join(store, "fs", "sessions", id)
@@ -329,14 +329,31 @@ func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
 			t.Fatal(err)
 		}
 		names = append(names, fmt.Sprintf(`"%s":{"path":"","origin":"/sessions/%s.jsonl","last":"/sessions/%s.jsonl"}`, id, id, id))
-		time.AfterFunc(time.Duration(i+1)*500*time.Millisecond, func() { _ = os.Remove(deleted) })
+		waiting = append(waiting, deleted)
 	}
 	if err := os.WriteFile(filepath.Join(store, "fs", "namespace.json"), []byte(`{"version":2,"names":{`+strings.Join(names, ",")+`},"complete":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Each look at the clock finds that most of the time is over, and that one
+	// more deletion has ended. All of them take longer than the time for one.
+	now := time.Now()
+	started := now
+	deletionClock = func() time.Time {
+		now = now.Add(restorePatience * 9 / 10)
+		if len(waiting) != 0 {
+			if err := os.Remove(waiting[0]); err != nil {
+				t.Error(err)
+			}
+			waiting = waiting[1:]
+		}
+		return now
+	}
 	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
 	if err != nil || !result.Ready {
 		t.Fatalf("%+v, %v", result, err)
+	}
+	if took := now.Sub(started); took <= 2*restorePatience {
+		t.Fatalf("it took only %s, which proves nothing", took)
 	}
 }
 

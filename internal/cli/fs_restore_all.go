@@ -78,6 +78,9 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 // while when many were written. restorePause is how long it waits between tries.
 var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
 
+// deletionClock tells how long no deletion has ended. Tests have their own.
+var deletionClock = time.Now
+
 // restoreWorkers is how many files are written back at a time. Most of the time
 // goes into waiting for the service, which handles all that wait in one round.
 // The files themselves are written one after another: see waitToWriteBack.
@@ -295,9 +298,9 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	// A file that was deleted, or folded again under a new record, goes in steps
 	// that take the service up to half a minute. Nothing else holds this up. Many
 	// may be waiting, so the time counts from the last one that went away.
-	for started, least := time.Now(), result.Hidden; apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && time.Since(started) < 2*restorePatience; first, err = ready() {
+	for started, least := deletionClock(), result.Hidden; apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && deletionClock().Sub(started) < 2*restorePatience; first, err = ready() {
 		if result.Hidden < least {
-			started, least = time.Now(), result.Hidden
+			started, least = deletionClock(), result.Hidden
 		}
 		select {
 		case <-ctx.Done():
