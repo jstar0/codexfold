@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -220,6 +221,7 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusals := map[string]int{"busy": 2, "slow": 5, "stuck": 1 << 30}
+	var mu sync.Mutex // Several files are written back at a time.
 	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
 	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
 	restorePatience, restorePause = 100*time.Millisecond, 20*time.Millisecond
@@ -227,6 +229,8 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 		if args[1] != "rollback" {
 			return nil
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if refusals[args[2]]--; refusals[args[2]] >= 0 {
 			return errors.New("busy")
 		}
@@ -238,6 +242,73 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 	}
 	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
 		t.Fatalf("restored = %v", result.Restored)
+	}
+}
+
+// The service answers all files that wait for it in one round, so a round must
+// not go by for each of them.
+func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
+	home := t.TempDir()
+	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
+	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{"one": "/sessions/one", "two": "/sessions/two", "three": "/sessions/three"}
+	if err := filesystem.PublishRouteBackfill(names, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	oldRunner := runEnrollmentCommand
+	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
+	var waiting sync.WaitGroup
+	waiting.Add(len(names))
+	runEnrollmentCommand = func(_ context.Context, args []string) error {
+		if args[1] != "rollback" {
+			return nil
+		}
+		waiting.Done()
+		together := make(chan struct{})
+		go func() { waiting.Wait(); close(together) }()
+		select {
+		case <-together:
+			return filesystem.ForgetManagedName(args[2])
+		case <-time.After(10 * time.Second):
+			return errors.New("the others did not start")
+		}
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
+	if err != nil || len(result.Restored) != len(names) || !result.Ready {
+		t.Fatalf("restore = %+v, %v", result, err)
+	}
+}
+
+// Files take their space one after another: while one is being written, a second
+// one is not checked against space that will be gone.
+func TestOneFileIsWrittenBackAtATime(t *testing.T) {
+	store := t.TempDir()
+	first, err := waitToWriteBack(t.Context(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		turn, err := waitToWriteBack(t.Context(), store)
+		second <- errors.Join(err, turn.Close())
+	}()
+	select {
+	case err := <-second:
+		t.Fatalf("a second file was written at the same time: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
 	}
 }
 
