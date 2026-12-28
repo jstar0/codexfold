@@ -75,21 +75,26 @@ func writeJSONAtomically(path string, value any) error {
 
 // enrollNativeCandidate hands one file to the daemon; tests replace it.
 var enrollNativeCandidate = func(ctx context.Context, store string, request enrollmentRequest) (enrollmentResult, error) {
-	return submitEnrollment(ctx, store, request, 0)
+	return submitEnrollment(ctx, store, request)
 }
 
+// Files are folded one after another, and each one waits for both sides to
+// look: the daemon for the request and the submitter for the answer. While
+// files are being handed over, both look this often.
+const (
+	handoverPoll  = 20 * time.Millisecond
+	handoverQuiet = time.Second
+)
+
 // submitEnrollment writes a request and waits for the daemon's verdict.
-func submitEnrollment(ctx context.Context, store string, request enrollmentRequest, poll time.Duration) (enrollmentResult, error) {
+func submitEnrollment(ctx context.Context, store string, request enrollmentRequest) (enrollmentResult, error) {
 	directory := enrollmentRequestDirectory(store)
 	requestPath := filepath.Join(directory, request.ID+".json")
 	resultPath := filepath.Join(directory, request.ID+".result.json")
 	if err := writeJSONAtomically(requestPath, request); err != nil {
 		return enrollmentResult{}, err
 	}
-	if poll <= 0 {
-		poll = 500 * time.Millisecond
-	}
-	ticker := time.NewTicker(poll)
+	ticker := time.NewTicker(handoverPoll)
 	defer ticker.Stop()
 	// A daemon picks a request up within a second. One that is still waiting
 	// after this long means no daemon is serving this store.
@@ -157,25 +162,10 @@ func untilWithdrawn(ctx context.Context, path string) (context.Context, func()) 
 // exactly once; the request file is removed after its result is written.
 func processEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesystem, home, store string) error {
 	directory := enrollmentRequestDirectory(store)
-	entries, err := os.ReadDir(directory)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	names, err := waitingEnrollmentRequests(store)
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if !entry.Type().IsRegular() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".result.json") {
-			continue
-		}
-		// .working is a request this daemon claimed before it stopped.
-		if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".working") {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -253,6 +243,26 @@ func processEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesyst
 		}
 	}
 	return nil
+}
+
+func waitingEnrollmentRequests(store string) ([]string, error) {
+	entries, err := os.ReadDir(enrollmentRequestDirectory(store))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".result.json") {
+			continue
+		}
+		// .working is a request this daemon claimed before it stopped.
+		if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".working") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // foldRequested folds an ordinary file, or folds again what was written to a
@@ -515,10 +525,10 @@ func startEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesystem
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
 		previous := ""
+		var lastRequest time.Time
 		for {
+			waiting, _ := waitingEnrollmentRequests(store)
 			err := errors.Join(processEnrollmentRequests(ctx, filesystem, home, store), processNamespaceRequests(filesystem, store))
 			ensurePackPublished(ctx, home, store)
 			if err != nil && !errors.Is(err, context.Canceled) && err.Error() != previous {
@@ -528,10 +538,18 @@ func startEnrollmentRequests(ctx context.Context, filesystem *mountfs.Filesystem
 			if err == nil {
 				previous = ""
 			}
+			// The next file of a round comes right after the answer for this one.
+			pause := time.Second
+			if len(waiting) != 0 {
+				lastRequest = time.Now()
+			}
+			if time.Since(lastRequest) < handoverQuiet {
+				pause = handoverPoll
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-time.After(pause):
 			}
 		}
 	}()

@@ -2,7 +2,7 @@
 
 [简体中文](settings.zh-CN.md) · [All documentation](README.md)
 
-By default CodexFold looks every 5 minutes and folds sessions that have been idle for an hour, archived or not. Most people never change this.
+By default CodexFold looks every 5 minutes and folds sessions that have been idle for an hour, archived or not. If more are ready than fit into one round, the next round follows after a short pause. Most people never change this.
 
 ## Change the settings
 
@@ -25,7 +25,7 @@ Change them in the App's window. On a machine without a desktop, edit `~/.codex/
 | `interval` | How often it looks for idle sessions |
 | `stable_for` | How long a session must be idle |
 | `archived_only` | `true` folds only archived sessions |
-| `batch_size` | The most sessions folded in one round; `0` is automatic |
+| `batch_size` | The most sessions folded in one round; `0` is automatic. With a number of your own, every round waits for `interval` |
 
 Include all six. If the file cannot be understood, folding stops instead of guessing.
 
