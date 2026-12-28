@@ -549,6 +549,9 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		}
 		if err == nil {
 			filesystem.mountReady.Store(true)
+			if options.Ready != nil {
+				options.Ready()
+			}
 		} else {
 			_ = host.Unmount()
 		}

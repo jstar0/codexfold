@@ -69,4 +69,4 @@ Then delete `codexfold.exe` and `codexfold-service.exe`. If you skip the first l
 
 If CodexFold turned on the setting `MountUseMountmgrFromFSD` of WinFsp, `fs namespace deactivate` puts it back, and Windows asks for permission. It stays on while somebody else on the computer uses CodexFold. If you refuse, the command prints what to run later. If nothing else needs WinFsp, uninstall it under **Settings > Apps**.
 
-On every system, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them.
+On every system, keep `~/.codex/fold-fs`. It holds only two links and takes no space, and paths that Codex saved while CodexFold was on still open through them. Keep the small file `~/.codex/.codexfold-retired-mount` as well: it tells a later installation that these links are from CodexFold.

@@ -144,13 +144,14 @@ func (u *underFire) start() {
 		}
 	}
 	u.known, u.knownRoutes, u.knownPacks, u.completed = map[string]uint64{}, map[string]string{}, map[string]string{}, map[string]vfs.SessionDeletion{}
-	if err := u.reload(); err != nil {
+	if err := u.reload(clearDeletionsFor(0)); err != nil {
 		u.t.Fatalf("%v\n%s", err, u.explain())
 	}
 }
 
-// reload does what the service does every second.
-func (u *underFire) reload() error {
+// reload does what the service does every second. Before it serves files it
+// clears no deleted session.
+func (u *underFire) reload(mayClear func(int) bool) error {
 	states, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(u.store)
 	if err != nil {
 		return err
@@ -159,7 +160,7 @@ func (u *underFire) reload() error {
 	if err != nil {
 		return err
 	}
-	deleted, err, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(u.store, u.filesystem, true, deletions, u.known, u.knownRoutes, u.knownPacks, u.completed)
+	deleted, err, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(u.store, u.filesystem, true, deletions, u.known, u.knownRoutes, u.knownPacks, u.completed, mayClear)
 	if err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func (u *underFire) background(rng *rand.Rand) error {
 			return prepareNamespaceReplacement(ctx, u.store, source, id)
 		})
 	case 3:
-		return u.reload()
+		return u.reload(clearDeletionsFor(1 + time.Duration(rng.IntN(2))*time.Hour))
 	case 4:
 		// Both refuse when a file changes meanwhile. runUnderFire checks that
 		// packing works.

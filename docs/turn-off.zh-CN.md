@@ -69,4 +69,4 @@ Remove-Item -Recurse "$HOME\.codexfold", "$HOME\.codex\fold-store", "$HOME\.code
 
 如果 WinFsp 的设置 `MountUseMountmgrFromFSD` 是 CodexFold 打开的，`fs namespace deactivate` 会把它改回原样，这时 Windows 会请你授权。这台电脑上还有别人在用 CodexFold 时，它会保持打开。你要是拒绝，命令会告诉你以后该运行什么。如果没有别的程序需要 WinFsp，在**设置 > 应用**里卸载它。
 
-每个系统都请留着 `~/.codex/fold-fs`。里面只有两个链接，不占空间；Codex 在 CodexFold 运行期间记下的路径，靠它们还能打开。
+每个系统都请留着 `~/.codex/fold-fs`。里面只有两个链接，不占空间；Codex 在 CodexFold 运行期间记下的路径，靠它们还能打开。旁边的小文件 `~/.codex/.codexfold-retired-mount` 也请留着，以后重新安装时，靠它认出这两个链接是 CodexFold 建的。

@@ -245,11 +245,6 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 		if err != nil {
 			return false, err
 		}
-		states, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
-		if err != nil {
-			return false, err
-		}
-		result.ManagedLeft = len(states) + len(issues)
 		namedLeft, result.Hidden = 0, 0
 		for id, route := range final.Routes {
 			if route != "" {
@@ -258,6 +253,13 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				result.Hidden++
 			}
 		}
+		// After the deletions: one that ends between the two looks counts as a
+		// deletion, which is waited for, and not as a state nobody takes away.
+		states, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
+		if err != nil {
+			return false, err
+		}
+		result.ManagedLeft = len(states) + len(issues)
 		// Native replacements are ordinary files already; they need no restore.
 		nativeWork = final.Cleanups + foldedNativeZstCount(ctx, store, nativeRoot)
 		if final.Moving {
@@ -268,8 +270,12 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	}
 	first, err := ready()
 	// A file that was deleted, or folded again under a new record, goes in steps
-	// that take the service up to half a minute. Nothing else holds this up.
-	for started := time.Now(); apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && time.Since(started) < 2*restorePatience; first, err = ready() {
+	// that take the service up to half a minute. Nothing else holds this up. Many
+	// may be waiting, so the time counts from the last one that went away.
+	for started, least := time.Now(), result.Hidden; apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && time.Since(started) < 2*restorePatience; first, err = ready() {
+		if result.Hidden < least {
+			started, least = time.Now(), result.Hidden
+		}
 		select {
 		case <-ctx.Done():
 			return result, ctx.Err()

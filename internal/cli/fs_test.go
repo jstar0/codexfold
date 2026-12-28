@@ -564,11 +564,21 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}); replay.Unfinished != 1 {
+	if _, _, _, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, nil); replay.Unfinished != 1 {
 		t.Fatalf("a deletion waiting for its reader was not reported unfinished: %+v", replay)
 	}
 	if errno := filesystem.Release(handle); errno != 0 {
 		t.Fatalf("release managed reader: %v", errno)
+	}
+	// A service hides a deleted session at once and clears it once it serves.
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, clearDeletionsFor(0)); cleanupErr != nil || replay != (managedDeletionReplay{Unfinished: 1, Postponed: 1}) {
+		t.Fatalf("postpone a deletion: replay=%+v %v", replay, cleanupErr)
+	}
+	if _, errno := filesystem.Getattr(route); errno != syscall.ENOENT {
+		t.Fatalf("a postponed deletion is visible: errno=%v", errno)
+	}
+	if _, err := os.Lstat(tombstone.SessionPath); err != nil {
+		t.Fatalf("a postponed deletion was cleared: %v", err)
 	}
 	if _, err := reconcileManagedSessionDeletions(store, filesystem, true, known, knownRoutes, knownPacks); err != nil {
 		t.Fatalf("reconcile released deletion: %v", err)
@@ -584,7 +594,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed); cleanupErr != nil || replay != (managedDeletionReplay{Replayed: 1}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || replay != (managedDeletionReplay{Replayed: 1, Purged: 1}) {
 		t.Fatalf("remember completed deletion: replay=%+v %v", replay, cleanupErr)
 	}
 	if completed["session"] != tombstone {
@@ -594,7 +604,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if err := os.MkdirAll(quarantine, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed); cleanupErr != nil || replay != (managedDeletionReplay{}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || replay != (managedDeletionReplay{}) {
 		t.Fatalf("a remembered complete deletion was replayed: replay=%+v %v", replay, cleanupErr)
 	}
 	if _, _, cleanupErr := reconcileManagedSessionDeletionSet(store, filesystem, true, deletions, known, knownRoutes, knownPacks); cleanupErr == nil {
@@ -602,14 +612,14 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	}
 	changed := deletions[0]
 	changed.OperationToken += "-changed"
-	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, []vfs.SessionDeletion{changed}, known, knownRoutes, knownPacks, completed); cleanupErr == nil {
+	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, []vfs.SessionDeletion{changed}, known, knownRoutes, knownPacks, completed, nil); cleanupErr == nil {
 		t.Fatal("a changed tombstone was not replayed")
 	}
 	if _, exists := completed["session"]; exists {
 		t.Fatal("a changed tombstone stayed remembered")
 	}
 	stale := map[string]vfs.SessionDeletion{"gone": tombstone}
-	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, nil, known, knownRoutes, knownPacks, stale); cleanupErr != nil || len(stale) != 0 {
+	if _, _, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, nil, known, knownRoutes, knownPacks, stale, nil); cleanupErr != nil || len(stale) != 0 {
 		t.Fatalf("a deletion whose tombstone is gone stayed remembered: %#v %v", stale, cleanupErr)
 	}
 	if err := os.Remove(quarantine); err != nil {
@@ -5416,4 +5426,73 @@ func stubNoEnrollmentSessionDeletions(t *testing.T) {
 	previous := discoverEnrollmentSessionDeletions
 	discoverEnrollmentSessionDeletions = func(string) ([]vfs.SessionDeletion, error) { return nil, nil }
 	t.Cleanup(func() { discoverEnrollmentSessionDeletions = previous })
+}
+
+// Clearing one deleted session can take seconds, and nobody can read a file
+// before the mount is there. So a service that never gets a mount clears none.
+func TestServiceClearsNoDeletionBeforeItServes(t *testing.T) {
+	home, store, nativePath := fsFixture(t, true)
+	snapshot := filepath.Join(store, "fs", "snapshots", "session", "native.jsonl")
+	content, err := os.ReadFile(nativePath)
+	if err := errors.Join(err, os.MkdirAll(filepath.Dir(snapshot), 0o700), os.WriteFile(snapshot, content, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	native, err := hashPath(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := fold.LoadManifestPath(fold.ManifestPath(store, "session"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := pack.Open(store, pack.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, err := vfs.OpenSession(t.Context(), vfs.SessionOptions{Root: store, ManifestPath: fold.ManifestPath(store, "session"), Manifest: manifest, Reader: resolver, NativeSnapshot: native})
+	if err != nil {
+		t.Fatal(errors.Join(err, resolver.Close()))
+	}
+	tombstone, err := vfs.PublishSessionDeletion(store, managed.State(), "/archived_sessions/session.jsonl")
+	if err := errors.Join(err, managed.Close(), resolver.Close()); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := NewRootCommand()
+	var log bytes.Buffer
+	root.SetOut(&log)
+	root.SetErr(&log)
+	root.SetArgs([]string{
+		"fs", "serve", "--apply", "--canonical-namespace", "--codex-home", home, "--store", store,
+		"--native-root", filepath.Join(home, "fold-native"), "--mount", filepath.Join(file, "mount"),
+	})
+	if err := root.ExecuteContext(t.Context()); err == nil {
+		t.Fatal("the service mounted below a file")
+	}
+	if _, err := os.Lstat(tombstone.SessionPath); err != nil {
+		t.Fatalf("a deleted session was cleared before anything was served: %v\n%s", err, log.String())
+	}
+	if purged, err := vfs.AdvanceSessionDeletion(store, tombstone); err != nil || !purged {
+		t.Fatalf("the deletion cannot be finished later: purged=%t %v\n%s", purged, err, log.String())
+	}
+}
+
+func TestClearingDeletionsStopsWhenItsTimeIsUsedUp(t *testing.T) {
+	if clearDeletionsFor(0)(0) {
+		t.Fatal("a pass without a share cleared a deletion")
+	}
+	used := clearDeletionsFor(time.Nanosecond)
+	time.Sleep(time.Millisecond)
+	if !used(0) {
+		t.Fatal("a pass stopped before it cleared a deletion")
+	}
+	if used(1) {
+		t.Fatal("a pass went on after its share")
+	}
+	if !clearDeletionsFor(time.Hour)(1) {
+		t.Fatal("a pass stopped before its share was used up")
+	}
 }

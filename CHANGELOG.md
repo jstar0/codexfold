@@ -10,54 +10,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - The macOS App runs on macOS 26, and can be built with Xcode 26. It needed macOS 27
   before.
-- A first window sets CodexFold up on Linux. Unpack the download, open
-  `codexfold-app`, quit Codex and click one button. The window shows how much
-  space your sessions take and what is still missing. If something goes wrong, it
-  undoes what it did. Without a desktop, `codexfold setup start --apply` does the
-  same.
-- Codex's own compression can be turned off, because the two together take up more
-  space than CodexFold alone. The first window offers it, the App has a switch, and
-  there is `codexfold codex-compression off`. Turning CodexFold off puts the
-  setting back.
-- What is written to a folded session is folded too. Until now it stayed as it
-  was for good, and a session changed further up stayed a whole ordinary file.
-  Once at least 1 MB and a sixteenth of the file is new and the session has been
-  idle for the usual time, the file is folded again.
-- The mount works on Windows 11 with WinFsp. A task in the Task Scheduler starts
-  it at sign-in and keeps it running. Folding, formats, settings and numbers are
-  those of the other systems. It is a preview: `docs/platform-status.md` lists
-  what is untested.
-- One file installs CodexFold on Windows, with WinFsp, the tray icon and the
-  window, which then turns it on. Windows asks for permission once. Opening a newer file updates it, and
-  removing it under Settings > Apps writes every session back first and takes
-  everything away. The file is not signed yet, so Windows warns about it.
 
 ### Changed
 
-- The service does almost nothing while nothing changes. With 1,000 sessions on
-  Windows it takes 0.6% of one core on average instead of about 10%. A full look
-  at every session without a visible change comes every 30 instead of 5 minutes.
-  Reading a file still checks its bytes every time.
-- Many sessions are folded much sooner with the default settings. In a test on Linux,
-  1,000 small ones took 10 minutes once the first could be folded; before, 40 were done
-  after 27 minutes. Files are handed over without waiting a second for each, and while
-  more are ready than fit into one round, the next one follows after a short pause
-  instead of 5 minutes. With a number of sessions per round of your own, every round
-  still waits.
-- After login, 3,000 folded sessions can be read after 5 to 7 seconds. Before, it
-  took 13 to 15, and 31 while originals were being removed.
-- Folding a file takes the same time however much is already folded.
-- Removing many originals after a large round of folding keeps less than one core
-  busy instead of 4 to 5, and takes a little longer.
 - On macOS, a new, renamed or deleted file makes the service look at the folder it
   is in, and no longer at every session. With 7,800 sessions that takes 0.6 instead
   of 60 milliseconds of processor time each time.
-- Before anything has been folded, the App says when folding begins instead of
-  showing that 0 KB were saved.
-- `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
-  most half of the processors, and `fs doctor` no longer rebuilds every file
-  twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for
-  600 MB of sessions) and half of the processor time, and still reads every byte.
 
 ### Fixed
 
@@ -81,6 +39,70 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On macOS, CodexFold starts again at once after it was killed while it looked into
   its own mount. Before, it could not end until macOS gave up waiting for it, and
   programs that used sessions waited too or got errors.
+
+## [0.6.0-beta.3] - 2026-12-28
+
+### Added
+
+- A first window sets CodexFold up on Linux. Unpack the download, open
+  `codexfold-app`, quit Codex and click one button. The window shows how much
+  space your sessions take and what is still missing. If something goes wrong, it
+  undoes what it did. Without a desktop, `codexfold setup start --apply` does the
+  same.
+- Codex's own compression can be turned off, because the two together take up more
+  space than CodexFold alone. On Linux and Windows the first window offers it and
+  the window has a switch. Everywhere there is `codexfold codex-compression off`.
+  Turning CodexFold off puts the setting back.
+- What is written to a folded session is folded too. Until now it stayed as it
+  was for good, and a session changed further up stayed a whole ordinary file.
+  Once at least 1 MB and a sixteenth of the file is new and the session has been
+  idle for the usual time, the file is folded again.
+- The mount works on Windows 11 with WinFsp. A task in the Task Scheduler starts
+  it at sign-in and keeps it running. Folding, formats, settings and numbers are
+  those of the other systems. It is a preview: `docs/platform-status.md` lists
+  what is untested.
+- One file installs CodexFold on Windows, with WinFsp, the tray icon and the
+  window, which then turns it on. Windows asks for permission once. Opening a newer
+  file updates it, and removing it under Settings > Apps writes every session back
+  first and takes everything away. The file is not signed yet, so Windows warns
+  about it.
+
+### Changed
+
+- The service does almost nothing while nothing changes. With 1,000 sessions on
+  Windows it takes 0.6% of one core on average instead of about 10%. A full look
+  at every session without a visible change comes every 30 instead of 5 minutes.
+  Reading a file still checks its bytes every time. On Linux the average with 1,000
+  sessions is 0.3 to 0.4% instead of 0.8 to 1%.
+- Many sessions are folded much sooner with the default settings. In a test on Linux,
+  1,000 small ones took 10 minutes once the first could be folded; before, 40 were done
+  after 27 minutes. Files are handed over without waiting a second for each, and while
+  more are ready than fit into one round, the next one follows after a short pause
+  instead of 5 minutes. With a number of sessions per round of your own, every round
+  still waits.
+- Sessions can be read sooner after login. On Windows it takes 5 to 7 seconds with
+  3,000 folded sessions. Before, it took 13 to 15, and 31 while originals were
+  being removed. On Linux with 1,000 it takes 0.7 instead of 1.8 seconds when
+  nothing is in memory yet.
+- Folding a file takes the same time however much is already folded. While it
+  folds, the service on Linux uses 26 instead of 49% of one core on average.
+- Removing many originals after a large round of folding keeps less than one core
+  busy instead of 4 to 5, and takes a little longer.
+- Before anything has been folded, the window on Linux and Windows says when folding
+  begins instead of showing that 0 KB were saved.
+- `fs doctor`, `doctor` and `pack doctor` check several files at a time, on at
+  most half of the processors, and `fs doctor` no longer rebuilds every file
+  twice. It takes about a quarter of the time (1.7 instead of 6.2 seconds for
+  600 MB of sessions) and half of the processor time, and still reads every byte.
+
+### Fixed
+
+- Files can be read soon after a restart, however many folded sessions were
+  deleted before. The service cleared every deleted session before it served
+  anything: on Windows 30 of them kept all files away for 80 seconds, now for 3.
+  They are hidden at once and cleared little by little afterwards.
+- Turning off waits as long as deleted sessions become fewer, instead of giving
+  up after a minute when many are waiting.
 - A crash at one moment of folding a file for the first time no longer stops all
   folding and restoring until somebody removes what was left of it.
 - `fs restore-all` goes on while files still come back, instead of giving up when
@@ -142,6 +164,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Turning CodexFold off works again after it was killed at the very moment the last
   changes of a replaced file were saved. Such a file also no longer keeps the other
   replaced files from being cleared away.
+- `fs rollback --to` refuses a place inside `fold-store`. A file written there would
+  have been deleted together with the store.
 - One session that cannot be written back, for example because its folder holds
   something CodexFold does not know, no longer keeps the others from being written
   back. It is named, and everything it has stays as it is.
@@ -904,7 +928,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...HEAD
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.3...HEAD
+[0.6.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...v0.6.0-beta.2
 [0.6.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.5.0-beta.1...v0.6.0-beta.1
 [0.5.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.4.0-beta.4...v0.5.0-beta.1
