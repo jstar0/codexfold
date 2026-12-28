@@ -8,7 +8,7 @@ from pathlib import Path
 
 windows = os.name == "nt"
 exe = ".exe" if windows else ""
-tested, label, count = Path(sys.argv[1]).resolve(), sys.argv[2], int(sys.argv[3])
+tested, label, count = Path(sys.argv[1]).resolve().parent, sys.argv[2], int(sys.argv[3])
 top = Path(tempfile.mkdtemp())
 home, used = top / "codex", top / "used"
 os.environ["CODEX_HOME"] = str(home)
@@ -159,7 +159,7 @@ swap(main)
 (store / "wait").unlink()
 time.sleep(40)
 left = pending()
-print(f"RESULT {label}: main left {len(left)} stuck, said so {said('acknowledged retirement managed checkpoint changed')} times, wrong {wrong()}", flush=True)
+print(f"RESULT {label}: main before the fix left {len(left)} stuck, said so {said('acknowledged retirement managed checkpoint changed')} times, wrong {wrong()}", flush=True)
 # Codex goes on with one file and something else changes another from the start.
 grown, changed = by_route[stuck[0]], by_route[stuck[1]]
 with open(grown, "ab") as f:
