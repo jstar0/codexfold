@@ -184,7 +184,10 @@ while time.time() < end and any(w.is_alive() for w in writers):
     if calm or not victim or time.time() > end:
         continue
     killed[0] = begin = time.time()
-    subprocess.run(["taskkill", "/F", "/PID", str(victim)], capture_output=True)
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/PID", str(victim)], capture_output=True)
+    else:
+        os.kill(victim, 9)
     time.sleep(0.5)
     while not serving() and time.time() - begin < 400:
         time.sleep(0.1)
