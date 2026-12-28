@@ -110,18 +110,33 @@ for n in range(count):
     path.parent.mkdir(parents=True, exist_ok=True)
     expected[path] = "".join(json.dumps({"n": n, "line": i, "text": f"{rng.getrandbits(400):x} the same words again"}) + "\n" for i in range(rng.randint(20, 300))).encode()
     path.write_bytes(expected[path])
-wait("everything folded", lambda: sessions.exists() and sum((d / "state.json").exists() for d in sessions.iterdir()) >= count, 600)
-chosen = [d.name for d in sessions.iterdir() if (d / "state.json").is_file() and state(d)["native_snapshot"].get("path")][:12]
-children = [subprocess.Popen([str(used / f"codexfold{exe}"), "fs", "rollback", s, "--canonical-namespace", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for s in chosen]
-dropped = []
-end = time.time() + 120
-while time.time() < end and any(c.poll() is None for c in children):
-    for s in chosen:
-        if s not in dropped and (sessions / s / "retire.ack.json").exists() and not run("fs", "retire-native", s, "--apply", check=False).returncode:
-            dropped.append(s)
+children, tries, answers, dropped = {}, {}, {}, []
+end = time.time() + 180
+while time.time() < end and len(dropped) < 8:
+    for d in sessions.glob("file-*") if sessions.exists() else ():
+        s = d.name
+        try:
+            has_original = bool(state(d)["native_snapshot"].get("path"))
+        except (OSError, ValueError):
+            continue
+        if s in dropped or not has_original:
+            continue
+        if (d / "retire.ack.json").exists():
+            done = run("fs", "retire-native", s, "--apply", check=False)
+            if done.returncode == 0:
+                dropped.append(s)
+            else:
+                answers[(done.stdout + done.stderr).strip()[-200:]] = s
+        elif not (d / "retire.request.json").exists() and (s not in children or children[s].poll() is not None) and tries.get(s, 0) < 20 and sum(c.poll() is None for c in children.values()) < 12:
+            tries[s] = tries.get(s, 0) + 1
+            if s in children:
+                answers[children[s].stderr.read().strip()[-200:]] = s
+            children[s] = subprocess.Popen([str(used / f"codexfold{exe}"), "fs", "rollback", s, "--canonical-namespace", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
     time.sleep(0.05)
-for c in children:
+for c in children.values():
     c.wait()
+print("answers:", *answers, sep="\n  ", flush=True)
+chosen = list(children)
 left = pending()
 print(f"RESULT {label}: {len(chosen)} chosen, originals of {len(dropped)} dropped after the service agreed, {len(left)} not finished, wrong {wrong()}", flush=True)
 by_route = {}
