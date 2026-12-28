@@ -109,6 +109,9 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		err := nameMount(options.MountPoint, done)
 		if err == nil {
 			filesystem.ready.Store(true)
+			if options.Ready != nil {
+				options.Ready()
+			}
 		} else {
 			close(failed)
 		}

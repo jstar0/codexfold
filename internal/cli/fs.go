@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/cdc"
@@ -841,6 +842,16 @@ func newFSServeCommand() *cobra.Command {
 			recoveryRequested := make(chan struct{}, 1)
 			reloadGate := newManagedReloadGate(managedReloadSafetyInterval)
 			completedDeletions := map[string]vfs.SessionDeletion{}
+			// Clearing one deleted session can take seconds, and nothing can be
+			// read before the mount is there: until then they are only hidden.
+			var serving atomic.Bool
+			startClearing := func() {
+				serving.Store(true)
+				select {
+				case recoveryRequested <- struct{}{}:
+				default:
+				}
+			}
 			lastStateIssueSignature := ""
 			lastReloadError := ""
 			lastDeletionCleanupError := ""
@@ -1020,7 +1031,11 @@ func newFSServeCommand() *cobra.Command {
 					mergeManagedSessionRegistryGenerations(expectedManaged, registry)
 					registryMissing = false
 				}
-				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions)
+				clearingShare := time.Duration(0)
+				if serving.Load() {
+					clearingShare = deletionClearingShare
+				}
+				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearDeletionsFor(clearingShare))
 				if err != nil {
 					observation.Fatal = err
 					return observation
@@ -1028,6 +1043,12 @@ func newFSServeCommand() *cobra.Command {
 				observation.CleanupError = cleanupErr
 				// A deletion waiting for a reader is retried on the next pass.
 				observation.Pending = deletionReplay.Unfinished != 0
+				if deletionReplay.Postponed != 0 && clearingShare != 0 {
+					select {
+					case recoveryRequested <- struct{}{}:
+					default:
+					}
+				}
 				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
 				for sessionID := range deleted {
 					delete(expectedManaged, sessionID)
@@ -1508,11 +1529,17 @@ func newFSServeCommand() *cobra.Command {
 					Recorder:            operationRecorder,
 					StallDiagnosticPath: filepath.Join(store, "service", "logs", "blocked-io.txt"),
 					Activity:            activityCounter,
-					OnReady:             startEnrollment,
+					OnReady: func() {
+						startEnrollment()
+						startClearing()
+					},
 				})
 			} else {
 				startEnrollment()
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: service.NotifyReady})
+				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
+					startClearing()
+					service.NotifyReady()
+				}})
 			}
 			cancel()
 			<-managedHeartbeatDone
@@ -1680,7 +1707,7 @@ func reconcileManagedSessionDeletionSet(
 	knownRoutes map[string]string,
 	knownPacks map[string]string,
 ) (map[string]struct{}, error, error) {
-	deleted, detachErr, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, nil)
+	deleted, detachErr, cleanupErr, _ := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, nil, nil)
 	return deleted, detachErr, cleanupErr
 }
 
@@ -1691,7 +1718,10 @@ func reconcileManagedSessionDeletionSet(
 // session IDs to the tombstones seen purged and is updated in place; nil
 // replays every deletion. replay counts the deletions that were replayed,
 // which are the only ones that can have moved session state, and those that
-// are not purged yet, which a later pass must replay again.
+// are not purged yet, which a later pass must replay again. mayClear is asked
+// before each replay, with how many were purged so far; when it says no, the
+// deletion stays hidden and unfinished, as one does that waits for a reader.
+// nil never says no.
 func reconcileManagedSessionDeletionSetRemembering(
 	store string,
 	filesystem *mountfs.Filesystem,
@@ -1701,6 +1731,7 @@ func reconcileManagedSessionDeletionSetRemembering(
 	knownRoutes map[string]string,
 	knownPacks map[string]string,
 	completed map[string]vfs.SessionDeletion,
+	mayClear func(purged int) bool,
 ) (deleted map[string]struct{}, detachErr error, cleanupErr error, replay managedDeletionReplay) {
 	deleted = deletedSessionIDs(deletions)
 	for sessionID := range completed {
@@ -1726,10 +1757,17 @@ func reconcileManagedSessionDeletionSetRemembering(
 			continue
 		}
 		delete(completed, deletion.SessionID)
+		if mayClear != nil && !mayClear(replay.Purged) {
+			replay.Unfinished++
+			replay.Postponed++
+			continue
+		}
 		replay.Replayed++
 		purged, err := vfs.AdvanceSessionDeletion(store, deletion)
 		if !purged || err != nil {
 			replay.Unfinished++
+		} else {
+			replay.Purged++
 		}
 		if err != nil && !errors.Is(err, vfs.ErrSessionDeletionBusy) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err))
@@ -1747,9 +1785,25 @@ func reconcileManagedSessionDeletionSetRemembering(
 	return deleted, errors.Join(detachErrors...), errors.Join(cleanupErrors...), replay
 }
 
+// deletionClearingShare is how long one pass clears deleted sessions. Opening a
+// session that is not loaded yet waits for the pass.
+const deletionClearingShare = 500 * time.Millisecond
+
+// clearDeletionsFor allows replays until the time is used up, and at least
+// until one session is cleared: one that cannot be cleared must not keep the
+// others waiting. Without a share it allows none.
+func clearDeletionsFor(share time.Duration) func(purged int) bool {
+	started := time.Now()
+	return func(purged int) bool {
+		return share > 0 && (purged == 0 || time.Since(started) < share)
+	}
+}
+
 type managedDeletionReplay struct {
 	Replayed   int
+	Purged     int
 	Unfinished int
+	Postponed  int
 }
 
 func reportManagedDeletionCleanup(writer io.Writer, err error, previous *string) {
