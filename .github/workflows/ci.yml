@@ -9,7 +9,7 @@ jobs:
   recover:
     name: ${{ matrix.job.os }} ${{ matrix.job.ref }} ${{ matrix.job.args }} delete ${{ matrix.job.delete }}
     runs-on: ${{ matrix.job.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -42,4 +42,4 @@ jobs:
           go build -o "$GITHUB_WORKSPACE/got/codexfold$x" ./cmd/codexfold
           [ -z "$x" ] || go build -ldflags=-H=windowsgui -o "$GITHUB_WORKSPACE/got/codexfold-service.exe" ./cmd/codexfold-service
           cd "$GITHUB_WORKSPACE"
-          python -u bench/recover.py got/codexfold$x ${{ matrix.job.ref }} ${{ matrix.job.args }}
+          python -u bench/${{ matrix.job.script }}.py got/codexfold$x ${{ matrix.job.ref }} ${{ matrix.job.args }}
