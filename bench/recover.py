@@ -65,10 +65,15 @@ def originals():
 
 
 def pid():
-    try:
-        return int(json.loads(run("fs", "service", "status", "--json", check=False)).get("daemon_pid") or 0)
-    except ValueError:
-        return 0
+    """The service, never 0: signal 9 to process 0 ends everything that runs here."""
+    if windows:
+        found = json.loads(run("fs", "service", "status", "--json", check=False)).get("daemon_pid")
+    else:
+        found = subprocess.run(["systemctl", "--user", "show", "-P", "MainPID", "com.codexfold.fs.service"], text=True, capture_output=True).stdout.strip()
+    if not int(found or 0):
+        logs(100)
+        sys.exit(f"RESULT {label}: the service does not run")
+    return int(found)
 
 
 def readable(path):
