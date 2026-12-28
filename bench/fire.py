@@ -180,7 +180,10 @@ while time.time() < end and any(w.is_alive() for w in writers):
     # Longer than 10 seconds, or the next start waits longer on purpose.
     time.sleep(11 + rng.random() * 25)
     most = max(most, folded())
-    victim = int(json.loads(run("fs", "service", "status", "--json", check=False).stdout or "{}").get("daemon_pid") or 0)
+    if os.name == "nt":
+        victim = int(json.loads(run("fs", "service", "status", "--json", check=False).stdout or "{}").get("daemon_pid") or 0)
+    else:
+        victim = int(subprocess.run(["systemctl", "--user", "show", "-p", "MainPID", "--value", "com.codexfold.fs.service"], text=True, capture_output=True).stdout.strip() or 0)
     if calm or not victim or time.time() > end:
         continue
     killed[0] = begin = time.time()
@@ -218,6 +221,9 @@ for l in text.splitlines():
             short = short[:held.start()]
         for found in re.findall(r"DIAG\[(.*?)\]", short):
             diagnoses[found[:400]] += 1
+        still = re.search(r"STILL .*?(?= DIAG|$)", short)
+        if still:
+            print(f"MESSAGE STILL WRONG {l[:3000]}", flush=True)
         short = re.sub(r" DIAG\[.*", "", short)
         short = re.sub(r"[A-Za-z]:\\[^\s:\"]*|/[^\s:\"]+/[^\s:\"]*", "PATH", short)
         short = re.sub(r"file-\w+|\b[0-9a-f]{16,}\b", "ID", short)
