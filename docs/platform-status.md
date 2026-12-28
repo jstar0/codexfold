@@ -26,7 +26,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Killing the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet reports an error until there is room, then it is complete |
 | Stopping the service, copying `~/.codex` and putting it back | Files unchanged |
 | Turning off and removing | Every file is an ordinary file again, unchanged |
-| A first setup with the default settings and 103 small files | The first files were folded after 65 minutes, because CodexFold itself has to see a file unchanged for an hour. The others followed ten at a time every five minutes, and all were folded after 117 minutes. Files unchanged |
+| A first setup with the default settings and 103 small files | The first files were folded after 65 minutes, because CodexFold itself has to see a file unchanged for an hour. All were folded one and a half minutes later. Files unchanged |
 
 **The first setup, by hand on December 27, 2026**: an early build of v0.6.0-beta.3, in the same kind of virtual machine, with generated files. The window was clicked through from the download to the finished setup in English, Simplified and Traditional Chinese, in light and dark, with large text, and with and without a tray.
 
@@ -38,7 +38,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | The service cannot start, a file is in the way, or the disk is full | Nothing is left behind, files unchanged |
 | Turning off afterwards | Ordinary folders, and Codex's settings are as before |
 
-**Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 545 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
+**Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 536 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
