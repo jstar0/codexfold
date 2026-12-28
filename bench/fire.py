@@ -205,15 +205,21 @@ print(f"RESULT {name}: failed checksums {text.count('CRC check failed')}, failed
 for l in text.splitlines():
     if "CRC check failed" in l or "verification failed" in l: print("  ", l[:700], flush=True)
 # Each different message once: names, paths and numbers left out.
-seen, sample = collections.Counter(), {}
+seen, sample, holders = collections.Counter(), {}, collections.Counter()
 for l in text.splitlines():
     if "failed" in l or "error" in l.lower():
         short = re.sub(r"^\d{4}[-/]\S+( [\d:.]+)?\s*", "", l)
+        held = re.search(r"HELDBY pid \d+ since (\S+) (.*?) NOW (\S+)", short)
+        if held:
+            holders[held[2][:300]] += 1
+            short = short[:held.start()]
         short = re.sub(r"[A-Za-z]:\\[^\s:\"]*|/[^\s:\"]+/[^\s:\"]*", "PATH", short)
         short = re.sub(r"file-\w+|\b[0-9a-f]{16,}\b", "ID", short)
         short = re.sub(r"\d+", "N", short)
         seen[short[:400]] += 1
         sample.setdefault(short[:400], l[:900])
+for who, times in holders.most_common(12):
+    print(f"MESSAGE holder {times} x {who}", flush=True)
 for short, times in seen.most_common(40):
     print(f"MESSAGE {times:5} x {short}\n        first: {sample[short]}", flush=True)
 began = time.time()
