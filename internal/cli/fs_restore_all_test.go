@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -237,6 +238,34 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 	}
 	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
 		t.Fatalf("restored = %v", result.Restored)
+	}
+}
+
+// Many deletions may be waiting, one after another. Turning off goes on as long
+// as they become fewer.
+func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
+	restorePatience, restorePause = 500*time.Millisecond, 10*time.Millisecond
+	home := t.TempDir()
+	store := filepath.Join(home, "fold-store")
+	var names []string
+	for i := range 4 {
+		id := fmt.Sprintf("deleted-%d", i)
+		deleted := filepath.Join(store, "fs", "sessions", id)
+		if err := os.MkdirAll(deleted, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, fmt.Sprintf(`"%s":{"path":"","origin":"/sessions/%s.jsonl","last":"/sessions/%s.jsonl"}`, id, id, id))
+		time.AfterFunc(time.Duration(i+1)*500*time.Millisecond, func() { _ = os.Remove(deleted) })
+	}
+	if err := os.WriteFile(filepath.Join(store, "fs", "namespace.json"), []byte(`{"version":2,"names":{`+strings.Join(names, ",")+`},"complete":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
+	if err != nil || !result.Ready {
+		t.Fatalf("%+v, %v", result, err)
 	}
 }
 

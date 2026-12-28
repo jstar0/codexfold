@@ -63,6 +63,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- Files can be read soon after a restart, however many folded sessions were
+  deleted before. The service cleared every deleted session before it served
+  anything: on Windows 30 of them kept all files away for 80 seconds, now for 3.
+  They are hidden at once and cleared little by little afterwards.
+- Turning off waits as long as deleted sessions become fewer, instead of giving
+  up after a minute when many are waiting.
 - A crash at one moment of folding a file for the first time no longer stops all
   folding and restoring until somebody removes what was left of it.
 - `fs restore-all` goes on while files still come back, instead of giving up when
