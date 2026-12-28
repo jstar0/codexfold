@@ -167,6 +167,12 @@ def fold(label, binary, count, limit, arguments=quick):
     print(f"RESULT fold {label}: files folded after " + " ".join(f"{p}%={s:.0f}s" for p, s in reached.items()))
     print(f"RESULT fold {label}: originals gone after {first and round(first)} s, left {home.originals()}, loose objects {home.loose()}, memory {memory_mb()} MB")
     print(f"RESULT fold {label}: core while folding {text(busy(folding))}; while cleaning {text(busy(cleaning))}", flush=True)
+    lines = [l for log in sorted((home.store / "service/logs").glob("*.log")) for l in log.read_text(errors="replace").splitlines()]
+    said = [l for l in lines if "reload deferred" in l]
+    kinds = {}
+    for l in said:
+        kinds[l.split("mounted: ")[-1][-120:]] = kinds.get(l.split("mounted: ")[-1][-120:], 0) + 1
+    print(f"RESULT fold {label}: reload deferred {len(said)} times, recovered {sum('reload recovered' in l for l in lines)} times, {kinds}; last {[l for l in lines if 'managed session reload' in l][-1:]}", flush=True)
     home.compare()
     home.remove()
 
