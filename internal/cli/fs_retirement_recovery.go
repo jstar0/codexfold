@@ -914,9 +914,11 @@ func refusedRetirements(home, store, mount, nativeRoot string) (map[string]strin
 		var reason *retirementRefused
 		if errors.As(err, &reason) {
 			refused[transaction.SessionID] = reason.Error()
-			if out := wayOut(home, transaction); reason.gone && out != "" {
-				refused[transaction.SessionID] += "\n  " + out
+			out := wayOut(home, transaction)
+			if !reason.gone || out == "" {
+				out = "The store still holds what this session recorded, and nothing was deleted. Please open an issue, so that we can solve it with you: https://github.com/jstar0/codexfold/issues"
 			}
+			refused[transaction.SessionID] += "\n  " + out
 		} else {
 			waiting++
 		}

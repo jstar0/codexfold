@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
@@ -20,6 +21,7 @@ import (
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
 )
@@ -52,10 +54,12 @@ type FSRestoreAllResult struct {
 	// They do not hold up deactivating, but deleting the store would lose them.
 	StoredOnly []string `json:"only_in_store,omitempty"`
 	Ready      bool     `json:"ready_to_deactivate"`
+
+	failedFiles []string // What failed, for a person: the file and the reason.
 }
 
-// hurryWhileRestoring wakes the service for each file that is written back. The
-// files go one by one, and each would wait up to ten seconds to be noticed.
+// hurryWhileRestoring wakes the service while files are written back. A file is
+// done only when the service has noticed it, which would take up to ten seconds.
 func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.Filesystem, wake chan<- struct{}) {
 	pause := time.Second
 	for {
@@ -80,6 +84,14 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 // back, after at least three tries. The background work may hold a file for a
 // while when many were written. restorePause is how long it waits between tries.
 var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
+
+// deletionClock tells how long no deletion has ended. Tests have their own.
+var deletionClock = time.Now
+
+// restoreWorkers is how many files are written back at a time. Most of the time
+// goes into waiting for the service, which handles all that wait in one round.
+// The files themselves are written one after another: see waitToWriteBack.
+const restoreWorkers = 8
 
 func newFSRestoreAllCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
@@ -117,6 +129,9 @@ func newFSRestoreAllCommand() *cobra.Command {
 			}
 			_, printErr := fmt.Fprintf(command.OutOrStdout(), "dry_run=%t named=%d restored=%d failed=%d hidden=%d unresolved=%d managed_left=%d only_in_store=%d ready_to_deactivate=%t\n",
 				result.DryRun, len(result.Named), len(result.Restored), len(result.Failed), result.Hidden, len(result.Unresolved), result.ManagedLeft, len(result.StoredOnly), result.Ready)
+			if len(result.failedFiles) != 0 && printErr == nil {
+				_, printErr = fmt.Fprintf(command.OutOrStdout(), "These files were not turned back. CodexFold still serves them, and nothing was lost:\n%s\n", strings.Join(result.failedFiles, "\n"))
+			}
 			if len(result.StoredOnly) != 0 && printErr == nil {
 				_, printErr = fmt.Fprintf(command.OutOrStdout(), "These sessions were folded by hand and have no ordinary file. Before you delete %s, put back each one you want to keep with `codexfold materialize <session-id>`:\n%s\n",
 					store, strings.Join(result.StoredOnly, "\n"))
@@ -175,6 +190,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			return result, err
 		}
 		failed := make(map[string]string)
+		var routes map[string]string
 		done := make(map[string]bool)
 		progress, tries := time.Now(), 0
 		restored := func(id string) {
@@ -194,6 +210,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			if err != nil {
 				return result, err
 			}
+			routes = current.Routes
 			for id := range failed {
 				if _, named := current.Routes[id]; !named {
 					// The service finished what the command had given up on.
@@ -217,27 +234,47 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				}
 			}
 			tries++
-			for _, id := range pending {
-				if err := ctx.Err(); err != nil {
-					return result, err
-				}
-				err := runEnrollmentCommand(ctx, []string{
-					"fs", "rollback", id, "--canonical-namespace", "--apply",
-					"--codex-home", home, "--store", store, "--mount", mount, "--native-root", nativeRoot,
+			next := make(chan string)
+			var mu sync.Mutex
+			var workers sync.WaitGroup
+			for range min(restoreWorkers, len(pending)) {
+				workers.Go(func() {
+					for id := range next {
+						err := runEnrollmentCommand(ctx, []string{
+							"fs", "rollback", id, "--canonical-namespace", "--apply",
+							"--codex-home", home, "--store", store, "--mount", mount, "--native-root", nativeRoot,
+						})
+						mu.Lock()
+						if err != nil {
+							failed[id] = err.Error()
+						} else {
+							restored(id)
+						}
+						mu.Unlock()
+					}
 				})
-				if err != nil {
-					failed[id] = err.Error()
-					continue
+			}
+			for _, id := range pending {
+				if ctx.Err() != nil {
+					break
 				}
-				restored(id)
+				next <- id
+			}
+			close(next)
+			workers.Wait()
+			if err := ctx.Err(); err != nil {
+				return result, err
 			}
 		}
 		for id, reason := range failed {
 			result.Failed = append(result.Failed, fmt.Sprintf("%s: %s", id, reason))
+			result.failedFiles = append(result.failedFiles, fmt.Sprintf("%s: %s", homeRolloutPath(home, routes[id]), plainReason(reason)))
 		}
 		sort.Strings(result.Failed)
+		sort.Strings(result.failedFiles)
 		if err := runEnrollmentCommand(ctx, []string{"fs", "native-zst", "restore", "--all", "--apply", "--codex-home", home, "--store", store, "--native-root", nativeRoot}); err != nil {
 			result.Failed = append(result.Failed, fmt.Sprintf("native .zst restore: %v", err))
+			result.failedFiles = append(result.failedFiles, "files that Codex had compressed: "+plainReason(err.Error()))
 		}
 	}
 	// Readiness is decided from the store as it is now, twice a moment apart:
@@ -283,9 +320,9 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	// A file that was deleted, or folded again under a new record, goes in steps
 	// that take the service up to half a minute. Nothing else holds this up. Many
 	// may be waiting, so the time counts from the last one that went away.
-	for started, least := time.Now(), result.Hidden+finishing; apply && err == nil && result.Hidden+finishing != 0 && namedLeft == 0 && len(result.Failed) == 0 && time.Since(started) < 2*restorePatience; first, err = ready() {
+	for started, least := deletionClock(), result.Hidden+finishing; apply && err == nil && result.Hidden+finishing != 0 && namedLeft == 0 && len(result.Failed) == 0 && deletionClock().Sub(started) < 2*restorePatience; first, err = ready() {
 		if result.Hidden+finishing < least {
-			started, least = time.Now(), result.Hidden+finishing
+			started, least = deletionClock(), result.Hidden+finishing
 		}
 		select {
 		case <-ctx.Done():
@@ -320,6 +357,17 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 		return result, fmt.Errorf("not ready to deactivate: %d managed state(s), %d named file(s), %d deletion(s) and %d native step(s) left; keep `fs serve` running and retry", result.ManagedLeft, namedLeft, result.Hidden, nativeWork)
 	}
 	return result, nil
+}
+
+// plainReason leaves out the command that failed, and says what a full disk means.
+func plainReason(reason string) string {
+	if strings.Contains(reason, string(storage.RejectionFreeSpaceReserve)) {
+		return "there is not enough room on the disk beyond the space that CodexFold always leaves free"
+	}
+	if _, cause, found := strings.Cut(reason, ": error: "); found {
+		return cause
+	}
+	return reason
 }
 
 // storedOnly finds the sessions folded by hand, which the service never knew,

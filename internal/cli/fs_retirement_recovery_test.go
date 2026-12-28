@@ -649,6 +649,17 @@ func TestRestoreAllNamesWhatItCannotFinish(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), fixture.sessionID+": ") || !strings.Contains(err.Error(), "no longer there") || result.Ready || len(result.Refused) != 1 {
 		t.Fatalf("%+v, %v", result, err)
 	}
+	// Nothing was thrown away, and there is somewhere to turn. The same goes for a changed file.
+	if !strings.Contains(err.Error(), "nothing was deleted. Please open an issue") {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.targetPath, append([]byte("X"), data[1:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err == nil || !strings.Contains(err.Error(), "no longer begins with") || !strings.Contains(err.Error(), "nothing was deleted. Please open an issue") || len(result.Refused) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
 	// Once the file is back, it waits for the service to finish.
 	if err := os.WriteFile(fixture.targetPath, data, 0o600); err != nil {
 		t.Fatal(err)
