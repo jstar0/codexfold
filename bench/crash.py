@@ -126,6 +126,12 @@ class Mac(Crash):
         logs = self.home.store / "service/logs"; logs.mkdir(parents=True, exist_ok=True)
         spent = lambda: sum(float(x) * 60 ** n for n, x in enumerate(reversed(subprocess.run(["ps", "-o", "time=", "-p", str(self.service.pid)], capture_output=True, text=True).stdout.strip().split(":"))))
         generations("when the writing ends", self.home.store)
+        still = lambda: sum((self.home.store / "fs/sessions" / p.stem).is_dir() for p in (self.home.store / "fs/deletions").glob("*.json"))
+        def clearing():
+            began, first = time.time(), still()
+            while still() and time.time() - began < 550: time.sleep(0.5)
+            print(f"RESULT clearing: {first} deleted sessions waited when the writing ended, all cleared {time.time() - began:.1f} s later, {still()} left", flush=True)
+        threading.Thread(target=clearing, daemon=True).start()
         before, shares = spent(), []
         for n in range(36):
             if n == 30: self.service.send_signal(signal.SIGUSR2)
