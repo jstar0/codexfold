@@ -38,7 +38,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | The service cannot start, a file is in the way, or the disk is full | Nothing is left behind, files unchanged |
 | Turning off afterwards | Ordinary folders, and Codex's settings are as before |
 
-**Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 536 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
+**Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 561 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
@@ -58,7 +58,8 @@ Every platform is still a preview. This page says what has been tested on each s
 |---|---|
 | Installing, folding, appending, overwriting, truncating, killing the service and turning off, with the real Codex CLI | Works, files unchanged |
 | Installing while the WinFsp setting is off, allowing it when Windows asks, and turning off | The setting is on in between and is put back, files unchanged |
-| The setup of v0.6.0-beta.3, as built for the release, on December 28: installing and turning on in the window, folding, appending, overwriting, truncating, a full disk, and removing | Works, files unchanged, nothing is left |
+| The setup of v0.6.0-beta.3 on December 28, built before the last two changes: installing and turning on in the window, folding, appending, overwriting, truncating, a full disk, and removing | Works, files unchanged, nothing is left |
+| Updating that setup to one built before the last change, with folded files, killing the service, and removing | Works, files unchanged, nothing is left |
 | Killing the service 6 times in a few minutes, while all files are read without a break and new ones are folded | It comes back by itself every time, files unchanged. Each time in a row it waits longer before it starts again, up to a minute |
 | Updating a setup from before the last changes to the start of the service, with folded files | Works, files unchanged |
 | The setup: installing, folding, writing, killing the service, updating and removing, with WinFsp there before | Works, files unchanged. Nothing is left except `fold-fs`, which holds two links, and WinFsp and Codex's settings are as before |
@@ -71,7 +72,8 @@ Every platform is still a preview. This page says what has been tested on each s
 | Installing again right after removing, 4 times | The installation waits until the removal is done, files unchanged |
 | Archiving, unarchiving, forking, renaming, continuing and deleting folded sessions through the app server of Codex, which the desktop app and editor extensions use | Works as with an ordinary file |
 | Continuing sessions that Codex had compressed itself, before and after CodexFold was turned on | Works, everything from before is unchanged |
-| Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 206 times at random moments, 9 hours in five runs, the last hour with the build for v0.6.0-beta.3 | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last two runs |
+| Writing, reading, renaming and deleting at random without a break, while the service is killed or stopped 206 times at random moments, 9 hours in five runs, the last hour with v0.6.0-beta.3 as built before its last two changes | Every file is the same as its copy. Two kills left something behind that later kept CodexFold from being turned off; both were fixed before the last two runs |
+| Killing the service while many deleted sessions wait to be cleared | Before the last change, files stayed away for more than 4 minutes at worst. Now they can be read again after 2.7 to 8.7 seconds with 30 waiting, files unchanged, and no deleted one comes back |
 | Killing the program that keeps the mount running | The mount comes back by itself, within a minute |
 | Killing the service while it reads its own mount, 36 times | The mount is gone each time |
 | Updating with `fs service update-binary` and with `fs service install --binary-source` | Works, both programs are replaced, files unchanged |
@@ -93,6 +95,8 @@ Opening a folded session and reading its first 4 KB took about 0.5 ms, against 0
 | 3,000 | 4.7 to 5.4 s, 7 s next to another test | 2.5% median, 5.9% on average | 80 to 113 MB |
 
 Idle means the default settings and 40 minutes in which nothing changed, while another test ran on the computer. The average leaves out one check that runs only once, 15 minutes after each start, and takes about 15 seconds of processor time with 1,000 sessions. With it, the first 40 minutes average 1.3%. The numbers for 3,000 sessions include it. After 1,500 sessions had been folded in one go, removing the originals took 6 to 7 minutes at about 80% of one core.
+
+**Killed again and again on December 28, 2026**: the final code of v0.6.0-beta.3 on GitHub's machines with Windows Server, three runs of 25 minutes and one of 3. While programs wrote, overwrote, replaced and deleted generated files, and CodexFold folded them, the service was killed 168 times. Files could be read again after 5.1 seconds at most, every confirmed write was there, no program hung, and turning off at the end left every file complete.
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
