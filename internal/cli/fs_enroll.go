@@ -132,10 +132,10 @@ func collectOldGenerations(ctx context.Context, store string) (storage.StorageGC
 var enrollmentStorageHealthProbe = func(ctx context.Context, store string) error {
 	if isBackgroundWork(ctx) && packPublished(store) {
 		if err := runEnrollmentCommand(ctx, []string{"pack", "doctor", "--new-only", "--store", store}); err != nil {
-			return err
+			return diagnose(ctx, store, err)
 		}
 	}
-	return requireEnrollmentStorageHealth(ctx, store)
+	return diagnose(ctx, store, requireEnrollmentStorageHealth(ctx, store))
 }
 
 func newFSEnrollCommand() *cobra.Command {
@@ -353,6 +353,7 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 			}
 			continue
 		}
+		madeBy.Store(id, "enrollment")
 		decision.SessionID = id
 		folded = append(folded, decision)
 		if candidate.Again {
@@ -1024,7 +1025,7 @@ func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
+	return fmt.Errorf("pack doctor reported %d issues: %v", packReport.IssueCount, packReport.Issues)
 }
 
 func automaticEnrollmentAllowed(capability fsctl.Capability) bool {

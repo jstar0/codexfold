@@ -74,6 +74,7 @@ func prepareNamespaceReplacement(ctx context.Context, store, source, id string) 
 	if err != nil {
 		return nil, nil, err
 	}
+	madeBy.Store(id, "replacement")
 	result, err := fold.Fold(ctx, fold.Session{ID: id, RolloutPath: source}, fold.FoldOptions{StoreDir: store, Apply: true, Opaque: true, ExistingReader: resolver})
 	if err != nil {
 		resolver.Close()
