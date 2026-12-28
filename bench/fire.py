@@ -199,6 +199,10 @@ for path, data in content.items():
     if now != data:
         problem(path, f"end: {path.name} has {now and len(now)} bytes, expected {data and len(data)}")
 print(f"RESULT {name}: {operations} operations, {len(away)} kills, {cut} cut off, files away {statistics.median(away):.1f} s in the median, {max(away):.1f} s at most, folded at most {most}, now {folded()}, back after a deletion that a kill cut off {len(revived)}, problems {len(problems)} {problems[:4]}", flush=True)
+text = "\n".join(p.read_text(errors="replace") for p in (store / "service/logs").glob("*") if p.is_file())
+print(f"RESULT {name}: failed checksums {text.count('CRC check failed')}, failed pack builds {text.count('pack build')}, finished rounds {text.count('enrollment cycle sessions=')}, failed rounds {text.count('enrollment cycle failed')}, log {len(text)} bytes", flush=True)
+for l in text.splitlines():
+    if "CRC check failed" in l or "verification failed" in l: print("  ", l[:700], flush=True)
 began = time.time()
 done = run("fs", "restore-all", "--apply", check=False)
 print(f"RESULT {name}: restore-all {done.returncode} after {time.time() - began:.0f} s {(done.stdout + done.stderr).strip().splitlines()[-1:]}", flush=True)
