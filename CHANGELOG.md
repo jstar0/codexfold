@@ -11,6 +11,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
+- Turning CodexFold off no longer gets stuck when the original of a file is
+  dropped at the same moment. The file itself was right, but its session could
+  never be finished, so CodexFold could not be turned off.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.
