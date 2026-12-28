@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Changes files at random while the Windows service is killed again and again.
 
-fire.py CODEXFOLD LABEL SEED MINUTES"""
-import json, os, random, statistics, subprocess, sys, tempfile, threading, time
+fire.py CODEXFOLD LABEL SEED MINUTES [calm]   (calm: without a kill)"""
+import collections, json, os, random, re, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 program, label, seed, minutes = str(Path(sys.argv[1]).resolve()), sys.argv[2], int(sys.argv[3]), float(sys.argv[4])
 home = Path(tempfile.mkdtemp()) / "codex"
 os.environ["CODEX_HOME"] = str(home)
 store, health = home / "fold-store", home / "fold-fs/.codexfold-health"
-name = f"{label} seed {seed}"
+calm = "calm" in sys.argv[5:]
+name = f"{label} seed {seed}{' calm' * calm}"
 content, history, problems, away, revived = {}, {}, [], [], []
 lock, killed = threading.Lock(), [0.0]
 operations = cut = 0
@@ -180,7 +181,7 @@ while time.time() < end and any(w.is_alive() for w in writers):
     time.sleep(11 + rng.random() * 25)
     most = max(most, folded())
     victim = int(json.loads(run("fs", "service", "status", "--json", check=False).stdout or "{}").get("daemon_pid") or 0)
-    if not victim or time.time() > end:
+    if calm or not victim or time.time() > end:
         continue
     killed[0] = begin = time.time()
     subprocess.run(["taskkill", "/F", "/PID", str(victim)], capture_output=True)
@@ -198,11 +199,23 @@ for path, data in content.items():
     now = wait_read(path)
     if now != data:
         problem(path, f"end: {path.name} has {now and len(now)} bytes, expected {data and len(data)}")
-print(f"RESULT {name}: {operations} operations, {len(away)} kills, {cut} cut off, files away {statistics.median(away):.1f} s in the median, {max(away):.1f} s at most, folded at most {most}, now {folded()}, back after a deletion that a kill cut off {len(revived)}, problems {len(problems)} {problems[:4]}", flush=True)
+print(f"RESULT {name}: {operations} operations, {len(away)} kills, {cut} cut off, files away {statistics.median(away or [0]):.1f} s in the median, {max(away or [0]):.1f} s at most, folded at most {most}, now {folded()}, back after a deletion that a kill cut off {len(revived)}, problems {len(problems)} {problems[:4]}", flush=True)
 text = "\n".join(p.read_text(errors="replace") for p in (store / "service/logs").glob("*") if p.is_file())
 print(f"RESULT {name}: failed checksums {text.count('CRC check failed')}, failed pack builds {text.count('pack build')}, finished rounds {text.count('enrollment cycle sessions=')}, failed rounds {text.count('enrollment cycle failed')}, log {len(text)} bytes", flush=True)
 for l in text.splitlines():
     if "CRC check failed" in l or "verification failed" in l: print("  ", l[:700], flush=True)
+# Each different message once: names, paths and numbers left out.
+seen, sample = collections.Counter(), {}
+for l in text.splitlines():
+    if "failed" in l or "error" in l.lower():
+        short = re.sub(r"^\d{4}[-/]\S+( [\d:.]+)?\s*", "", l)
+        short = re.sub(r"[A-Za-z]:\\[^\s:\"]*|/[^\s:\"]+/[^\s:\"]*", "PATH", short)
+        short = re.sub(r"file-\w+|\b[0-9a-f]{16,}\b", "ID", short)
+        short = re.sub(r"\d+", "N", short)
+        seen[short[:400]] += 1
+        sample.setdefault(short[:400], l[:900])
+for short, times in seen.most_common(40):
+    print(f"MESSAGE {times:5} x {short}\n        first: {sample[short]}", flush=True)
 began = time.time()
 done = run("fs", "restore-all", "--apply", check=False)
 print(f"RESULT {name}: restore-all {done.returncode} after {time.time() - began:.0f} s {(done.stdout + done.stderr).strip().splitlines()[-1:]}", flush=True)
