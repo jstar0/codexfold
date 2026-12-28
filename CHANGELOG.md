@@ -11,6 +11,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
+- Deleting many sessions slows the service down much less on Windows. Clearing one
+  is faster, and the notes of all sessions deleted before are read ten times as
+  fast. The service does that several times whenever something changes.
 
 ## [0.6.0-beta.3] - 2026-12-28
 

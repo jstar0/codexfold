@@ -1073,12 +1073,8 @@ func captureDeletionPurgeTreeIdentityOnce(storeRoot string, root string) (deleti
 		if relative == "" || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") {
 			return errors.New("deletion purge entry escapes its root")
 		}
-		absolute := filepath.Join(root, filepath.FromSlash(relative))
-		info, err := store.lstat(absolute)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		// Everything found is looked at again below.
+		if entry.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlink prevents deleted session purge: %s", relative)
 		}
 		paths = append(paths, filepath.FromSlash(relative))
@@ -1095,9 +1091,18 @@ func captureDeletionPurgeTreeIdentityOnce(storeRoot string, root string) (deleti
 		Entries: len(paths), RootMode: rootMode, RootObject: rootObject, RootXattrs: rootXattrs,
 		Tree: make([]SessionDeletionPurgeEntry, 0, len(paths)),
 	}
+	// Files next to each other share the open directory they are in.
+	var directory *deletionDirectory
+	defer func() { _ = directory.Close() }()
 	for _, relative := range paths {
-		path := filepath.Join(root, relative)
-		info, object, xattrs, err := captureDeletionPurgeObject(store, path)
+		if parent := filepath.Dir(filepath.Join(root, relative)); directory == nil || directory.path != parent {
+			_ = directory.Close()
+			if directory, err = store.openDirectory(parent); err != nil {
+				return deletionPurgeTreeIdentity{}, err
+			}
+		}
+		name := filepath.Base(relative)
+		info, object, xattrs, err := directory.capturePurgeObject(name)
 		if err != nil {
 			return deletionPurgeTreeIdentity{}, err
 		}
@@ -1113,7 +1118,7 @@ func captureDeletionPurgeTreeIdentityOnce(storeRoot string, root string) (deleti
 		if !info.Mode().IsRegular() {
 			return deletionPurgeTreeIdentity{}, fmt.Errorf("special file prevents deleted session purge: %s", relative)
 		}
-		fileIdentity, err := store.captureStableRegularFile(path)
+		fileIdentity, err := directory.captureStableRegularFile(name)
 		if err != nil {
 			return deletionPurgeTreeIdentity{}, fmt.Errorf("hash deleted session purge entry %s: %w", relative, err)
 		}
@@ -1121,7 +1126,7 @@ func captureDeletionPurgeTreeIdentityOnce(storeRoot string, root string) (deleti
 			return deletionPurgeTreeIdentity{}, errors.New("deleted session purge byte count overflow")
 		}
 		identity.Bytes += fileIdentity.Bytes
-		infoAfter, objectAfter, xattrsAfter, err := captureDeletionPurgeObject(store, path)
+		infoAfter, objectAfter, xattrsAfter, err := directory.capturePurgeObject(name)
 		if err != nil || !os.SameFile(info, infoAfter) || object != objectAfter || xattrs != xattrsAfter {
 			if err == nil {
 				err = errors.New("deleted session purge entry changed while its exact metadata was captured")
@@ -1136,7 +1141,17 @@ func captureDeletionPurgeTreeIdentityOnce(storeRoot string, root string) (deleti
 }
 
 func captureDeletionPurgeObject(store *sessionDeletionStoreRoot, path string) (os.FileInfo, SessionDeletionPurgeObject, SessionDeletionPurgeXattrs, error) {
-	before, err := store.lstat(path)
+	directory, name, err := store.openParent(path)
+	if err != nil {
+		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
+	}
+	defer directory.Close()
+	return directory.capturePurgeObject(name)
+}
+
+func (d *deletionDirectory) capturePurgeObject(name string) (os.FileInfo, SessionDeletionPurgeObject, SessionDeletionPurgeXattrs, error) {
+	path := filepath.Join(d.path, name)
+	before, err := d.lstat(name)
 	if err != nil {
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
 	}
@@ -1146,11 +1161,7 @@ func captureDeletionPurgeObject(store *sessionDeletionStoreRoot, path string) (o
 	if !before.IsDir() && !before.Mode().IsRegular() {
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, fmt.Errorf("special file prevents exact session deletion purge: %s", path)
 	}
-	relative, err := store.relative(path)
-	if err != nil {
-		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
-	}
-	file, err := store.root.Open(relative)
+	file, err := d.root.Open(name)
 	if err != nil {
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
 	}
@@ -1162,7 +1173,7 @@ func captureDeletionPurgeObject(store *sessionDeletionStoreRoot, path string) (o
 		}
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, statErr
 	}
-	if err := store.requireSameDevice(opened, path); err != nil {
+	if err := d.store.requireSameDevice(opened, path); err != nil {
 		_ = file.Close()
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
 	}
@@ -1195,7 +1206,7 @@ func captureDeletionPurgeObject(store *sessionDeletionStoreRoot, path string) (o
 		}
 		return nil, SessionDeletionPurgeObject{}, SessionDeletionPurgeXattrs{}, err
 	}
-	after, err := store.lstat(path)
+	after, err := d.lstat(name)
 	if err != nil || !os.SameFile(openedAfterMetadata, after) || openedAfterMetadata.Mode() != after.Mode() {
 		_ = file.Close()
 		if err == nil {
@@ -1328,13 +1339,17 @@ func verifyDeletionPurgeTreeIdentity(storeRoot string, root string, receipt Sess
 	return nil
 }
 
-func verifyDeletionPurgeEntry(storeRoot string, path string, entry SessionDeletionPurgeEntry) error {
-	store, err := openSessionDeletionStoreRoot(storeRoot)
+func verifyDeletionPurgeEntry(store *sessionDeletionStoreRoot, path string, entry SessionDeletionPurgeEntry) error {
+	directory, name, err := store.openParent(path)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
-	info, object, xattrs, err := captureDeletionPurgeObject(store, path)
+	defer directory.Close()
+	return directory.verifyPurgeEntry(name, entry)
+}
+
+func (d *deletionDirectory) verifyPurgeEntry(name string, entry SessionDeletionPurgeEntry) error {
+	info, object, xattrs, err := d.capturePurgeObject(name)
 	if err != nil {
 		return err
 	}
@@ -1356,14 +1371,14 @@ func verifyDeletionPurgeEntry(storeRoot string, path string, entry SessionDeleti
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("deletion purge file was replaced: %s", entry.Path)
 		}
-		identity, err := captureStableDeletionFileWithinStore(storeRoot, path)
+		identity, err := d.captureStableRegularFile(name)
 		if err != nil {
 			return err
 		}
 		if identity.Bytes != entry.Bytes || identity.SHA256 != entry.SHA256 {
 			return fmt.Errorf("deletion purge file differs from its durable receipt: %s", entry.Path)
 		}
-		infoAfter, objectAfter, xattrsAfter, err := captureDeletionPurgeObject(store, path)
+		infoAfter, objectAfter, xattrsAfter, err := d.capturePurgeObject(name)
 		if err != nil || !os.SameFile(info, infoAfter) || objectAfter != object || !sameDeletionPurgeXattrs(xattrsAfter, xattrs) {
 			if err == nil {
 				err = fmt.Errorf("deletion purge file metadata changed during verification: %s", entry.Path)
@@ -1426,11 +1441,11 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 		alias := deletionPurgeEntryAliasPath(aliasRoot, entry)
 		_, alreadyStaged := staged[entry.Path]
 		_, alreadyRemoved := removed[entry.Path]
-		originalState, err := inspectDeletionPurgeEntryPath(storeRoot, store, original, entry)
+		originalState, err := inspectDeletionPurgeEntryPath(store, original, entry)
 		if err != nil {
 			return receipt, err
 		}
-		aliasState, err := inspectDeletionPurgeEntryPath(storeRoot, store, alias, entry)
+		aliasState, err := inspectDeletionPurgeEntryPath(store, alias, entry)
 		if err != nil {
 			return receipt, err
 		}
@@ -1449,7 +1464,7 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := syncDeletionRenameParents(original, alias); err != nil {
 					return receipt, err
 				}
-				if err := verifyDeletionPurgeEntry(storeRoot, alias, entry); err != nil {
+				if err := verifyDeletionPurgeEntry(store, alias, entry); err != nil {
 					return receipt, fmt.Errorf("reverify unrecorded staged deletion purge entry %s: %w", entry.Path, err)
 				}
 				if err := markDeletionPurgeEntryStaged(storeRoot, &receipt, entry.Path); err != nil {
@@ -1471,7 +1486,7 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := runSessionDeletionPurgeHook("before-entry-stage:" + entry.Path); err != nil {
 					return receipt, err
 				}
-				if err := verifyDeletionPurgeEntry(storeRoot, original, entry); err != nil {
+				if err := verifyDeletionPurgeEntry(store, original, entry); err != nil {
 					replacementDetected = true
 					continue
 				}
@@ -1488,8 +1503,8 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := sessionDeletionRenameNoReplace(store, original, alias); err != nil {
 					return receipt, fmt.Errorf("stage exact deletion purge entry %s: %w", entry.Path, err)
 				}
-				if err := verifyDeletionPurgeEntry(storeRoot, alias, entry); err != nil {
-					if state, stateErr := inspectDeletionPurgeEntryPath(storeRoot, store, alias, entry); stateErr == nil && state.sameObject {
+				if err := verifyDeletionPurgeEntry(store, alias, entry); err != nil {
+					if state, stateErr := inspectDeletionPurgeEntryPath(store, alias, entry); stateErr == nil && state.sameObject {
 						if exists, existsErr := deletionPurgePathExists(store, original); existsErr == nil && !exists {
 							_ = sessionDeletionRenameNoReplace(store, alias, original)
 							_ = syncDeletionRenameParents(alias, original)
@@ -1500,7 +1515,7 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := syncDeletionRenameParents(original, alias); err != nil {
 					return receipt, err
 				}
-				if err := verifyDeletionPurgeEntry(storeRoot, alias, entry); err != nil {
+				if err := verifyDeletionPurgeEntry(store, alias, entry); err != nil {
 					return receipt, fmt.Errorf("reverify durably staged deletion purge entry %s: %w", entry.Path, err)
 				}
 				if err := runSessionDeletionPurgeHook("after-entry-stage:" + entry.Path); err != nil {
@@ -1522,11 +1537,11 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 			}
 		}
 		if alreadyStaged {
-			originalState, err = inspectDeletionPurgeEntryPath(storeRoot, store, original, entry)
+			originalState, err = inspectDeletionPurgeEntryPath(store, original, entry)
 			if err != nil {
 				return receipt, err
 			}
-			aliasState, err = inspectDeletionPurgeEntryPath(storeRoot, store, alias, entry)
+			aliasState, err = inspectDeletionPurgeEntryPath(store, alias, entry)
 			if err != nil {
 				return receipt, err
 			}
@@ -1547,11 +1562,11 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := syncDeletionRenameParents(original, alias); err != nil {
 					return receipt, err
 				}
-				aliasState, err = inspectDeletionPurgeEntryPath(storeRoot, store, alias, entry)
+				aliasState, err = inspectDeletionPurgeEntryPath(store, alias, entry)
 				if err != nil {
 					return receipt, err
 				}
-				originalState, err = inspectDeletionPurgeEntryPath(storeRoot, store, original, entry)
+				originalState, err = inspectDeletionPurgeEntryPath(store, original, entry)
 				if err != nil {
 					return receipt, err
 				}
@@ -1577,7 +1592,7 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 				if err := runSessionDeletionPurgeHook("before-staged-entry-remove:" + entry.Path); err != nil {
 					return receipt, err
 				}
-				if err := verifyDeletionPurgeEntry(storeRoot, alias, entry); err != nil {
+				if err := verifyDeletionPurgeEntry(store, alias, entry); err != nil {
 					replacementDetected = true
 					continue
 				}
@@ -1616,11 +1631,11 @@ func removeDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt Se
 			if err := syncDeletionRenameParents(original, alias); err != nil {
 				return receipt, err
 			}
-			originalState, err = inspectDeletionPurgeEntryPath(storeRoot, store, original, entry)
+			originalState, err = inspectDeletionPurgeEntryPath(store, original, entry)
 			if err != nil {
 				return receipt, err
 			}
-			aliasState, err = inspectDeletionPurgeEntryPath(storeRoot, store, alias, entry)
+			aliasState, err = inspectDeletionPurgeEntryPath(store, alias, entry)
 			if err != nil {
 				return receipt, err
 			}
@@ -1680,15 +1695,23 @@ type deletionPurgeEntryPathState struct {
 	exact      bool
 }
 
-func inspectDeletionPurgeEntryPath(storeRoot string, store *sessionDeletionStoreRoot, path string, entry SessionDeletionPurgeEntry) (deletionPurgeEntryPathState, error) {
-	_, err := store.lstat(path)
+func inspectDeletionPurgeEntryPath(store *sessionDeletionStoreRoot, path string, entry SessionDeletionPurgeEntry) (deletionPurgeEntryPathState, error) {
+	directory, name, err := store.openParent(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return deletionPurgeEntryPathState{}, nil
 	}
 	if err != nil {
 		return deletionPurgeEntryPathState{}, err
 	}
-	_, object, _, err := captureDeletionPurgeObject(store, path)
+	defer directory.Close()
+	_, err = directory.lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return deletionPurgeEntryPathState{}, nil
+	}
+	if err != nil {
+		return deletionPurgeEntryPathState{}, err
+	}
+	_, object, _, err := directory.capturePurgeObject(name)
 	if err != nil {
 		return deletionPurgeEntryPathState{}, err
 	}
@@ -1696,7 +1719,7 @@ func inspectDeletionPurgeEntryPath(storeRoot string, store *sessionDeletionStore
 	if !state.sameObject {
 		return state, nil
 	}
-	state.exact = verifyDeletionPurgeEntry(storeRoot, path, entry) == nil
+	state.exact = directory.verifyPurgeEntry(name, entry) == nil
 	return state, nil
 }
 
@@ -1732,7 +1755,7 @@ func inspectDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt S
 	rootFSPath := filepath.ToSlash(rootRelative)
 	aliasStates := make(map[string]deletionPurgeEntryPathState, len(receipt.Entries))
 	for _, entry := range receipt.Entries {
-		state, err := inspectDeletionPurgeEntryPath(storeRoot, store, deletionPurgeEntryAliasPath(aliasRoot, entry), entry)
+		state, err := inspectDeletionPurgeEntryPath(store, deletionPurgeEntryAliasPath(aliasRoot, entry), entry)
 		if err != nil {
 			return false, err
 		}
@@ -1780,7 +1803,7 @@ func inspectDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt S
 			return nil
 		}
 		if entry, ok := aliasExpected[key]; ok {
-			state, err := inspectDeletionPurgeEntryPath(storeRoot, store, absolute, entry)
+			state, err := inspectDeletionPurgeEntryPath(store, absolute, entry)
 			if err != nil {
 				return err
 			}
@@ -1797,7 +1820,7 @@ func inspectDeletionPurgeStaging(storeRoot string, stagingRoot string, receipt S
 			}
 			return nil
 		}
-		state, err := inspectDeletionPurgeEntryPath(storeRoot, store, absolute, entry)
+		state, err := inspectDeletionPurgeEntryPath(store, absolute, entry)
 		if err != nil {
 			return err
 		}
