@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
@@ -50,8 +51,8 @@ type FSRestoreAllResult struct {
 	Ready      bool     `json:"ready_to_deactivate"`
 }
 
-// hurryWhileRestoring wakes the service for each file that is written back. The
-// files go one by one, and each would wait up to ten seconds to be noticed.
+// hurryWhileRestoring wakes the service while files are written back. A file is
+// done only when the service has noticed it, which would take up to ten seconds.
 func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.Filesystem, wake chan<- struct{}) {
 	pause := time.Second
 	for {
@@ -76,6 +77,11 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 // back, after at least three tries. The background work may hold a file for a
 // while when many were written. restorePause is how long it waits between tries.
 var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
+
+// restoreWorkers is how many files are written back at a time. Most of the time
+// goes into waiting for the service, which handles all that wait in one round.
+// The files themselves are written one after another: see waitToWriteBack.
+const restoreWorkers = 8
 
 func newFSRestoreAllCommand() *cobra.Command {
 	var codexHome, storeDir, mountPoint, nativeRoot string
@@ -213,19 +219,36 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				}
 			}
 			tries++
-			for _, id := range pending {
-				if err := ctx.Err(); err != nil {
-					return result, err
-				}
-				err := runEnrollmentCommand(ctx, []string{
-					"fs", "rollback", id, "--canonical-namespace", "--apply",
-					"--codex-home", home, "--store", store, "--mount", mount, "--native-root", nativeRoot,
+			next := make(chan string)
+			var mu sync.Mutex
+			var workers sync.WaitGroup
+			for range min(restoreWorkers, len(pending)) {
+				workers.Go(func() {
+					for id := range next {
+						err := runEnrollmentCommand(ctx, []string{
+							"fs", "rollback", id, "--canonical-namespace", "--apply",
+							"--codex-home", home, "--store", store, "--mount", mount, "--native-root", nativeRoot,
+						})
+						mu.Lock()
+						if err != nil {
+							failed[id] = err.Error()
+						} else {
+							restored(id)
+						}
+						mu.Unlock()
+					}
 				})
-				if err != nil {
-					failed[id] = err.Error()
-					continue
+			}
+			for _, id := range pending {
+				if ctx.Err() != nil {
+					break
 				}
-				restored(id)
+				next <- id
+			}
+			close(next)
+			workers.Wait()
+			if err := ctx.Err(); err != nil {
+				return result, err
 			}
 		}
 		for id, reason := range failed {

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2495,6 +2496,21 @@ func rollbackCanonicalMigration(sourcePath string, retainedPath string, cause er
 	return cause
 }
 
+// waitToWriteBack waits until no other file is being written back. Each one is
+// checked against the free space of the disk, which holds only as long as no
+// other file takes that space at the same time.
+func waitToWriteBack(ctx context.Context, store string) (*storage.OperationLock, error) {
+	for {
+		turn, err := storage.AcquireOperationLockWithin(store, "write-back", time.Second)
+		if !errors.Is(err, storage.ErrOperationLockHeld) {
+			return turn, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func newFSRollbackCommand() *cobra.Command {
 	var codexHome string
 	var storeDir string
@@ -2514,6 +2530,15 @@ func newFSRollbackCommand() *cobra.Command {
 				return err
 			}
 			store := resolveFoldStore(home, storeDir)
+			var turn *storage.OperationLock
+			if apply {
+				// Before anything of the session is read or held: others may be
+				// written first, and Codex can go on with this one until then.
+				if turn, err = waitToWriteBack(command.Context(), store); err != nil {
+					return err
+				}
+				defer func() { _ = turn.Close() }()
+			}
 			state, err := managedState(store, args[0])
 			if err != nil {
 				return err
@@ -2644,6 +2669,10 @@ func newFSRollbackCommand() *cobra.Command {
 				}
 				target, err := managed.MaterializeCurrent(command.Context(), filepath.Clean(targetPath), true)
 				if err != nil {
+					return err
+				}
+				// The file takes its space now, so the next one can be checked.
+				if err := turn.Close(); err != nil {
 					return err
 				}
 				if canonicalNamespace {
@@ -4137,31 +4166,29 @@ func waitForCanonicalRetirementCompletion(ctx context.Context, store string, ses
 		timeout = 15 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
+	activePath := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID)
 	for {
-		pending, err := discoverPendingCanonicalRetirements(store)
-		if err != nil {
-			return "", err
-		}
-		stillPending := false
-		for _, transaction := range pending {
-			if transaction.SessionID == sessionID {
-				stillPending = true
-				break
-			}
-		}
-		activePath := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID)
 		_, activeErr := os.Lstat(activePath)
-		if !stillPending && errors.Is(activeErr, os.ErrNotExist) {
-			retired, globErr := filepath.Glob(filepath.Join(filepath.Clean(store), "fs", "retired", sessionID+"-*"))
-			if globErr != nil {
-				return "", globErr
-			}
-			if len(retired) != 0 {
-				sort.Strings(retired)
-				return retired[len(retired)-1], nil
-			}
-		} else if activeErr != nil && !errors.Is(activeErr, os.ErrNotExist) {
+		if activeErr != nil && !errors.Is(activeErr, os.ErrNotExist) {
 			return "", activeErr
+		}
+		// Looking for what is unfinished reads the folders of all sessions, so
+		// it waits until the service has moved this one.
+		if activeErr != nil {
+			pending, err := discoverPendingCanonicalRetirements(store)
+			if err != nil {
+				return "", err
+			}
+			if !slices.ContainsFunc(pending, func(transaction pendingCanonicalRetirement) bool { return transaction.SessionID == sessionID }) {
+				retired, globErr := filepath.Glob(filepath.Join(filepath.Clean(store), "fs", "retired", sessionID+"-*"))
+				if globErr != nil {
+					return "", globErr
+				}
+				if len(retired) != 0 {
+					sort.Strings(retired)
+					return retired[len(retired)-1], nil
+				}
+			}
 		}
 		if time.Now().After(deadline) {
 			return "", errors.New("timed out waiting for request-last retirement completion")

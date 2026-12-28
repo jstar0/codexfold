@@ -17,6 +17,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.
+- Turning CodexFold off takes less time. Several files at once now wait for the
+  service instead of one after another. They are still written one at a time, so
+  each is checked against the free space that is really there.
 
 ## [0.6.0-beta.3] - 2026-12-28
 
