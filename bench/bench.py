@@ -5,8 +5,6 @@ from pathlib import Path
 UNIT = "com.codexfold.fs.service"
 PROGRAM = Path.home() / ".local/bin/codexfold"
 UNIT_FILE = Path.home() / ".config/systemd/user" / UNIT
-# The default settings, except that a file is ready after a minute, not an hour.
-everyday = ["--install-argument=--enrollment-interval=5m0s", "--install-argument=--enrollment-stable-for=1m0s"]
 quick = {"--install-argument=--enrollment-interval=2s", "--install-argument=--enrollment-stable-for=1s"}
 
 
@@ -145,10 +143,10 @@ def text(shares):
     return f"median {statistics.median(shares):.1f} % average {statistics.mean(shares):.1f} %" if shares else "no samples"
 
 
-def fold(label, binary, count, limit, arguments=quick):
+def fold(label, binary, count, limit):
     home = Home(count)
     start = time.time()
-    home.setup(binary, arguments)
+    home.setup(binary)
     folding, cleaning, reached, first, last = [], [], {}, None, 0
     while time.time() - start < limit:
         now, folded, originals = time.time() - start, home.folded(), home.originals()
@@ -156,7 +154,6 @@ def fold(label, binary, count, limit, arguments=quick):
             if folded >= count * part / 10:
                 reached.setdefault(part * 10, now)
         (folding if folded < count else cleaning).append((now, cpu_ms()))
-        if int(now) % 60 < 2: print(f"  {now:5.0f} s  folded {folded:5}  originals {originals:5}  processor {(cpu_ms() or 0) / 1000:7.1f} s", flush=True)
         if folded >= count and originals == 0:
             last += 1
             if last == 1:
@@ -167,12 +164,6 @@ def fold(label, binary, count, limit, arguments=quick):
     print(f"RESULT fold {label}: files folded after " + " ".join(f"{p}%={s:.0f}s" for p, s in reached.items()))
     print(f"RESULT fold {label}: originals gone after {first and round(first)} s, left {home.originals()}, loose objects {home.loose()}, memory {memory_mb()} MB")
     print(f"RESULT fold {label}: core while folding {text(busy(folding))}; while cleaning {text(busy(cleaning))}", flush=True)
-    lines = [l for log in sorted((home.store / "service/logs").glob("*.log")) for l in log.read_text(errors="replace").splitlines()]
-    said = [l for l in lines if "reload deferred" in l]
-    kinds = {}
-    for l in said:
-        kinds[l.split("mounted: ")[-1][-120:]] = kinds.get(l.split("mounted: ")[-1][-120:], 0) + 1
-    print(f"RESULT fold {label}: reload deferred {len(said)} times, recovered {sum('reload recovered' in l for l in lines)} times, {kinds}; last {[l for l in lines if 'managed session reload' in l][-1:]}", flush=True)
     home.compare()
     home.remove()
 
@@ -518,9 +509,6 @@ def main():
     if what == "fold":
         for label, binary in versions:
             fold(label, binary, int(sys.argv[4]), 1500)
-    elif what == "pace":
-        label, binary = versions[sys.argv[5] == "after"]
-        fold(label, binary, int(sys.argv[4]), int(sys.argv[6]) * 60, everyday)
     elif what == "start":
         start(versions, int(sys.argv[4]))
     elif what == "idle":
