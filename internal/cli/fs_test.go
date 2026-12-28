@@ -5539,3 +5539,25 @@ func TestClearingDeletionsAndRemovingOldGenerationsTakeTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// On a full disk the lock file may not be created, and clearing deleted
+// sessions is what makes room there.
+func TestClearingDeletionsGoesOnWhenTheLockCannotBeMade(t *testing.T) {
+	previous := acquireClearingLock
+	t.Cleanup(func() { acquireClearingLock = previous })
+	calls := 0
+	acquireClearingLock = func(string, string) (*storage.OperationLock, error) {
+		calls++
+		return nil, syscall.ENOSPC
+	}
+	clearing := &deletionClearing{store: t.TempDir(), share: time.Hour}
+	if !clearing.allows(0) || !clearing.allows(1) || clearing.refused {
+		t.Fatal("nothing is cleared without the lock")
+	}
+	if calls != 1 {
+		t.Fatalf("the lock was tried %d times in one pass", calls)
+	}
+	if err := clearing.Close(); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("the failure was not reported: %v", err)
+	}
+}

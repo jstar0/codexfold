@@ -1802,6 +1802,9 @@ const deletionClearingRetry = time.Second
 // a proof over every manifest, and each session cleared meanwhile takes one
 // away and voids it, so with many sessions to clear no old generation would
 // ever go.
+//
+// When the lock cannot be made, clearing goes on without it. A voided proof only
+// keeps an old generation for longer, and on a full disk clearing makes room.
 type deletionClearing struct {
 	store   string
 	share   time.Duration
@@ -1811,19 +1814,21 @@ type deletionClearing struct {
 	err     error
 }
 
+// acquireClearingLock is replaced in tests.
+var acquireClearingLock = storage.AcquireOperationLock
+
 func (c *deletionClearing) allows(purged int) bool {
-	if c.share <= 0 || c.refused || c.err != nil {
+	if c.share <= 0 || c.refused {
 		return false
 	}
-	if c.lock == nil {
-		lock, err := storage.AcquireOperationLock(c.store, generationRemovalLock)
+	if c.started.IsZero() {
+		lock, err := acquireClearingLock(c.store, generationRemovalLock)
 		if errors.Is(err, storage.ErrOperationLockHeld) {
 			c.refused = true
 			return false
 		}
 		if err != nil {
-			c.err = fmt.Errorf("lock clearing of deleted sessions: %w", err)
-			return false
+			c.err = fmt.Errorf("clear deleted sessions without a lock: %w", err)
 		}
 		c.lock, c.started = lock, time.Now()
 	}
