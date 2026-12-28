@@ -40,6 +40,12 @@ pre-1.0, so a minor version may contain compatibility changes.
   at every session without a visible change comes every 30 instead of 5 minutes.
   Reading a file still checks its bytes every time. On Linux the average with 1,000
   sessions is 0.3 to 0.4% instead of 0.8 to 1%.
+- Many sessions are folded much sooner with the default settings. In a test on Linux,
+  1,000 small ones took 10 minutes once the first could be folded; before, 40 were done
+  after 27 minutes. Files are handed over without waiting a second for each, and while
+  more are ready than fit into one round, the next one follows after a short pause
+  instead of 5 minutes. With a number of sessions per round of your own, every round
+  still waits.
 - Sessions can be read sooner after login. On Windows it takes 5 to 7 seconds with
   3,000 folded sessions. Before, it took 13 to 15, and 31 while originals were
   being removed. On Linux with 1,000 it takes 0.7 instead of 1.8 seconds when
