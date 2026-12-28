@@ -11,7 +11,8 @@ def generations(label, store):
     seen, folders = {}, [d for d in (store / "packs").iterdir() if d.name.startswith("gen-")]
     for d in folders:
         for p in d.rglob("*"):
-            s = p.stat()
+            try: s = p.stat()
+            except FileNotFoundError: continue
             if p.is_file(): seen[s.st_ino] = s.st_size
     logs = [p for p in [*(store / "service/logs").glob("*.log"), Path("serve.log")] if p.exists()]
     text = "\n".join(p.read_text(errors="replace") for p in logs)
