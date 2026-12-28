@@ -27,6 +27,9 @@ def build(name, wait):
         before = "\tif _, err := vfs.LoadSessionDeletion(store, transaction.SessionID); err == nil {\n\t\treturn plan, false, fmt"
         assert text.count(before) == 1
         file.write_text(text.replace(before, '\tif _, err := os.Stat(filepath.Join(store, "wait")); err == nil {\n\t\tif _, err := os.Stat(filepath.Join(transaction.Directory, "retire.ack.json")); err == nil {\n\t\t\treturn plan, false, nil\n\t\t}\n\t}\n' + before), encoding="utf8", newline="\n")
+        text, before = file.read_text(encoding="utf8"), "\t\tplan.Acknowledged = true\n"
+        assert text.count(before) == 1
+        file.write_text(text.replace(before, before + '\t\tif _, err := os.Stat(filepath.Join(store, "wait")); err == nil {\n\t\t\treturn false, errors.New("waiting on purpose")\n\t\t}\n'), encoding="utf8", newline="\n")
         # The service leaves the originals alone meanwhile: this script drops them.
         file = tree / "internal/cli/fs_enroll.go"
         text = file.read_text(encoding="utf8")
