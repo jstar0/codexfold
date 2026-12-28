@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/dirsync"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 const (
@@ -71,6 +72,9 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 	if !s.writerOpen {
 		return NativeRetirementProof{}, errors.New("native snapshot retirement requires a writer lease")
 	}
+	if err := s.refuseWhileWrittenBackLocked(); err != nil {
+		return NativeRetirementProof{}, err
+	}
 	if snapshot.Path == "" || s.state.NativeSnapshot != snapshot {
 		return NativeRetirementProof{}, errors.New("native snapshot retirement does not match session state")
 	}
@@ -114,6 +118,20 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 		return proof, err
 	}
 	return proof, nil
+}
+
+// refuseWhileWrittenBackLocked keeps housekeeping away from a session that is
+// being turned back into an ordinary file. The service agrees to the file for
+// exactly the state in the request, and finishes in a later round. A state that
+// was changed in between would never match again. The caller holds the writer
+// lease, as whoever makes a request does, so none can appear behind this check.
+func (s *Session) refuseWhileWrittenBackLocked() error {
+	if _, err := os.Lstat(filepath.Join(s.directory, "retire.request.json")); err == nil {
+		return fmt.Errorf("%w: it is being turned back into an ordinary file", storage.ErrManagedSessionBusy)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // RemoveWorkingFiles removes the unfinished files that a program left in

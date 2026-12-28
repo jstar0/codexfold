@@ -668,6 +668,24 @@ func TestCompactRejectsWriterLeaseHeldByAnotherSession(t *testing.T) {
 	}
 }
 
+func TestCompactLeavesASessionThatIsWrittenBackAlone(t *testing.T) {
+	root := t.TempDir()
+	manifest, reader, _ := sessionFixture(t, root)
+	session := openFixtureSession(t, root, manifest, reader, nil)
+	if err := os.WriteFile(filepath.Join(root, "fs", "sessions", "session", "retire.request.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := session.Compact(context.Background(), CompactOptions{
+		Prepare: func(context.Context, NativeFile, uint64) (PreparedGeneration, error) {
+			t.Fatal("compact prepared a new state of a session that is being written back")
+			return PreparedGeneration{}, nil
+		},
+	})
+	if !errors.Is(err, storage.ErrManagedSessionBusy) {
+		t.Fatalf("Compact error = %v, want %v", err, storage.ErrManagedSessionBusy)
+	}
+}
+
 func TestCompactHoldsAndReleasesInProcessWriterState(t *testing.T) {
 	root := t.TempDir()
 	manifest, reader, _ := sessionFixture(t, root)
