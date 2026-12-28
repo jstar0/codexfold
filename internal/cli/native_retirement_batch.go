@@ -141,10 +141,10 @@ func (b *nativeRetirementBatch) open(ctx context.Context, store string, state vf
 		}
 		report, err := pack.ProveCurrent(ctx, store)
 		if err == nil && (report.ManifestCount == 0 || report.IssueCount != 0 || report.VerifiedManifestCount != report.ManifestCount) {
-			err = errors.New("batch pack-only recovery proof is incomplete")
+			err = diagnose(ctx, store, fmt.Errorf("batch pack-only recovery proof is incomplete: %v", report.Issues))
 		}
 		if err == nil {
-			err = requireEnrollmentStorageHealth(ctx, store)
+			err = diagnose(ctx, store, requireEnrollmentStorageHealth(ctx, store))
 		}
 		if err != nil {
 			resolver.Close()

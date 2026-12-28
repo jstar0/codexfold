@@ -84,7 +84,7 @@ var discoverEnrollmentSessionStates = vfs.DiscoverSessionStates
 var discoverEnrollmentSessionDeletions = vfs.DiscoverSessionDeletions
 
 var verifyEnrollmentPack = func(ctx context.Context, home, store string) error {
-	return runEnrollmentCommand(ctx, []string{"pack", "doctor", "--new-only", "--reread-bytes", packRereadBytesPerCycle, "--codex-home", home, "--store", store})
+	return diagnose(ctx, store, runEnrollmentCommand(ctx, []string{"pack", "doctor", "--new-only", "--reread-bytes", packRereadBytesPerCycle, "--codex-home", home, "--store", store}))
 }
 
 // packRereadBytesPerCycle lets a cycle that folded something also reread one
@@ -996,7 +996,7 @@ func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
 			return err
 		}
 		if foldReport.IssueCount != 0 {
-			return fmt.Errorf("fold doctor reported %d issues", foldReport.IssueCount)
+			return fmt.Errorf("fold doctor (nothing packed) reported %d issues: DETAIL %v", foldReport.IssueCount, foldReport.Issues)
 		}
 	}
 	inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)})
@@ -1004,7 +1004,7 @@ func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
 		return err
 	}
 	if inventory.IssueCount != 0 {
-		return fmt.Errorf("fold doctor reported %d issues", inventory.IssueCount)
+		return fmt.Errorf("fold doctor reported %d issues: DETAIL %v", inventory.IssueCount, inventory.Issues)
 	}
 	if _, err := storage.LoadLimits(store); err != nil {
 		return err
