@@ -198,6 +198,115 @@ func (s *sessionDeletionStoreRoot) lstat(absolute string) (os.FileInfo, error) {
 	return info, nil
 }
 
+// deletionDirectory is a directory of the store that is open and was checked
+// from the store root down to it. Everything in it is reached through the open
+// directory, so the directories above need no second look, and swapping one of
+// them cannot lead elsewhere. Windows opens every directory on the way for each
+// look, which took most of the time of clearing a deleted session.
+//
+// Close it before anything is renamed: on Windows an open directory keeps the
+// ones above it from being moved.
+type deletionDirectory struct {
+	store *sessionDeletionStoreRoot
+	path  string
+	root  *os.Root
+}
+
+func (s *sessionDeletionStoreRoot) openDirectory(absolute string) (*deletionDirectory, error) {
+	absolute = filepath.Clean(absolute)
+	if absolute == s.path {
+		root, err := s.root.OpenRoot(".")
+		if err != nil {
+			return nil, err
+		}
+		return &deletionDirectory{store: s, path: absolute, root: root}, nil
+	}
+	info, err := s.lstat(absolute)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("session deletion path contains an unsafe ancestor: %s", absolute)
+	}
+	relative, err := s.relative(absolute)
+	if err != nil {
+		return nil, err
+	}
+	root, err := s.root.OpenRoot(relative)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		if err == nil {
+			err = errors.New("session deletion directory changed while opening")
+		}
+		return nil, err
+	}
+	return &deletionDirectory{store: s, path: absolute, root: root}, nil
+}
+
+// openParent opens the directory that holds a path of the store.
+func (s *sessionDeletionStoreRoot) openParent(absolute string) (*deletionDirectory, string, error) {
+	relative, err := s.relative(absolute)
+	if err != nil {
+		return nil, "", err
+	}
+	directory, err := s.openDirectory(filepath.Dir(filepath.Join(s.path, relative)))
+	return directory, filepath.Base(relative), err
+}
+
+func (d *deletionDirectory) Close() error {
+	if d == nil {
+		return nil
+	}
+	return d.root.Close()
+}
+
+func (d *deletionDirectory) lstat(name string) (os.FileInfo, error) {
+	info, err := d.root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.store.requireSameDevice(info, filepath.Join(d.path, name)); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// readRegularFileOnce reads a small file that is only ever replaced as a whole.
+// The file read is the one the name stood for before and after.
+func (d *deletionDirectory) readRegularFileOnce(name string, maximumBytes int64) ([]byte, error) {
+	before, err := d.lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("session deletion metadata is not a regular file: %s", filepath.Join(d.path, name))
+	}
+	if before.Size() > maximumBytes {
+		return nil, errors.New("session deletion metadata exceeds its size limit")
+	}
+	file, err := d.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, statErr := file.Stat()
+	data, readErr := io.ReadAll(io.LimitReader(file, maximumBytes+1))
+	if err := errors.Join(statErr, readErr, file.Close()); err != nil {
+		return nil, err
+	}
+	after, err := d.lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(before, opened) || !os.SameFile(before, after) || !after.Mode().IsRegular() || int64(len(data)) != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return nil, fmt.Errorf("%w: session deletion metadata changed while reading", ErrSessionDeletionBusy)
+	}
+	return data, nil
+}
+
 func (s *sessionDeletionStoreRoot) requireSameDevice(info os.FileInfo, path string) error {
 	device, err := sessionDeletionFileDevice(info)
 	if err != nil {
@@ -388,11 +497,20 @@ func captureStableDeletionFileWithinStore(storeRoot string, path string) (Native
 }
 
 func (s *sessionDeletionStoreRoot) captureStableRegularFile(path string) (NativeFile, error) {
-	first, err := s.captureRegularFile(path)
+	directory, name, err := s.openParent(path)
 	if err != nil {
 		return NativeFile{}, err
 	}
-	second, err := s.captureRegularFile(path)
+	defer directory.Close()
+	return directory.captureStableRegularFile(name)
+}
+
+func (d *deletionDirectory) captureStableRegularFile(name string) (NativeFile, error) {
+	first, err := d.captureRegularFile(name)
+	if err != nil {
+		return NativeFile{}, err
+	}
+	second, err := d.captureRegularFile(name)
 	if err != nil {
 		return NativeFile{}, err
 	}
@@ -428,25 +546,16 @@ func (s *sessionDeletionStoreRoot) readStableRegularFile(path string, maximumByt
 	return data, before, nil
 }
 
-func (s *sessionDeletionStoreRoot) captureRegularFile(path string) (NativeFile, error) {
-	if err := s.validatePlainAncestors(path); err != nil {
-		return NativeFile{}, err
-	}
-	relative, err := s.relative(path)
-	if err != nil {
-		return NativeFile{}, err
-	}
-	before, err := s.root.Lstat(relative)
+func (d *deletionDirectory) captureRegularFile(name string) (NativeFile, error) {
+	path := filepath.Join(d.path, name)
+	before, err := d.lstat(name)
 	if err != nil {
 		return NativeFile{}, err
 	}
 	if !before.Mode().IsRegular() {
 		return NativeFile{}, errors.New("session deletion proof target is not a regular file")
 	}
-	if err := s.requireSameDevice(before, path); err != nil {
-		return NativeFile{}, err
-	}
-	file, err := s.root.Open(relative)
+	file, err := d.root.Open(name)
 	if err != nil {
 		return NativeFile{}, err
 	}
@@ -458,22 +567,19 @@ func (s *sessionDeletionStoreRoot) captureRegularFile(path string) (NativeFile, 
 		}
 		return NativeFile{}, err
 	}
-	if err := s.requireSameDevice(opened, path); err != nil {
+	if err := d.store.requireSameDevice(opened, path); err != nil {
 		_ = file.Close()
 		return NativeFile{}, err
 	}
 	hasher := sha256.New()
 	bytes, copyErr := io.Copy(hasher, file)
 	closeErr := file.Close()
-	after, statErr := s.root.Lstat(relative)
+	after, statErr := d.lstat(name)
 	if err := errors.Join(copyErr, closeErr, statErr); err != nil {
-		return NativeFile{}, err
-	}
-	if err := s.requireSameDevice(after, path); err != nil {
 		return NativeFile{}, err
 	}
 	if !after.Mode().IsRegular() || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || bytes != after.Size() {
 		return NativeFile{}, fmt.Errorf("%w: session deletion proof target changed while hashing", ErrSessionDeletionBusy)
 	}
-	return NativeFile{Path: filepath.Clean(path), Bytes: bytes, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
+	return NativeFile{Path: path, Bytes: bytes, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
 }

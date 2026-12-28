@@ -265,7 +265,16 @@ func LoadSessionDeletion(root string, sessionID string) (SessionDeletion, error)
 		return SessionDeletion{}, err
 	}
 	defer storeRoot.Close()
-	data, _, err := storeRoot.readStableRegularFile(SessionDeletionPath(root, sessionID), maximumSessionDeletionBytes)
+	directory, err := storeRoot.openDirectory(filepath.Dir(SessionDeletionPath(root, sessionID)))
+	if err != nil {
+		return SessionDeletion{}, err
+	}
+	defer directory.Close()
+	return loadSessionDeletionFrom(directory, root, sessionID)
+}
+
+func loadSessionDeletionFrom(directory *deletionDirectory, root string, sessionID string) (SessionDeletion, error) {
+	data, err := directory.readRegularFileOnce(filepath.Base(SessionDeletionPath(root, sessionID)), maximumSessionDeletionBytes)
 	if err != nil {
 		return SessionDeletion{}, err
 	}
@@ -290,21 +299,17 @@ func DiscoverSessionDeletions(root string) ([]SessionDeletion, error) {
 		return nil, err
 	}
 	defer storeRoot.Close()
-	info, err := storeRoot.lstat(directory)
+	// The folder is checked once and stays open: the notes of deleted sessions
+	// are kept, so there can be thousands.
+	tombstones, err := storeRoot.openDirectory(directory)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read session deletion tombstones: %w", err)
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("session deletion tombstone directory is not a plain directory")
-	}
-	relative, err := storeRoot.relative(directory)
-	if err != nil {
-		return nil, err
-	}
-	handle, err := storeRoot.root.Open(relative)
+	defer tombstones.Close()
+	handle, err := tombstones.root.Open(".")
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +327,10 @@ func DiscoverSessionDeletions(root string) ([]SessionDeletion, error) {
 			return nil, fmt.Errorf("unrecognized session deletion entry: %s", entry.Name())
 		}
 		sessionID := strings.TrimSuffix(entry.Name(), ".json")
-		deletion, err := LoadSessionDeletion(root, sessionID)
+		if !safeSessionID(sessionID) {
+			return nil, fmt.Errorf("unrecognized session deletion entry: %s", entry.Name())
+		}
+		deletion, err := loadSessionDeletionFrom(tombstones, root, sessionID)
 		if err != nil {
 			return nil, err
 		}
