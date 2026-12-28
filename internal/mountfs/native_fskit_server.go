@@ -439,7 +439,7 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 			MountPoint: options.MountPoint,
 			Identity:   func() ([]byte, error) { return []byte(health), nil },
 			Lstat: func(relative string) (os.FileInfo, error) {
-				return ownLstat(filesystem, path.Join("/", relative))
+				return ownLstat(filesystem, path.Join("/", filepath.ToSlash(relative)))
 			},
 		})
 		if err != nil {
