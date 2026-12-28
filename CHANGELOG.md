@@ -14,6 +14,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Turning CodexFold off no longer gets stuck when the original of a file is
   dropped at the same moment. The file itself was right, but its session could
   never be finished, so CodexFold could not be turned off.
+- Sessions that got stuck that way with an earlier version are finished on their own.
+  This happens only if the dropped original is all that changed and the ordinary file,
+  archived or not, still begins with the bytes it was given. Otherwise nothing is
+  touched. The log says so once, and `codexfold fs restore-all` names the session.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.

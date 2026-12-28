@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -351,6 +352,329 @@ func TestCanonicalRetirementCommittedFinishesWhenMetadataAndTargetDisappear(t *t
 	}
 	if _, err := os.Stat(filepath.Join(retired[0], retirementRequestFilename)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("committed missing metadata/target retained request: %v", err)
+	}
+}
+
+// v0.6.0-beta.3 and before could drop the original of a session after the
+// service had agreed to turn it back, and then never finished it.
+func originalDroppedAfterCutover(t *testing.T) retirementRecoveryFixture {
+	t.Helper()
+	home, store, original := fsFixture(t, true)
+	fixture := addRetirementRecoverySessionWithOriginal(t, home, store, "session", original, filepath.Join(store, "fs", "snapshots", "session", "native.jsonl"))
+	if err := writeRetirementAcknowledgement(store, "session", fixture.request); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(store, "fs", "sessions", "session")
+	request, aside := filepath.Join(directory, retirementRequestFilename), filepath.Join(home, "request")
+	// The request stands in the way of dropping the original now.
+	if err := os.Rename(request, aside); err != nil {
+		t.Fatal(err)
+	}
+	changeRetirementSession(t, fixture, func(managed *vfs.Session, _ *vfs.WriteHandle) error {
+		proof := filepath.Join(home, "proof.jsonl")
+		visible, err := managed.MaterializeCurrent(t.Context(), proof, false)
+		if err != nil {
+			return err
+		}
+		_, err = managed.RetireNativeSnapshot(managed.State().NativeSnapshot, visible)
+		return err
+	})
+	if err := os.Rename(aside, request); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+func changeRetirementSession(t *testing.T, fixture retirementRecoveryFixture, change func(*vfs.Session, *vfs.WriteHandle) error) {
+	t.Helper()
+	state, err := managedState(fixture.store, fixture.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, resolver, err := openManagedSession(t.Context(), fixture.store, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	writer, err := managed.OpenWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(change(managed, writer), writer.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCanonicalRetirementFinishesWhenOnlyTheOriginalWasDropped(t *testing.T) {
+	finished := func(t *testing.T, fixture retirementRecoveryFixture) {
+		t.Helper()
+		result, err := recoverCanonicalRetirements(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+		if err != nil || result.Completed != 1 || result.Restored != 0 || result.Deferred != 0 {
+			t.Fatalf("result = %+v, %v", result, err)
+		}
+		if _, err := os.Lstat(filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the session is still there: %v", err)
+		}
+		if pending, err := discoverPendingCanonicalRetirements(fixture.store); err != nil || len(pending) != 0 {
+			t.Fatalf("pending = %+v, %v", pending, err)
+		}
+	}
+	t.Run("the file is as it was", func(t *testing.T) {
+		fixture := originalDroppedAfterCutover(t)
+		finished(t, fixture)
+		if got, err := hashPath(fixture.targetPath); err != nil || got.SHA256 != fixture.request.SHA256 {
+			t.Fatalf("file = %+v, %v", got, err)
+		}
+	})
+	t.Run("the file was archived", func(t *testing.T) {
+		fixture := originalDroppedAfterCutover(t)
+		archived := filepath.Join(fixture.nativeRoot, "archived_sessions", filepath.Base(fixture.targetPath))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(archived), 0o700), os.Rename(fixture.targetPath, archived)); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, fixture)
+		if got, err := hashPath(archived); err != nil || got.SHA256 != fixture.request.SHA256 {
+			t.Fatalf("file = %+v, %v", got, err)
+		}
+	})
+	t.Run("Codex added to the file", func(t *testing.T) {
+		fixture := originalDroppedAfterCutover(t)
+		before, err := os.ReadFile(fixture.targetPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		longer := append(before, "{\"later\":true}\n"...)
+		if err := os.WriteFile(fixture.targetPath, longer, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		finished(t, fixture)
+		if got, err := os.ReadFile(fixture.targetPath); err != nil || !bytes.Equal(got, longer) {
+			t.Fatalf("the file changed: %q, %v", got, err)
+		}
+	})
+	for _, phase := range []string{retirementPhaseBeforeCommittedMove, retirementPhaseStateRetired, retirementPhaseNativeRetired} {
+		t.Run("again after a crash at "+phase, func(t *testing.T) {
+			fixture, crash := originalDroppedAfterCutover(t), errors.New("crash")
+			_, err := recoverCanonicalRetirementsWithHook(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, func(_, reached string) error {
+				if reached == phase {
+					return crash
+				}
+				return nil
+			})
+			if !errors.Is(err, crash) {
+				t.Fatal(err)
+			}
+			if phase != retirementPhaseBeforeCommittedMove {
+				// It was decided. What happens to the file now is up to Codex.
+				if err := os.Remove(fixture.targetPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finished(t, fixture)
+		})
+	}
+}
+
+func TestCanonicalRetirementLeavesEverythingElseAlone(t *testing.T) {
+	directory := func(fixture retirementRecoveryFixture) string {
+		return filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
+	}
+	proofPath := func(fixture retirementRecoveryFixture) string {
+		return filepath.Join(directory(fixture), vfs.NativeRetirementFilename)
+	}
+	changeProof := func(change func(*vfs.NativeRetirementProof)) func(*testing.T, retirementRecoveryFixture) {
+		return func(t *testing.T, fixture retirementRecoveryFixture) {
+			proof, err := vfs.LoadNativeRetirementProof(proofPath(fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(&proof)
+			if err := writeJSONAtomically(proofPath(fixture), proof); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, change := range map[string]func(*testing.T, retirementRecoveryFixture){
+		"the file is gone": func(t *testing.T, fixture retirementRecoveryFixture) {
+			if err := os.Remove(fixture.targetPath); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the file is shorter": func(t *testing.T, fixture retirementRecoveryFixture) {
+			if err := os.Truncate(fixture.targetPath, fixture.request.Bytes-1); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"one byte of the file is different": func(t *testing.T, fixture retirementRecoveryFixture) {
+			data, err := os.ReadFile(fixture.targetPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data[len(data)/2] ^= 1
+			if err := os.WriteFile(fixture.targetPath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another file is in the archive": func(t *testing.T, fixture retirementRecoveryFixture) {
+			archived := filepath.Join(fixture.nativeRoot, "archived_sessions", filepath.Base(fixture.targetPath))
+			if err := errors.Join(os.MkdirAll(filepath.Dir(archived), 0o700), os.Remove(fixture.targetPath), os.WriteFile(archived, bytes.Repeat([]byte("x"), int(fixture.request.Bytes)), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"there is no proof": func(t *testing.T, fixture retirementRecoveryFixture) {
+			if err := os.Remove(proofPath(fixture)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the proof is for another state":  changeProof(func(proof *vfs.NativeRetirementProof) { proof.StateGeneration++ }),
+		"the proof is for other contents": changeProof(func(proof *vfs.NativeRetirementProof) { proof.Visible.SHA256 = strings.Repeat("0", 64) }),
+		"the session was written to": func(t *testing.T, fixture retirementRecoveryFixture) {
+			changeRetirementSession(t, fixture, func(_ *vfs.Session, writer *vfs.WriteHandle) error {
+				_, err := writer.Append(t.Context(), []byte("{\"more\":true}\n"))
+				return errors.Join(err, writer.Sync())
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := originalDroppedAfterCutover(t)
+			change(t, fixture)
+			file, fileErr := os.ReadFile(fixture.targetPath)
+			state, err := managedState(fixture.store, fixture.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := recoverCanonicalRetirements(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+			if err != nil || !strings.Contains(result.Refused[fixture.sessionID], "after cutover") || result.Completed != 0 || result.Restored != 0 {
+				t.Fatalf("result = %+v, %v", result, err)
+			}
+			if after, err := managedState(fixture.store, fixture.sessionID); err != nil || after != state {
+				t.Fatalf("the session changed: %+v, %v", after, err)
+			}
+			if _, pending, err := readRetirementRequest(fixture.store, fixture.sessionID); err != nil || !pending {
+				t.Fatalf("the request is gone: %v", err)
+			}
+			if after, err := os.ReadFile(fixture.targetPath); (err == nil) != (fileErr == nil) || !bytes.Equal(after, file) {
+				t.Fatalf("the file changed: %v", err)
+			}
+		})
+	}
+}
+
+// A file that was refused can be large, and the service looks again and again.
+func TestARefusedFileIsReadOnceUntilItChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	right, wrong := []byte("the right bytes"), []byte("the wrong bytes")
+	write := func(data []byte, at time.Time) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(path, data, 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum := fmt.Sprintf("%x", sha256.Sum256(right))
+	begins := func(want bool) {
+		t.Helper()
+		if got, err := fileBeginsRemembered(path, int64(len(right)), sum); err != nil || got != want {
+			t.Fatalf("begins = %t, %v", got, err)
+		}
+	}
+	old := time.Now().Add(-time.Hour)
+	write(wrong, old)
+	begins(false)
+	write(right, old) // Same size and time: only reading it would tell.
+	begins(false)
+	if got, err := fileBegins(path, int64(len(right)), sum); err != nil || !got {
+		t.Fatalf("read again = %t, %v", got, err)
+	}
+	write(right, old.Add(time.Second))
+	begins(true)
+	// One that was only just written is not remembered.
+	write(wrong, time.Now())
+	begins(false)
+	write(right, time.Now())
+	begins(true)
+}
+
+func TestARefusalIsSaidOnce(t *testing.T) {
+	var output bytes.Buffer
+	said := map[string]string{}
+	for _, refused := range []map[string]string{{"a": "gone"}, {"a": "gone"}, {"a": "gone", "b": "other"}, {"a": "different", "b": "other"}, nil, {"b": "other"}} {
+		reportRefusedRetirements(&output, refused, said)
+	}
+	if got := strings.Count(output.String(), "\n"); got != 4 || strings.Count(output.String(), "session a ") != 2 {
+		t.Fatalf("%d lines:\n%s", got, output.String())
+	}
+}
+
+func TestTheWayOutIsNamedOnlyWhenItGivesTheAgreedBytes(t *testing.T) {
+	fixture := originalDroppedAfterCutover(t)
+	directory := filepath.Join(fixture.store, "fs", "sessions", fixture.sessionID)
+	transaction := pendingCanonicalRetirement{SessionID: fixture.sessionID, Directory: directory, Active: true}
+	// Something was added to this one after it was folded. `materialize` would leave that out.
+	if got := wayOut(fixture.home, transaction); got != "" {
+		t.Fatalf("way out = %q", got)
+	}
+	state, err := managedState(fixture.store, fixture.sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := fixture.request
+	request.Bytes, request.SHA256 = state.BaseBytes, state.BaseSHA256
+	if err := writeJSONAtomically(filepath.Join(directory, retirementRequestFilename), request); err != nil {
+		t.Fatal(err)
+	}
+	want := "codexfold materialize " + fixture.sessionID + ` --to "` + homeRolloutPath(fixture.home, fixture.route) + `"`
+	if got := wayOut(fixture.home, transaction); !strings.HasSuffix(got, want) {
+		t.Fatalf("way out = %q, want %q", got, want)
+	}
+}
+
+func TestRestoreAllNamesWhatItCannotFinish(t *testing.T) {
+	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
+	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	runEnrollmentCommand = func(context.Context, []string) error { return nil }
+	restorePatience, restorePause = time.Minute, 10*time.Millisecond
+	fixture := originalDroppedAfterCutover(t)
+	names := filepath.Join(fixture.store, "fs", "namespace.json")
+	if err := os.WriteFile(names, []byte(`{"version":2,"names":{},"complete":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(fixture.targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(fixture.targetPath); err != nil {
+		t.Fatal(err)
+	}
+	result, err := restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err == nil || !strings.Contains(err.Error(), fixture.sessionID+": ") || !strings.Contains(err.Error(), "no longer there") || result.Ready || len(result.Refused) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	// Nothing was thrown away, and there is somewhere to turn. The same goes for a changed file.
+	if !strings.Contains(err.Error(), "nothing was deleted. Please open an issue") {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.targetPath, append([]byte("X"), data[1:]...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err == nil || !strings.Contains(err.Error(), "no longer begins with") || !strings.Contains(err.Error(), "nothing was deleted. Please open an issue") || len(result.Refused) != 1 {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	// Once the file is back, it waits for the service to finish.
+	if err := os.WriteFile(fixture.targetPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		_, err := recoverCanonicalRetirements(context.Background(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot)
+		service <- err
+	})
+	result, err = restoreAll(t.Context(), fixture.home, fixture.store, fixture.mount, fixture.nativeRoot, true)
+	if err := <-service; err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !result.Ready || len(result.Refused) != 0 {
+		t.Fatalf("%+v, %v", result, err)
 	}
 }
 
@@ -1159,9 +1483,15 @@ func newRetirementRecoveryFixture(t *testing.T) retirementRecoveryFixture {
 
 func addRetirementRecoverySession(t *testing.T, home string, store string, sessionID string, originalPath string) retirementRecoveryFixture {
 	t.Helper()
+	return addRetirementRecoverySessionWithOriginal(t, home, store, sessionID, originalPath,
+		filepath.Join(home, "fold-native", "archived_sessions", "rollout-"+sessionID+".jsonl"))
+}
+
+// The original goes to sourcePath, where the session keeps it.
+func addRetirementRecoverySessionWithOriginal(t *testing.T, home, store, sessionID, originalPath, sourcePath string) retirementRecoveryFixture {
+	t.Helper()
 	filename := "rollout-" + sessionID + ".jsonl"
 	nativeRoot := filepath.Join(home, "fold-native")
-	sourcePath := filepath.Join(nativeRoot, "archived_sessions", filename)
 	if err := os.MkdirAll(filepath.Dir(sourcePath), 0o700); err != nil {
 		t.Fatal(err)
 	}

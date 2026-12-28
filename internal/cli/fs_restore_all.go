@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,9 @@ type FSRestoreAllResult struct {
 	Hidden      int      `json:"hidden_pending_deletion"`
 	Unresolved  []string `json:"unresolved,omitempty"`
 	ManagedLeft int      `json:"managed_states_left"`
+	// Refused names sessions that were turned back into files, but whose records
+	// stay in the store, with the reason. They hold up deactivating.
+	Refused []string `json:"refused,omitempty"`
 	// StoredOnly names sessions folded by hand that have no ordinary file.
 	// They do not hold up deactivating, but deleting the store would lose them.
 	StoredOnly []string `json:"only_in_store,omitempty"`
@@ -276,7 +280,8 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	// Readiness is decided from the store as it is now, twice a moment apart:
 	// a background fold that passed its pause check just before the marker
 	// was written finishes within milliseconds and shows up in the second.
-	var namedLeft, nativeWork int
+	var namedLeft, nativeWork, finishing int
+	var refused map[string]string
 	ready := func() (bool, error) {
 		final, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
 		if err != nil {
@@ -297,6 +302,12 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			return false, err
 		}
 		result.ManagedLeft = len(states) + len(issues)
+		finishing, refused = 0, nil
+		if result.ManagedLeft != 0 && namedLeft == 0 {
+			if refused, finishing, err = refusedRetirements(home, store, mount, nativeRoot); err != nil {
+				return false, err
+			}
+		}
 		// Native replacements are ordinary files already; they need no restore.
 		nativeWork = final.Cleanups + foldedNativeZstCount(ctx, store, nativeRoot)
 		if final.Moving {
@@ -309,9 +320,9 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	// A file that was deleted, or folded again under a new record, goes in steps
 	// that take the service up to half a minute. Nothing else holds this up. Many
 	// may be waiting, so the time counts from the last one that went away.
-	for started, least := deletionClock(), result.Hidden; apply && err == nil && result.Hidden != 0 && namedLeft == 0 && len(result.Failed) == 0 && deletionClock().Sub(started) < 2*restorePatience; first, err = ready() {
-		if result.Hidden < least {
-			started, least = deletionClock(), result.Hidden
+	for started, least := deletionClock(), result.Hidden+finishing; apply && err == nil && result.Hidden+finishing != 0 && namedLeft == 0 && len(result.Failed) == 0 && deletionClock().Sub(started) < 2*restorePatience; first, err = ready() {
+		if result.Hidden+finishing < least {
+			started, least = deletionClock(), result.Hidden+finishing
 		}
 		select {
 		case <-ctx.Done():
@@ -335,6 +346,12 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	result.Ready = apply && len(result.Failed) == 0 && first
 	if len(result.Failed) != 0 {
 		return result, fmt.Errorf("%d restore step(s) failed; the files are still served by CodexFold and nothing was lost", len(result.Failed))
+	}
+	for _, id := range slices.Sorted(maps.Keys(refused)) {
+		result.Refused = append(result.Refused, id+": "+refused[id])
+	}
+	if apply && len(result.Refused) != 0 {
+		return result, fmt.Errorf("not ready to deactivate: %d session(s) were turned back into files before, but their records stay in the store:\n%s", len(result.Refused), strings.Join(result.Refused, "\n"))
 	}
 	if apply && !result.Ready {
 		return result, fmt.Errorf("not ready to deactivate: %d managed state(s), %d named file(s), %d deletion(s) and %d native step(s) left; keep `fs serve` running and retry", result.ManagedLeft, namedLeft, result.Hidden, nativeWork)

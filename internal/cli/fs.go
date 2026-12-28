@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -856,6 +857,7 @@ func newFSServeCommand() *cobra.Command {
 			lastReloadError := ""
 			lastDeletionCleanupError := ""
 			lastMissingKnownSignature := ""
+			saidRefused := map[string]string{}
 			var managedReportMu sync.Mutex
 			reportManagedReloadSafe := func(err error) {
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -1069,6 +1071,7 @@ func newFSServeCommand() *cobra.Command {
 					states, issues = filterDeletedSessionMetadata(states, issues, deleted)
 				}
 				profileStep("registry-deletion-and-rediscovery")
+				var refused map[string]string
 				if canonicalNamespace {
 					retirementResult, retirementErr := recoverCanonicalRetirementsWithOwnerHandoff(
 						ctx, home, store, mount, nativeRoot,
@@ -1079,6 +1082,8 @@ func newFSServeCommand() *cobra.Command {
 					if retirementErr != nil {
 						observation.Fatal = errors.Join(observation.Fatal, retirementErr)
 					}
+					refused = retirementResult.Refused
+					reportRefusedRetirements(command.ErrOrStderr(), refused, saidRefused)
 					if retirementResult.Deferred != 0 {
 						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf(
 							"%d canonical retirement recovery operation(s) are waiting for active leases or locks",
@@ -1257,6 +1262,10 @@ func newFSServeCommand() *cobra.Command {
 				// not keep the others from being served.
 				var notLoaded []error
 				for index, state := range states {
+					if _, stays := refused[state.SessionID]; stays {
+						// Its file is an ordinary one, and this round changes nothing.
+						continue
+					}
 					if canonicalNamespace {
 						stateOpen := openState
 						var written mountAcknowledgement
@@ -1905,6 +1914,17 @@ func reportMissingKnownSessions(writer io.Writer, known map[string]uint64, seen 
 		_, _ = fmt.Fprintf(writer, "managed sessions retained without current metadata sessions=%s\n", signature)
 	}
 	*previous = signature
+}
+
+// reportRefusedRetirements says once why a session stays, not in every round.
+func reportRefusedRetirements(writer io.Writer, refused, said map[string]string) {
+	for _, id := range slices.Sorted(maps.Keys(refused)) {
+		if said[id] != refused[id] {
+			_, _ = fmt.Fprintf(writer, "session %s was turned back into a file, but its record stays in the store: %s\n", id, refused[id])
+		}
+	}
+	clear(said)
+	maps.Copy(said, refused)
 }
 
 func reportManagedReload(writer io.Writer, err error, previous *string) {
