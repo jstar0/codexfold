@@ -13,6 +13,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- A file folded just as a pack was replaced could become unreadable after
+  a restart. The old pack still held bytes the new one had dropped. Folding
+  now keeps those bytes separately until the next pack includes them.
 - On macOS, deleting a folded file always deletes it, and replacing one always
   works. Before, a file got another number when it was folded, and macOS could
   take it for two files. A program was then told that a file was gone while it was
