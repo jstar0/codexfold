@@ -128,7 +128,16 @@ pack("on the mount", home, True)
 
 # CodexFold stores a packed file itself once it has been left alone for a while.
 import base64
-second = compressed(home, "said on the mount " + base64.b64encode(os.urandom(600_000)).decode())
+# It does so only when the store holds most of the content: here because of a
+# second session in which the same was said.
+blob = "said on the mount " + base64.b64encode(os.urandom(600_000)).decode()
+before = rollouts(home); codex(home, words=blob)
+twin = [p for p in rollouts(home) - before if p.name.endswith(".jsonl")][0]
+for _ in range(90):
+    if not (work / "native" / twin.relative_to(home)).exists(): break
+    time.sleep(1)
+else: print("the session with the same content was not folded")
+second = compressed(home, blob)
 print("packed size", Path(f"{second[0]}.zst").stat().st_size)
 native = work / "native" / second[0].relative_to(home).with_name(second[0].name + ".zst")
 for n in range(90):
