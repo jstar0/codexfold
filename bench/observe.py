@@ -94,7 +94,7 @@ for i in range(size):
 first = serve("1s")
 try:
     print(run(binary, "fs", "namespace", "activate", "--apply")[-240:])
-    wait_until(lambda: len(list((home / "fold-store/fs/sessions").glob("*/state.json"))) >= 1)
+    wait_until(lambda: len(list((home / "fold-store/fs/sessions").glob("*/state.json"))) >= 10)
     print("initial managed", len(list((home / "fold-store/fs/sessions").glob("*/state.json"))))
     compare()
 finally:
