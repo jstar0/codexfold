@@ -2286,7 +2286,11 @@ func isRollbackCopy(ctx context.Context, store, nativeRoot, path string, state v
 	if left.Bytes > visible.Size || left.Bytes == 0 && visible.Size != 0 {
 		return false, nil
 	}
-	start, err := hashManagedSessionStart(ctx, managed, left.Bytes)
+	start, err := hashManagedSessionStart(ctx, managed, left.Bytes, false)
+	if errors.Is(err, pack.ErrObjectNotPacked) && state.NativeSnapshot.Path != "" && left.Bytes >= state.BaseBytes {
+		// A previous restore may have stopped just after writing the copy.
+		start, err = hashManagedSessionStart(ctx, managed, left.Bytes, true)
+	}
 	return start.SHA256 == left.SHA256, err
 }
 
@@ -2696,6 +2700,13 @@ func newFSRollbackCommand() *cobra.Command {
 					return err
 				}
 				target, err := managed.MaterializeCurrent(command.Context(), filepath.Clean(targetPath), true)
+				if canonicalNamespace && errors.Is(err, pack.ErrObjectNotPacked) && state.NativeSnapshot.Path != "" {
+					missing := err
+					target, err = managed.MaterializeFromOriginal(command.Context(), filepath.Clean(targetPath))
+					if err != nil {
+						return errors.Join(missing, fmt.Errorf("restore from the retained original: %w", err))
+					}
+				}
 				if err != nil {
 					return err
 				}
@@ -4149,11 +4160,11 @@ func hashPathPrefix(path string, expectedBytes int64, expectedSHA256 string) (vf
 }
 
 func hashManagedSessionVisible(ctx context.Context, session *vfs.Session) (vfs.NativeFile, error) {
-	return hashManagedSessionStart(ctx, session, math.MaxInt64)
+	return hashManagedSessionStart(ctx, session, math.MaxInt64, false)
 }
 
 // hashManagedSessionStart hashes the first limit bytes of what a session shows.
-func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit int64) (vfs.NativeFile, error) {
+func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit int64, fromOriginal bool) (vfs.NativeFile, error) {
 	if session == nil {
 		return vfs.NativeFile{}, errors.New("managed session is required")
 	}
@@ -4165,6 +4176,12 @@ func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit in
 	hasher := sha256.New()
 	buffer := make([]byte, 64<<10)
 	var offset int64
+	if fromOriginal {
+		offset, err = reader.WriteRetainedBase(ctx, hasher)
+		if err != nil {
+			return vfs.NativeFile{}, errors.Join(err, reader.Close())
+		}
+	}
 	for offset < size {
 		chunk := buffer
 		if remaining := size - offset; int64(len(chunk)) > remaining {
