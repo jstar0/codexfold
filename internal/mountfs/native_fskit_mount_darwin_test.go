@@ -627,7 +627,9 @@ func TestNativeFSKitMountedPerformance(t *testing.T) {
 	if mountedCold < minimumThroughput || mountedWarm < minimumThroughput {
 		t.Fatalf("mounted throughput below 500 MiB/s: cold=%.2f MiB/s warm=%.2f MiB/s", mountedCold/(1<<20), mountedWarm/(1<<20))
 	}
-	if mountedCold/nativeCold < 0.10 || mountedWarm/nativeWarm < 0.05 {
+	// GitHub's Macs often read their own disk from memory, which says nothing
+	// about the mount. There only the limit above counts.
+	if os.Getenv(nativeFSKitUnsignedEnv) == "" && (mountedCold/nativeCold < 0.10 || mountedWarm/nativeWarm < 0.05) {
 		t.Fatalf("mounted/native throughput ratio too low: cold=%.3f warm=%.3f", mountedCold/nativeCold, mountedWarm/nativeWarm)
 	}
 
