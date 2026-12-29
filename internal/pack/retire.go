@@ -83,6 +83,13 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 		return RetireLooseResult{}, err
 	}
 	defer resolver.Close()
+	if options.Apply {
+		if reusable, err := resolver.CanReuse(storeDir); err != nil {
+			return RetireLooseResult{}, err
+		} else if !reusable {
+			return RetireLooseResult{}, errors.New("refusing loose retirement until pack publication is complete")
+		}
+	}
 	workers, err = retirementWorkerCount(resolver, workers)
 	if err != nil {
 		return RetireLooseResult{}, err

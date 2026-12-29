@@ -422,6 +422,39 @@ func (r *Resolver) OSCacheBypassApplied() bool { return r.bypassOSCacheApplied }
 
 func (r *Resolver) Generation() string { return r.generation }
 
+// CanReuse runs under the objects lock. A lease keeps an old pack readable
+// but the next build uses the published generation. After a crash the head
+// or even just a successor marker can be ahead of CURRENT.
+func (r *Resolver) CanReuse(storeDir string) (bool, error) {
+	packs := filepath.Join(storeDir, "packs")
+	if r.directory != filepath.Join(packs, r.generation) {
+		return false, errors.New("pack reader belongs to a different store")
+	}
+	current, err := CurrentGeneration(storeDir)
+	if err != nil || current != r.generation {
+		return false, err
+	}
+	if _, err := os.Lstat(filepath.Join(packs, publicationHeadFilename)); errors.Is(err, os.ErrNotExist) {
+		// The next build will migrate a legacy pack.
+		return false, nil
+	}
+	head, _, err := readPublicationHead(packs)
+	if err != nil || head.Generation != current {
+		return false, err
+	}
+	if head.StoreID != "" {
+		identity, err := readPackStoreIdentity(packs)
+		if err != nil {
+			return false, err
+		}
+		if head.StoreID != identity.StoreID {
+			return false, errors.New("pack publication belongs to a different store")
+		}
+	}
+	_, pending, err := findPublishedSuccessor(packs, head)
+	return err == nil && !pending, err
+}
+
 func (r *Resolver) ObjectCount() int64 { return r.objectCount }
 
 func (r *Resolver) objectAt(position int64) (Object, error) {
