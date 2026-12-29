@@ -133,7 +133,7 @@ func TestScanConcurrentRetirement(t *testing.T) {
 	for _, file := range []string{"delta", "backing"} {
 		for _, change := range []string{
 			"retired", "missing file", "missing directory", "old retirement", "incomplete retirement",
-			"same state in another directory", "active again", "invalid suffix", "linked file", "linked directory",
+			"same state in another directory", "hardlinked state", "active again", "invalid suffix", "linked file", "linked directory",
 		} {
 			t.Run(file+"/"+change, func(t *testing.T) {
 				store := t.TempDir()
@@ -175,12 +175,17 @@ func TestScanConcurrentRetirement(t *testing.T) {
 						writeJSONFile(t, filepath.Join(retired, "state.json"), state)
 					case "incomplete retirement":
 						err = os.Remove(filepath.Join(retired, filepath.Base(path)))
-					case "same state in another directory":
-						if err := os.Rename(retired, filepath.Join(store, "unrelated")); err != nil {
+					case "same state in another directory", "hardlinked state":
+						other := filepath.Join(store, "unrelated")
+						if err := os.Rename(retired, other); err != nil {
 							t.Fatal(err)
 						}
-						writeJSONFile(t, filepath.Join(retired, "state.json"), state)
 						writeSizedFile(t, filepath.Join(retired, filepath.Base(path)), 13)
+						if change == "hardlinked state" {
+							err = os.Link(filepath.Join(other, "state.json"), filepath.Join(retired, "state.json"))
+						} else {
+							writeJSONFile(t, filepath.Join(retired, "state.json"), state)
+						}
 					case "active again":
 						writeJSONFile(t, filepath.Join(active, "state.json"), state)
 					case "invalid suffix":
