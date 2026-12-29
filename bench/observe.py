@@ -27,7 +27,7 @@ def log(process):
 def serve(interval):
     p = subprocess.Popen([binary, "fs", "serve", "--apply", "--canonical-namespace",
                           "--mount", home / "fold-fs", "--native-root", home / "fold-native",
-                          "--enrollment-interval", interval, "--enrollment-stable-for", "1m"],
+                          "--enrollment-interval", interval, "--enrollment-stable-for", "0s"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     threading.Thread(target=log, args=(p,), daemon=True).start()
     try:
@@ -83,7 +83,7 @@ for i in range(size):
                            for _ in range(rng.randint(5, 90)))
     path.write_bytes(files[path])
     os.utime(path, (time.time() - 9000,) * 2)
-first = serve("0s")
+first = serve("1s")
 try:
     print(run(binary, "fs", "namespace", "activate", "--apply")[-240:])
     compare()
@@ -170,3 +170,4 @@ compare()
 print("RESULT all ordinary files", len(files))
 if error:
     raise error
+
