@@ -348,7 +348,17 @@ func (h *windowsHost) Write(_ string, data []byte, offset int64, handle uint64) 
 	return n
 }
 
-func (h *windowsHost) Truncate(name string, size int64, handle uint64) int {
+func (h *windowsHost) Truncate(name string, size int64, handle uint64) (out int) {
+	if os.Getenv("RUNNER_ENVIRONMENT") == "github-hosted" && os.Getenv("FOLD_TRUNCATE_DIAGNOSTIC") != "" {
+		mark := func(phase string) {
+			fmt.Fprintf(os.Stderr, "TRUNCATE %s %d at=%d handle=%d code=%d\n", phase, size, time.Now().UnixNano(), handle, out)
+			if size == 81486 && os.Getenv("FOLD_TRUNCATE_DIAGNOSTIC") == phase {
+				time.Sleep(8 * time.Second)
+			}
+		}
+		mark("before")
+		defer mark("after")
+	}
 	if handle == noHandle {
 		return h.answer("truncate", h.core.TruncatePath(h.realName(name), size))
 	}
