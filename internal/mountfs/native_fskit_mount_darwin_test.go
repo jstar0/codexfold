@@ -324,6 +324,45 @@ func TestNativeFSKitMountedDeleteWhileReading(t *testing.T) {
 	}
 }
 
+// A file that is only ever replaced has its name all the time. A program that
+// finds the old one just before must still be able to open it.
+func TestNativeFSKitMountedReplaceWhileOpening(t *testing.T) {
+	target := filepath.Join(nativeFSKitMountedTestRoot(t), "replace-while-opening.jsonl")
+	version := func(round int) []byte { return bytes.Repeat([]byte(fmt.Sprintf("%015d\n", round)), 200) }
+	writeMountedTestFile(t, target, version(0))
+	done := make(chan struct{})
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer close(done)
+	for range 5 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				data, err := os.ReadFile(target)
+				if err != nil {
+					t.Errorf("open and read: %v", err)
+					return
+				}
+				if len(data) != 200*16 || !bytes.Equal(data, bytes.Repeat(data[:16], 200)) {
+					t.Errorf("%d bytes are not one whole version", len(data))
+					return
+				}
+			}
+		})
+	}
+	next := target + ".new"
+	for round, end := 1, time.Now().Add(10*time.Second); time.Now().Before(end) && !t.Failed(); round++ {
+		writeMountedTestFile(t, next, version(round))
+		if err := os.Rename(next, target); err != nil {
+			t.Errorf("round %d: %v", round, err)
+		}
+	}
+}
+
 func TestNativeFSKitMountedArchiveRoundTripAndMmap(t *testing.T) {
 	mountPoint := nativeFSKitMountPoint(t)
 	relativeDirectory := filepath.Join("2099", "12", "31")
