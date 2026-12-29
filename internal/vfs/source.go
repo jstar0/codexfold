@@ -100,6 +100,10 @@ func (s *Session) Adopt(loaded *Session) (bool, error) {
 		s.state = loaded.state
 	}
 	s.source, loaded.source = loaded.source, s.source
-	s.recoveryDeferred = s.recoveryDeferred && loaded.recoveryDeferred
+	// An on-demand reader has not attempted recovery. Only the result of
+	// an actual recovery can change whether this file is writable.
+	if loaded.recoveryDeferred != ErrSessionRecoveryDeferred {
+		s.recoveryDeferred = loaded.recoveryDeferred
+	}
 	return true, nil
 }

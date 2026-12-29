@@ -24,6 +24,8 @@ type SessionOptions struct {
 	Reader         ObjectReader
 	NativeSnapshot NativeFile
 	DeferRecovery  bool
+	// Only a mount that will retry recovery may serve a file read-only
+	// if the disk filled up after a write and before its checkpoint.
 	ReadOnFullDisk bool
 	Budget         storage.Checker
 	BeforeCOWPhase func(string) error
@@ -38,7 +40,7 @@ type Session struct {
 	readerLeases     map[uint64]int
 	readerLeaseFiles map[uint64]*storage.Lease
 	writerOpen       bool
-	recoveryDeferred bool
+	recoveryDeferred error
 	// unfinishedCOW is the last journal record of a finished copy-on-write
 	// while it could not be written yet, on a full disk for example.
 	unfinishedCOW  *JournalRecord
@@ -180,7 +182,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 	session := &Session{
 		state: state, statePath: statePath, directory: directory, source: &source{view: view},
 		readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease),
-		recoveryDeferred: options.DeferRecovery, budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
+		budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
 	}
 	var writer *WriteHandle
 	if reservedLease != nil {
@@ -188,17 +190,21 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		writer = &WriteHandle{session: session, leasePath: leasePath, lease: reservedLease}
 	}
 	if options.DeferRecovery {
+		session.recoveryDeferred = ErrSessionRecoveryDeferred
 		return session, nil, nil
 	}
 	if reservedLease == nil && session.nothingToRecover() {
 		session.prepareReading(session.state.Generation)
 		return session, nil, nil
 	}
-	if err := session.recover(ctx, reservedLease != nil); err != nil {
+	if err := session.recover(ctx, reservedLease != nil, options.ReadOnFullDisk && !reserveWriter); err != nil {
 		if writer != nil {
 			_ = writer.Close()
 		}
 		return nil, nil, err
+	}
+	if session.recoveryDeferred != nil {
+		return session, nil, nil
 	}
 	if recovered, err := LoadSessionState(statePath); err == nil {
 		session.state = recovered
@@ -349,11 +355,18 @@ func (s *Session) releaseReader(generation uint64, source *source) error {
 	return errors.Join(lease.Close(), source.release())
 }
 
+// DeferredRecovery says why this session can only be read until the next reload.
+func (s *Session) DeferredRecovery() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recoveryDeferred
+}
+
 func (s *Session) OpenWriter() (*WriteHandle, error) {
 	s.mu.Lock()
-	if s.recoveryDeferred {
+	if err := s.recoveryDeferred; err != nil {
 		s.mu.Unlock()
-		return nil, ErrSessionRecoveryDeferred
+		return nil, err
 	}
 	if s.writerOpen {
 		s.mu.Unlock()

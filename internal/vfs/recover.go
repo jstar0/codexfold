@@ -12,7 +12,8 @@ import (
 	"strings"
 )
 
-func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
+func (s *Session) recover(ctx context.Context, writerLeaseHeld, readOnFullDisk bool) error {
+	opened := s.state
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -197,6 +198,10 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld bool) error {
 		return err
 	}
 	if err := refreshSessionStateCheckpoint(s.statePath, persisted); err != nil {
+		if _, full := err.(*checkpointNeedsSpace); full && readOnFullDisk && opened == persisted && terminalJournalRecords(ordered) {
+			s.recoveryDeferred = fmt.Errorf("%w: serving read-only until there is room: %w", ErrSessionRecoveryDeferred, err)
+			return nil
+		}
 		if !recoveryLeaseHeld {
 			return err
 		}
@@ -531,7 +536,7 @@ func RecoverSessionJournalWithWriterLease(ctx context.Context, statePath string)
 	}
 	statePath = filepath.Clean(statePath)
 	session := &Session{state: state, statePath: statePath, directory: filepath.Dir(statePath)}
-	if err := session.recover(ctx, true); err != nil {
+	if err := session.recover(ctx, true, false); err != nil {
 		return SessionState{}, err
 	}
 	return LoadSessionStateWithWriterLease(statePath)
@@ -698,8 +703,8 @@ func compactOperationGeneration(operationID string) (uint64, bool) {
 }
 
 func (s *Session) Recover(ctx context.Context) error {
-	if s.recoveryDeferred {
-		return ErrSessionRecoveryDeferred
+	if err := s.DeferredRecovery(); err != nil {
+		return err
 	}
-	return s.recover(ctx, false)
+	return s.recover(ctx, false, false)
 }

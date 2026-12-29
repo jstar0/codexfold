@@ -1949,6 +1949,14 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 	}
 	f.mu.Lock()
 	sessionID, exists := f.paths[oldPath]
+	for _, id := range []string{sessionID, f.paths[newPath]} {
+		if session := f.sessions[id]; session != nil {
+			if err := session.DeferredRecovery(); err != nil {
+				f.mu.Unlock()
+				return errnoFor(err)
+			}
+		}
+	}
 	if !exists {
 		if _, hidden := f.retained[oldPath]; hidden && !f.managedNamespace.Native[oldPath] {
 			f.mu.Unlock()
@@ -2098,6 +2106,10 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 			if publisher == nil || session == nil || fskitOpenUnlinkPath(cleaned) {
 				f.mu.Unlock()
 				return syscall.EPERM
+			}
+			if err := session.DeferredRecovery(); err != nil {
+				f.mu.Unlock()
+				return errnoFor(err)
 			}
 			if _, publishing := f.publishingManagedDeletions[sessionID]; publishing {
 				f.mu.Unlock()

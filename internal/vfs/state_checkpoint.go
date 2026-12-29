@@ -66,6 +66,12 @@ var stateCheckpointCandidateSynced func(string)
 var writeCheckpointData = (*os.File).Write
 var sessionCheckpointLockTimeout = 10 * time.Second
 
+// Only the new checkpoint could not be written. The old catalog is still
+// authoritative and the replacement was verified under the checkpoint lock.
+type checkpointNeedsSpace struct{ error }
+
+func (e *checkpointNeedsSpace) Unwrap() error { return e.error }
+
 func publishSessionState(path string, state SessionState) error {
 	return publishSessionStateAt(path, "", state, filepath.Dir(path), nil, false)
 }
@@ -249,6 +255,17 @@ func refreshSessionStateCheckpointWithActiveIdentityLocked(path string, state Se
 	checkpointSHA256 := digestStateBytes(checkpointData)
 	checkpointName := stateCheckpointFilename(state.Generation, checkpoint.Sequence, checkpointSHA256)
 	if err := writeImmutableStateCheckpoint(directory, checkpointName, checkpointData); err != nil {
+		if !pinned && activeIdentity == nil && checkpointDiskFull(err) {
+			// Do not read through an interrupted publication or unexplained
+			// data. Only the identity of the active file may have changed.
+			exact, loadErr := loadStateCheckpointChain(directory, state.SessionID, true)
+			if loadErr == nil && exact.catalog == chain.catalog {
+				exact.checkpoint = checkpoint
+				if verifyErr := verifyStateCheckpointArtifactsForChain(directory, exact); verifyErr == nil {
+					return &checkpointNeedsSpace{err}
+				}
+			}
+		}
 		return err
 	}
 	if err := writeStateCatalog(directory, sessionStateCatalog{

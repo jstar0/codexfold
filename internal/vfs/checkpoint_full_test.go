@@ -53,11 +53,17 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer reopened.Close()
+			if err := reopened.DeferredRecovery(); !errors.Is(err, syscall.ENOSPC) || !errors.Is(err, ErrSessionRecoveryDeferred) {
+				t.Fatalf("pending checkpoint: %v", err)
+			}
 			if _, err := reopened.OpenWriter(); !errors.Is(err, ErrSessionRecoveryDeferred) {
 				t.Fatalf("write without a checkpoint: %v", err)
 			}
 			if _, err := reopened.Compact(t.Context(), CompactOptions{}); !errors.Is(err, ErrSessionRecoveryDeferred) {
 				t.Fatalf("compact without a checkpoint: %v", err)
+			}
+			if err := reopened.Recover(t.Context()); !errors.Is(err, ErrSessionRecoveryDeferred) {
+				t.Fatalf("recover through a read-only session: %v", err)
 			}
 			if _, _, err := OpenSessionWithWriter(t.Context(), options); !errors.Is(err, syscall.ENOSPC) {
 				t.Fatalf("writer reservation without a checkpoint: %v", err)
@@ -82,6 +88,9 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 			defer reloaded.Close()
 			if ok, err := reopened.Adopt(reloaded); err != nil || !ok {
 				t.Fatalf("reload after freeing space: %t, %v", ok, err)
+			}
+			if err := reopened.DeferredRecovery(); err != nil {
+				t.Fatal(err)
 			}
 			if current, err := loadStateCatalog(session.directory); err != nil || current.Sequence <= before.Sequence {
 				t.Fatalf("checkpoint was not retried: %v", err)
