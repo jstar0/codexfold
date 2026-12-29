@@ -8,6 +8,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- A file folded just as a pack was replaced could become unreadable after
+  a restart. The old pack still held bytes the new one had dropped. Folding
+  now keeps those bytes separately until the next pack includes them.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
