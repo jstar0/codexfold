@@ -24,6 +24,7 @@ type SessionOptions struct {
 	Reader         ObjectReader
 	NativeSnapshot NativeFile
 	DeferRecovery  bool
+	ReadOnFullDisk bool
 	Budget         storage.Checker
 	BeforeCOWPhase func(string) error
 }

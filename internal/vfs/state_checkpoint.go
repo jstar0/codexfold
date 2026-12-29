@@ -63,6 +63,7 @@ type stateCheckpointChain struct {
 
 var stateCheckpointBytesHashed func(int64)
 var stateCheckpointCandidateSynced func(string)
+var writeCheckpointData = (*os.File).Write
 var sessionCheckpointLockTimeout = 10 * time.Second
 
 func publishSessionState(path string, state SessionState) error {
@@ -735,7 +736,7 @@ func writeImmutableStateCheckpoint(metadataDirectory string, name string, data [
 		_ = temporary.Close()
 		return err
 	}
-	if _, err := temporary.Write(data); err != nil {
+	if _, err := writeCheckpointData(temporary, data); err != nil {
 		_ = temporary.Close()
 		return fmt.Errorf("write session state checkpoint: %w", err)
 	}
