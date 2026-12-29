@@ -2134,6 +2134,9 @@ func (f *Filesystem) waitUntilClosed(name string) {
 		open := f.nameInUseLocked(cleaned)
 		f.mu.RUnlock()
 		if !open || time.Now().After(deadline) {
+			if left := time.Until(deadline); left < unlinkPatience-900*time.Microsecond {
+				fmt.Fprintf(os.Stderr, "BUSY waited, still open %t\n", open)
+			}
 			return
 		}
 	}
