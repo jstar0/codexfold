@@ -40,6 +40,37 @@ macOS keeps some state of its own that is easy to break:
 - **Look at the module's path after a restart**, with `pluginkit -mAvvv -p com.apple.fskit.fsmodule`. Every copy of the App that macOS has ever seen is a candidate, also one in a backup folder.
 - **A slow answer is not an outage.** On a busy Mac, the check for the mount runs out of time while everything works. The supervisor then asks the daemon, and reports a problem only when the daemon does not answer either.
 
+## Running the Windows and Linux release tests
+
+Open **Actions → Release tests → Run workflow**. Enter a published version
+such as `v0.6.0-beta.3` or the ID after `/actions/runs/` in the URL of a
+successful **CI** run in this repository. The Windows setup and Linux
+archives must still be available. The workflow verifies their digests.
+For a published release, it checks the downloads against `checksums.txt`.
+
+The **report** job puts one row per system in the run summary. A missing
+result fails the report. Open the corresponding job to see the first error.
+
+- Windows installs an earlier test build, updates it with the selected
+  installer and removes it. Ubuntu 22.04, Ubuntu 24.04 arm64 and Ubuntu
+  26.04 run the installation test with the selected archive.
+- Windows and Ubuntu 26.04 also run four writers against 200 generated
+  files for ten minutes. The test kills and restarts its own service.
+  A Windows deletion that returns during a kill and leaves all the old
+  bytes is counted separately. A successful truncate must give exactly
+  the requested bytes.
+- After writes stop, the test samples the numbers of folded files,
+  retained originals and loose objects every ten seconds for five to
+  fifteen minutes. Check the CPU reading for each minute too. A service
+  can stay busy even when the counts stop changing.
+- The test compares the files, stops the service, rebuilds the pack and
+  runs both doctors. It checks the bytes and directory listings again
+  after restart, restore and deactivation.
+
+Use disposable GitHub runners only. A passing run does not cover a power
+cut or everyday use on a personal computer. Keep the job link and any
+warnings from the service with the release evidence.
+
 ## Release
 
 1. Put the new version in `VERSION`, `CHANGELOG.md`, `docs/releases/v<version>.md` and the App's version and build number, in one pull request.
