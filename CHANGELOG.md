@@ -31,6 +31,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   take it for two files. A program was then told that a file was gone while it was
   still there, or that a file it wanted to replace did not exist. No content was
   lost.
+- On macOS, a file can be deleted or replaced while a program is just opening or
+  closing it, and whoever has it open can read and write it until they close it.
+  Before, deleting it failed with "resource busy" in rare cases.
 - On macOS, a folder can be listed while files in it come and go. Before, any
   change in between ended the listing with "Stale NFS file handle". Codex ran into
   this at its start, when it packs old sessions.

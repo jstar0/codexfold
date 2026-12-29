@@ -181,7 +181,7 @@ final class CodexFoldOperationsVolume: CodexFoldVolume, FSVolume.Operations, FSV
     func closeItem(_ item: FSItem, modes: FSVolume.OpenModes, replyHandler: @escaping ((any Error)?) -> Void) {
         let writable = (item as? CodexFoldItem)?.io()?.writable == true
         if modes.isEmpty || (writable && !modes.contains(.write)) {
-            closeFile(item)
+            closeFile(item, last: modes.isEmpty)
         }
         replyHandler(nil)
     }
