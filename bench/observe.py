@@ -27,7 +27,7 @@ def log(process):
 def serve(interval):
     p = subprocess.Popen([binary, "fs", "serve", "--apply", "--canonical-namespace",
                           "--mount", home / "fold-fs", "--native-root", home / "fold-native",
-                          "--enrollment-interval", interval, "--enrollment-stable-for", "0s"],
+                          "--enrollment-interval", interval, "--enrollment-stable-for", "1s"],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     threading.Thread(target=log, args=(p,), daemon=True).start()
     try:
@@ -170,4 +170,5 @@ compare()
 print("RESULT all ordinary files", len(files))
 if error:
     raise error
+
 
