@@ -13,6 +13,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On a store made by an older version, a pack may lack part of a folded file.
+  When turning CodexFold off, it can now use the retained original if its size
+  and SHA-256 still match the folded base. It writes back later appends too.
+  If restoration fails, the message no longer promises the file is readable.
 - If the service stopped just after a write and the disk is full, the last
   file can be read while its checkpoint waits for space. It stays read-only
   until the service can record the change. Uncertain files stay untouched.
@@ -57,6 +61,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   This happens only if the dropped original is all that changed and the ordinary file,
   archived or not, still begins with the bytes it was given. Otherwise nothing is
   touched. The log says so once, and `codexfold fs restore-all` names the session.
+- When CodexFold cannot read one or more session records, the error now
+  names the first affected session and gives the reason along with the count.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.

@@ -130,7 +130,7 @@ func newFSRestoreAllCommand() *cobra.Command {
 			_, printErr := fmt.Fprintf(command.OutOrStdout(), "dry_run=%t named=%d restored=%d failed=%d hidden=%d unresolved=%d managed_left=%d only_in_store=%d ready_to_deactivate=%t\n",
 				result.DryRun, len(result.Named), len(result.Restored), len(result.Failed), result.Hidden, len(result.Unresolved), result.ManagedLeft, len(result.StoredOnly), result.Ready)
 			if len(result.failedFiles) != 0 && printErr == nil {
-				_, printErr = fmt.Fprintf(command.OutOrStdout(), "These files were not turned back. CodexFold still serves them, and nothing was lost:\n%s\n", strings.Join(result.failedFiles, "\n"))
+				_, printErr = fmt.Fprintf(command.OutOrStdout(), "Keep fold-store, fold-native and the session folders. CodexFold could not restore these files:\n%s\n", strings.Join(result.failedFiles, "\n"))
 			}
 			if len(result.StoredOnly) != 0 && printErr == nil {
 				_, printErr = fmt.Fprintf(command.OutOrStdout(), "These sessions were folded by hand and have no ordinary file. Before you delete %s, put back each one you want to keep with `codexfold materialize <session-id>`:\n%s\n",
@@ -345,7 +345,7 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 	}
 	result.Ready = apply && len(result.Failed) == 0 && first
 	if len(result.Failed) != 0 {
-		return result, fmt.Errorf("%d restore step(s) failed; the files are still served by CodexFold and nothing was lost", len(result.Failed))
+		return result, fmt.Errorf("%d restore step(s) failed. Keep fold-store, fold-native and the session folders until you have verified the files", len(result.Failed))
 	}
 	for _, id := range slices.Sorted(maps.Keys(refused)) {
 		result.Refused = append(result.Refused, id+": "+refused[id])

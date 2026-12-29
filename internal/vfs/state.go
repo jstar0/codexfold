@@ -63,7 +63,15 @@ type SessionStateIssuesError struct {
 }
 
 func (e *SessionStateIssuesError) Error() string {
-	return fmt.Sprintf("managed session discovery found %d isolated state issue(s)", len(e.Issues))
+	summary := fmt.Sprintf("managed session discovery found %d isolated state issue(s)", len(e.Issues))
+	// A restore can repeat this message for many files. Show one cause
+	// here and keep all of them available through Unwrap.
+	for _, issue := range e.Issues {
+		if issue.Err != nil {
+			return fmt.Sprintf("%s (%s, session %q): %v", summary, issue.Kind, issue.SessionID, issue.Err)
+		}
+	}
+	return summary
 }
 
 func (e *SessionStateIssuesError) Unwrap() []error {
