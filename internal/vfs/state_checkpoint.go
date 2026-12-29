@@ -1188,7 +1188,7 @@ func inspectPublishedSessionState(path string) (SessionState, error) {
 	if stateErr != nil {
 		return SessionState{}, fmt.Errorf("primary session state requires checkpoint recovery: %w", stateErr)
 	}
-	return SessionState{}, errors.New("primary session state differs from its published checkpoint")
+	return SessionState{}, observeCheckpointDifference(path, state, data, chain.checkpoint.State)
 }
 
 func recoverSessionStateFromCheckpoint(path string) (SessionState, error) {

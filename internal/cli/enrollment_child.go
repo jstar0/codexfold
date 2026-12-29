@@ -94,7 +94,7 @@ func runEnrollmentChild(ctx context.Context, args []string) ([]byte, error) {
 	} else if command.ProcessState != nil {
 		cpu := command.ProcessState.UserTime() + command.ProcessState.SystemTime()
 		fmt.Fprintf(os.Stderr, "WORK us=%d cpu=%d ok=%v\n", time.Since(started).Microseconds(), cpu.Microseconds(), err == nil)
-		if strings.Contains(stderr.String(), "RECHECK id=") {
+		if strings.Contains(stderr.String(), "RECHECK id=") || strings.Contains(stderr.String(), "UNPROVED id=") || strings.Contains(stderr.String(), "CONFIRMED kind=") {
 			fmt.Fprintln(os.Stderr, stderr.String())
 		}
 	}

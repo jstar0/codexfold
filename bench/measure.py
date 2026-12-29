@@ -47,6 +47,12 @@ def capture(directory, relative=None):
 
 
 def classify(line):
+    if "UNPROVED id=" in line:
+        raise AssertionError(line)
+    publication = re.search(r"CONFIRMED kind=(\w+) id=(\S+) .*proof=verified primary=current", line)
+    if publication:
+        with checks_lock:
+            publications[publication[1]] += 1
     match = re.search(r"RECHECK id=(\S+) kind=(\S+) missing=(\w+)", line)
     if not match:
         return
@@ -220,6 +226,7 @@ all_rows = []
 root = home / "fold-store/fs"
 snapshots = {}
 moves = Counter()
+publications = Counter()
 checks_lock = threading.Lock()
 failed = threading.Event()
 rng = random.Random(7)
@@ -259,6 +266,7 @@ try:
     print("COSTS", dict(costs))
     compare()
     print("RESULT all files on mount", len(files))
+    print("RESULT confirmed concurrent publications", dict(publications))
     if not complete.is_set():
         raise TimeoutError("cleanup incomplete")
     restore()
@@ -270,3 +278,4 @@ print(run(binary, "fs", "namespace", "deactivate", "--apply")[-240:])
 assert all(not (home / name).is_symlink() and not (home / name).is_junction() for name in ("sessions","archived_sessions"))
 compare()
 print("RESULT all ordinary files", len(files))
+print("RESULT final publications", dict(publications), "verified moves", dict(moves))
