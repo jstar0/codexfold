@@ -3632,17 +3632,14 @@ func requireStorageHealth(ctx context.Context, store string) error {
 	if err != nil {
 		return err
 	}
-	if packReport.IssueCount != 0 {
-		return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
+	if err := packReport.Err(); err != nil {
+		return err
 	}
 	foldReport, err := doctorFoldStoreAfter(ctx, store, packReport)
 	if err != nil {
 		return err
 	}
-	if foldReport.IssueCount != 0 {
-		return fmt.Errorf("fold doctor reported %d issues", foldReport.IssueCount)
-	}
-	return nil
+	return foldReport.Err()
 }
 
 func assessStoreMutation(ctx context.Context, store string, projection storage.Projection) (storage.Assessment, error) {
@@ -3910,20 +3907,14 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 			if err != nil {
 				return err
 			}
-			if packReport.IssueCount != 0 {
-				return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
-			}
-			return nil
+			return packReport.Err()
 		}},
 		{Component: fsctl.ComponentManifest, Run: func(ctx context.Context) error {
 			report, err := doctorFoldStoreAfter(ctx, store, packReport)
 			if err != nil {
 				return err
 			}
-			if report.IssueCount != 0 {
-				return fmt.Errorf("fold doctor reported %d issues", report.IssueCount)
-			}
-			return nil
+			return report.Err()
 		}},
 		{Component: fsctl.ComponentStorage, Run: func(ctx context.Context) error {
 			var err error

@@ -8,6 +8,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- Folding a replaced file just after a pack was built no longer stops cleanup
+  or shows a verification warning when the whole file still reads back correctly.
+  The pack alone must still give back every byte before a copy is removed.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
