@@ -33,9 +33,9 @@ sub("        try client.remove(join(directory.entry.path, nameString), directory
         }
         logger.notice("NOTE remove \\(asked, privacy: .public) done")
 """)
-sub("        try client.rename(sourcePath, destinationPath)\n",
+sub("        try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)\n",
     """        logger.notice("NOTE rename to \\(destinationPath, privacy: .public) begins")
-        do { try client.rename(sourcePath, destinationPath) } catch {
+        do { try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID) } catch {
             logger.notice("NOTE rename to \\(destinationPath, privacy: .public) fails \\(String(describing: error), privacy: .public)")
             throw error
         }
