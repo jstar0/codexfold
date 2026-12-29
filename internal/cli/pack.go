@@ -98,6 +98,7 @@ func newPackDoctorCommand() *cobra.Command {
 	var storeDir string
 	var jsonOutput bool
 	var newOnly bool
+	var afterFolding bool
 	var rereadBytes int64
 	command := &cobra.Command{
 		Use:   "doctor",
@@ -111,6 +112,9 @@ func newPackDoctorCommand() *cobra.Command {
 			verify := pack.Doctor
 			if newOnly {
 				verify = pack.ProveCurrent
+				if afterFolding {
+					verify = pack.CheckAfterFolding
+				}
 			}
 			store := resolveFoldStore(home, storeDir)
 			result, err := verify(command.Context(), store)
@@ -124,7 +128,7 @@ func newPackDoctorCommand() *cobra.Command {
 			}
 			if newOnly && result.IssueCount != 0 {
 				// A folding cycle acts on the exit status alone.
-				return fmt.Errorf("pack doctor reported %d issue(s): %s", result.IssueCount, result.Issues[0].Message)
+				return result.Err()
 			}
 			if jsonOutput {
 				return writeJSON(command, result)
@@ -137,6 +141,8 @@ func newPackDoctorCommand() *cobra.Command {
 	command.Flags().StringVar(&storeDir, "store", "", "Fold store directory; defaults to <codex-home>/fold-store")
 	command.Flags().Int64Var(&rereadBytes, "reread-bytes", 0, "With --new-only, also reread about this many bytes that were last checked a month ago")
 	command.Flags().BoolVar(&newOnly, "new-only", false, "Read back only what no earlier check proved, and fail when something is damaged")
+	command.Flags().BoolVar(&afterFolding, "after-folding", false, "Check files folded since the pack was built too")
+	_ = command.Flags().MarkHidden("after-folding")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
 }

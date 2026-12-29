@@ -1186,14 +1186,12 @@ func TestFSEnrollmentApplyBatchesDaemonFoldsBeforeOnePackBuild(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
-	oldHealthProbe := enrollmentStorageHealthProbe
-	enrollmentStorageHealthProbe = func(context.Context, string) error {
-		if len(events) != 0 {
-			events = append(events, "health probe")
-		}
-		return nil
+	oldHealthProbe := verifyEnrollmentFold
+	verifyEnrollmentFold = func(context.Context, string) (bool, error) {
+		events = append(events, "health probe")
+		return false, nil
 	}
-	t.Cleanup(func() { enrollmentStorageHealthProbe = oldHealthProbe })
+	t.Cleanup(func() { verifyEnrollmentFold = oldHealthProbe })
 	oldGC := runEnrollmentStorageGC
 	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
 		return storage.StorageGCResult{}, nil
