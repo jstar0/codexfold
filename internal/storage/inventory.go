@@ -275,6 +275,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		statePath := filepath.Join(directory, "state.json")
 		stateInfo, err := os.Lstat(statePath)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=inspect-state missing=%t err=%v\n", entry.Name(), errors.Is(err, os.ErrNotExist), err)
 			return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
 		}
 		if !stateInfo.Mode().IsRegular() {
@@ -282,6 +283,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 		data, err := replacefile.Read(statePath)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=read-state missing=%t err=%v\n", entry.Name(), errors.Is(err, os.ErrNotExist), err)
 			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
 		}
 		var state stateRecord
@@ -373,21 +375,14 @@ func (s *scanner) calculateLogicalBytes() error {
 		if state.BackingPath != "" {
 			info, err := os.Stat(state.BackingPath)
 			if err != nil {
+				fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=backing missing=%t err=%v\n", sessionID, errors.Is(err, os.ErrNotExist), err)
 				return fmt.Errorf("stat writable backing for %s: %w", sessionID, err)
 			}
 			bytes = info.Size()
 		} else {
 			info, err := os.Stat(state.DeltaPath)
 			if err != nil {
-				dir := filepath.Join(s.store, "fs", "sessions", sessionID)
-				_, dirErr := os.Lstat(dir)
-				_, stateErr := os.Lstat(filepath.Join(dir, "state.json"))
-				retired, _ := filepath.Glob(filepath.Join(s.store, "fs", "retired", sessionID+"-*"))
-				fmt.Fprintf(os.Stderr, "MISSING id=%s directory=%v state=%v retired=%d\n", sessionID, dirErr, stateErr, len(retired))
-				for _, dest := range retired {
-					_, previous := os.Lstat(filepath.Join(dest, filepath.Base(state.DeltaPath)))
-					fmt.Fprintf(os.Stderr, "RETIRED id=%s stateDir=%s previousDelta=%v\n", sessionID, filepath.Base(dest), previous)
-				}
+				fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=delta missing=%t err=%v\n", sessionID, errors.Is(err, os.ErrNotExist), err)
 				return fmt.Errorf("stat active delta for %s: %w", sessionID, err)
 			}
 			var overflow bool
