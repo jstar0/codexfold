@@ -1294,7 +1294,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     /// The name to ask the service about. A deleted file has none, and the next
     /// file of that name is another one.
     private func name(of item: CodexFoldItem) throws -> String {
-        guard !item.deleted else { throw POSIXError(.ESTALE) }
+        guard !item.deleted else { throw POSIXError(.ENOENT) }
         return item.entry.path
     }
 
@@ -1500,7 +1500,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         if item.deleted {
             // Deleted meanwhile. This may be the next file of that name.
             closeIO(io)
-            throw POSIXError(.ESTALE)
+            throw POSIXError(.ENOENT)
         }
         let installed = item.installIO(io, requiresWritable: writable)
         closeIO(installed.discarded)

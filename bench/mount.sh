@@ -12,7 +12,7 @@ sw_vers; xcodebuild -version
 
 log build
 [ "$what" = crash ] || [ "$what" = away ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
-{ [ "$what" = busy ] || [ "$what" = holders ]; } && { python3 "$root/bench/busynotes.py" "$root" ${3:+"$3"} || exit 1; }
+{ [ "$what" = busy ] || [ "$what" = holders ]; } && { if [ "${3:-}" = old ]; then (cd "$root/bench/old" && tar cf - .) | tar xf - -C "$root"; fi; python3 "$root/bench/busynotes.py" "$root" || exit 1; }
 # away ERRNO: the extension answers with another error while the service is away.
 [ "$what" = away ] && sed -i '' "s/POSIXError(\.EAGAIN)/POSIXError(.${2:-EAGAIN})/" "$root/platform/darwin/fskit/Extension/ProfileModule.swift" && grep -c "POSIXError(.${2:-EAGAIN})" "$root/platform/darwin/fskit/Extension/ProfileModule.swift"
 (cd "$root" && go build -o "$out/codexfold" ./cmd/codexfold) &

@@ -271,6 +271,59 @@ func TestNativeFSKitMountedSamePathRecreate(t *testing.T) {
 	}
 }
 
+// A file can be deleted while programs open, read and close it, and whoever has
+// it open reads that file to its end.
+func TestNativeFSKitMountedDeleteWhileReading(t *testing.T) {
+	target := filepath.Join(nativeFSKitMountedTestRoot(t), "delete-while-reading.jsonl")
+	done := make(chan struct{})
+	var readers sync.WaitGroup
+	defer readers.Wait()
+	defer close(done)
+	for range 4 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				file, err := os.Open(target)
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				if err != nil {
+					t.Errorf("open: %v", err)
+					return
+				}
+				var first []byte
+				line := make([]byte, 16)
+				for offset := int64(0); ; offset += 16 {
+					n, err := file.ReadAt(line, offset)
+					if n < len(line) {
+						if !errors.Is(err, io.EOF) {
+							t.Errorf("read at %d: %v", offset, err)
+						}
+						break
+					}
+					if first == nil {
+						first = bytes.Clone(line)
+					} else if !bytes.Equal(line, first) {
+						t.Errorf("one open file holds %q and then %q", first, line)
+						break
+					}
+				}
+				file.Close()
+			}
+		})
+	}
+	for round, end := 0, time.Now().Add(10*time.Second); time.Now().Before(end) && !t.Failed(); round++ {
+		writeMountedTestFile(t, target, bytes.Repeat([]byte(fmt.Sprintf("%015d\n", round)), 200))
+		if err := os.Remove(target); err != nil {
+			t.Errorf("round %d: %v", round, err)
+		}
+	}
+}
+
 func TestNativeFSKitMountedArchiveRoundTripAndMmap(t *testing.T) {
 	mountPoint := nativeFSKitMountPoint(t)
 	relativeDirectory := filepath.Join("2099", "12", "31")
