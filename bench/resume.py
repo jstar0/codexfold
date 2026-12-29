@@ -1,7 +1,7 @@
 """resume: does the real Codex go on with sessions that it has compressed itself?
 First in an ordinary folder, then on the mount, once with the compressed file
 as it is and once folded."""
-import ctypes, os, shutil, subprocess, sys, time
+import ctypes, os, shutil, sqlite3, subprocess, sys, time
 from pathlib import Path
 
 binary, work, resource = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -67,22 +67,73 @@ print("activate", done.returncode, (done.stdout + done.stderr)[-400:])
 
 libc = ctypes.CDLL(None, use_errno=True)
 day = first[0].parent
-for name in ("one", "two"): (day / name).write_text(name)
 def answer(call):
     ctypes.set_errno(0); code = call(); return "done" if code == 0 else os.strerror(ctypes.get_errno())
-print("RESULT link to a new name:", answer(lambda: libc.link(os.fsencode(day / "one"), os.fsencode(day / "three"))))
-print("RESULT link over a file:", answer(lambda: libc.link(os.fsencode(day / "one"), os.fsencode(day / "two"))), (day / "two").read_text())
-print("RESULT rename that must not overwrite, to a new name:", answer(lambda: libc.renamex_np(os.fsencode(day / "one"), os.fsencode(day / "four"), 4)))
-print("RESULT rename that must not overwrite, over a file:", answer(lambda: libc.renamex_np(os.fsencode(day / "one"), os.fsencode(day / "two"), 4)), (day / "two").read_text())
-for name in ("one", "two", "three", "four"): (day / name).unlink(missing_ok=True)
+for name in ("one", "two", "five"): (day / name).write_text(name)
+link = lambda a, b: answer(lambda: libc.link(os.fsencode(day / a), os.fsencode(day / b)))
+move = lambda a, b: answer(lambda: libc.renamex_np(os.fsencode(day / a), os.fsencode(day / b), 4))
+print("RESULT link to a new name:", link("one", "three"))
+print("RESULT link over a file:", link("one", "two"), (day / "two").read_text())
+said = move("one", "two"); kept = (day / "two").read_text()
+print("RESULT rename that must not overwrite, over a file:", said, "- it still holds", kept)
+if kept != "two" or said == "done": bad.append("a rename that must not overwrite did")
+said = move("one", "four"); print("RESULT rename that must not overwrite, to a new name:", said, sorted(p.name for p in day.iterdir() if len(p.name) < 6))
+# Somebody else makes the file in the moment between: many tries at once.
+import threading
+both = 0
+for n in range(200):
+    a, b, target = day / f"a{n}", day / f"b{n}", day / f"t{n}"
+    a.write_text("a"); b.write_text("b"); said = {}
+    go = threading.Barrier(2)
+    def one(name):
+        go.wait(); said[name] = move(f"{name}{n}", f"t{n}")
+    pair = [threading.Thread(target=one, args=(x,)) for x in "ab"]
+    for t in pair: t.start()
+    for t in pair: t.join()
+    won = [x for x in "ab" if said[x] == "done"]
+    if len(won) != 1 or target.read_text() != won[0]: both += 1; print("   ", n, said, target.read_text() if target.exists() else None)
+    for p in (a, b, target): p.unlink(missing_ok=True)
+print(f"RESULT two such renames to one name at the same time: {both} of 200 wrong"); 
+if both: bad.append("two renames both won")
+for name in ("one", "two", "three", "four", "five"): (day / name).unlink(missing_ok=True)
 
 go_on("on the mount, compressed before CodexFold", home, *first, "said before CodexFold")
+
+def pack(what, home, folded):
+    """An old session, and Codex told to pack old sessions."""
+    before = rollouts(home)
+    code, log = codex(home, words="said long ago")
+    plain = [p for p in rollouts(home) - before if p.name.endswith(".jsonl")][0]
+    data = plain.read_bytes()
+    if folded:
+        for _ in range(60):
+            if any(plain.name in p.read_text(errors="replace") for p in (work / "store/fs/sessions").glob("*/state.json")): break
+            time.sleep(1)
+        else: print("not folded within a minute")
+    old = time.time() - 10 * 86400; os.utime(plain, (old, old))
+    code, log = codex(home, "-c", "features.local_thread_store_compression=true", words="something else")
+    packed = Path(f"{plain}.zst"); now = None
+    if packed.exists(): now = subprocess.run(["zstd", "-dqc", str(packed)], capture_output=True).stdout
+    fine = now == data and not plain.exists()
+    print(f"RESULT {what}, Codex packs an old session: {'done' if fine else 'NOT DONE'}, packed {now is not None}, same {now == data}, plain file there {plain.exists()}", flush=True)
+    for db in home.glob("logs_*.sqlite"):
+        try:
+            for row in sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute("select level, feedback_log_body from logs where target like 'codex_rollout%' and level in ('WARN','ERROR','INFO') order by id desc limit 6"): print("   ", str(row)[:300])
+        except sqlite3.Error as error: print("   ", error)
+    if not fine: bad.append(what + ", packing"); print(log)
+    elif packed.exists(): go_on(what + ", packed by Codex", home, plain, data, "said long ago")
+
+pack("an ordinary folder", plainhome, False)
+pack("on the mount", home, True)
+
+# CodexFold stores a packed file itself once it has been left alone for a while.
 second = compressed(home, "said on the mount")
-for _ in range(60):
-    if any(second[0].name in p.read_text(errors="replace") for p in (work / "store/fs/sessions").glob("*/state.json")): break
-    time.sleep(1)
-else: print("not folded within a minute")
-go_on("on the mount, folded", home, *second, "said on the mount")
+native = work / "native" / second[0].relative_to(home).with_name(second[0].name + ".zst")
+for n in range(90):
+    if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", n * 10, "s"); break
+    time.sleep(10)
+else: print("RESULT the packed file was not stored in 15 minutes")
+go_on("on the mount, packed file stored by CodexFold", home, *second, "said on the mount")
 model.terminate()
 print("--- the service"); print((work.parent / "serve.log").read_text(errors="replace")[-1500:])
 sys.exit(bool(bad))

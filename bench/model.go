@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 func main() {
@@ -41,6 +42,7 @@ func main() {
 		if err != nil {
 			return
 		}
+		time.Sleep(6 * time.Second) // Codex packs old sessions while it waits
 		mu.Lock()
 		defer mu.Unlock()
 		turn++
