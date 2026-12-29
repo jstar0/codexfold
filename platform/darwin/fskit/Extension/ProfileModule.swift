@@ -1412,7 +1412,10 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         guard item.entry.type == .file else { return !writable }
         let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
-        return !writable && !nativePassthrough
+        // The health file is another one after every start of the service. The
+        // system keeps what it may cache for as long as a program reads it again
+        // and again, and that program would wait for the new one in vain.
+        return !writable && !nativePassthrough && item.entry.path != "/.codexfold-health"
     }
 
     func closeFile(_ item: FSItem) {
