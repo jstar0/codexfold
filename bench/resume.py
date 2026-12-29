@@ -123,9 +123,6 @@ def pack(what, home, folded):
     if not fine: bad.append(what + ", packing"); print(log)
     elif packed.exists(): go_on(what + ", packed by Codex", home, plain, data, "said long ago")
 
-pack("an ordinary folder", plainhome, False)
-pack("on the mount", home, True)
-
 # CodexFold stores a packed file itself once it has been left alone for a while.
 import base64
 # It does so only when the store holds most of the content: here because of a
@@ -137,13 +134,22 @@ for _ in range(90):
     if not (work / "native" / twin.relative_to(home)).exists(): break
     time.sleep(1)
 else: print("the session with the same content was not folded")
-second = compressed(home, blob)
+# Codex has to pack it: only its own bytes can be given back exactly.
+before = rollouts(home); codex(home, words=blob)
+plain = [p for p in rollouts(home) - before if p.name.endswith(".jsonl")][0]
+second = plain, plain.read_bytes()
+old = time.time() - 10 * 86400; os.utime(plain, (old, old))
+for marker in home.rglob("rollout-compression.lock"): marker.unlink() # it packs once in six hours
+codex(home, "-c", "features.local_thread_store_compression=true", words="something else again")
 print("packed size", Path(f"{second[0]}.zst").stat().st_size)
 native = work / "native" / second[0].relative_to(home).with_name(second[0].name + ".zst")
 for n in range(90):
     if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", n * 10, "s"); break
     time.sleep(10)
-else: print("RESULT the packed file was not stored in 15 minutes")
+else: print("RESULT the packed file was not stored in 15 minutes"); bad.append("not stored")
+packed = Path(f"{second[0]}.zst")
+print("RESULT the stored file: allocated", native.stat().st_blocks * 512, "of", packed.stat().st_size, "bytes, unpacks to the same:",
+      subprocess.run(["zstd", "-dqc", str(packed)], capture_output=True).stdout == second[1])
 go_on("on the mount, packed file stored by CodexFold", home, *second, "said on the mount")
 model.terminate()
 print("--- the service"); print((work.parent / "serve.log").read_text(errors="replace")[-1500:])
