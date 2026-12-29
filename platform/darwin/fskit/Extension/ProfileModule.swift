@@ -1258,6 +1258,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
+        if let overItem = overItem as? CodexFoldItem { keepOpen(overItem) }
         try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
@@ -1283,12 +1284,19 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             throw POSIXError(.EINVAL)
         }
         let removedEntry = item.entry
+        keepOpen(item)
         try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
-        // A program may have opened the file just before. It keeps what it opened
-        // until it closes the file, as on any disk.
         item.markDeleted()
         removeCached(item)
         return (removedEntry, try refresh(directory))
+    }
+
+    /// Opens a file that is about to lose its name. Whoever has it open keeps it
+    /// until they close it, as on any disk, and so does a program that has just
+    /// found the name and opens the file next. FSKit reclaims the file after the
+    /// last of them, and that closes it.
+    private func keepOpen(_ item: CodexFoldItem) {
+        if item.entry.type == .file { _ = try? ensureIO(item, writable: false) }
     }
 
     /// The name to ask the service about. A deleted file has none, and the next
@@ -1430,10 +1438,10 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     }
 
     func closeFile(_ item: FSItem) {
-        guard let item = item as? CodexFoldItem else { return }
+        guard let item = item as? CodexFoldItem, !item.deleted else { return }
         let closed = item.replaceIO(nil)
         closeIO(closed)
-        if closed?.writable == true, let path = try? name(of: item), let entry = try? getattr(path) {
+        if closed?.writable == true, let entry = try? getattr(item.entry.path) {
             item.update(entry)
         }
     }
