@@ -1,0 +1,234 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"testing"
+
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
+)
+
+func fullVolumeError(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(112)) || errors.Is(err, syscall.Errno(39)))
+}
+
+func fillTestDisk(t *testing.T, root string) string {
+	t.Helper()
+	path := filepath.Join(root, "filler")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	block := bytes.Repeat([]byte{0x41, 0xf4, 0xc1, 0x7d}, 256<<10)
+	total := 0
+	for _, size := range []int{len(block), 4096, 1} {
+		for attempt := 0; ; attempt++ {
+			if total+size > 256<<20 || attempt > 4096 {
+				t.Fatal("stopped at the fixture limit")
+			}
+			n, err := f.Write(block[:size])
+			total += n
+			if fullVolumeError(err) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.Sync(); err != nil && !fullVolumeError(err) {
+		t.Fatal(err)
+	}
+	space, err := storage.AvailableBytes(root)
+	if err != nil || space > 4096 {
+		t.Fatalf("not full: space=%d err=%v", space, err)
+	}
+	t.Logf("actual disk full, %d bytes available, %d bytes of filler", space, total)
+	return path
+}
+
+func TestLastWriteBeforeKill(t *testing.T) {
+	volume := os.Getenv("CODEXFOLD_TEST_FULL_VOLUME")
+	if os.Getenv("GITHUB_ACTIONS") != "true" || !filepath.IsAbs(volume) {
+		t.Fatal("only on the workflow test volume")
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tail := bytes.Repeat([]byte{255, 1, 0, 14, 173, 71, 3, 91}, 1025)
+	if store := os.Getenv("LAST_WRITE_CHILD"); store != "" {
+		if filepath.Dir(filepath.Dir(store)) != filepath.Clean(volume) {
+			t.Fatal("unexpected child directory")
+		}
+		state, err := vfs.LoadSessionState(filepath.Join(store, "fs", "sessions", "last", "state.json"))
+		check(err)
+		session, _, err := openManagedNamespaceSession(t.Context(), store, state)
+		check(err)
+		writer, err := session.OpenWriter()
+		check(err)
+		n, err := writer.Append(t.Context(), tail)
+		check(err)
+		if n != len(tail) {
+			t.Fatal(n)
+		}
+		fmt.Println("appended")
+		// Wait to be killed before Sync or Close.
+		_, _ = os.Stdin.Read(make([]byte, 1))
+		t.Fatal("unexpected end of input")
+	}
+	for _, kind := range []string{"delta", "backing"} {
+		t.Run(kind, func(t *testing.T) {
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			space, err := storage.AvailableBytes(volume)
+			if err != nil || space < 16<<20 || space > 240<<20 {
+				t.Fatalf("expected a small disposable volume: space=%d err=%v", space, err)
+			}
+			root, err := os.MkdirTemp(volume, "codexfold-write-")
+			check(err)
+			store := filepath.Join(root, "store")
+			native := filepath.Join(root, "native")
+			check(os.MkdirAll(filepath.Join(native, "sessions"), 0700))
+			want := bytes.Repeat([]byte{42, 0, 83, 0, 186, 88}, 16384)
+			path := filepath.Join(root, "source")
+			check(os.WriteFile(path, want, 0600))
+			// Only fixture preparation uses a zero reserve on this tiny test disk.
+			budget := storage.Guard{StoreDir: store}
+			_, err = fold.Fold(t.Context(), fold.Session{ID: "last", RolloutPath: path, Archived: true}, fold.FoldOptions{Opaque: true, StoreDir: store, Apply: true, Budget: budget})
+			check(err)
+			_, err = pack.Build(t.Context(), store, pack.BuildOptions{Budget: budget})
+			check(err)
+			manifest, err := fold.LoadManifest(store, "last")
+			check(err)
+			resolver, err := pack.Open(store, pack.OpenOptions{})
+			check(err)
+			s, err := vfs.OpenSession(t.Context(), vfs.SessionOptions{Root: store, ManifestPath: fold.ManifestPath(store, "last"), Manifest: manifest, Reader: resolver, Budget: budget})
+			check(err)
+			if kind == "backing" {
+				w, err := s.OpenWriter()
+				check(err)
+				_, err = w.WriteAt(t.Context(), []byte{3}, 0)
+				check(err)
+				check(w.Close())
+				want[0] = 3
+			}
+			state := s.State()
+			if (state.BackingPath != "") != (kind == "backing") {
+				t.Fatal("wrong active file")
+			}
+			check(s.Close())
+			check(resolver.Close())
+			fs := mountfs.NewCanonical()
+			fs.SetNativeRoot(native)
+			check(fs.SetManagedStore(store))
+			defer fs.CloseSessions()
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLastWriteBeforeKill$")
+			cmd.Env = append(os.Environ(), "LAST_WRITE_CHILD="+store)
+			cmd.Stderr = os.Stderr
+			out, err := cmd.StdoutPipe()
+			check(err)
+			in, err := cmd.StdinPipe()
+			check(err)
+			defer in.Close()
+			check(cmd.Start())
+			defer func() {
+				if cmd.ProcessState == nil {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+			scanner := bufio.NewScanner(out)
+			if !scanner.Scan() || scanner.Text() != "appended" {
+				t.Log(scanner.Text())
+				for scanner.Scan() {
+					t.Log(scanner.Text())
+				}
+				t.Fatal("writer did not append")
+			}
+			want = append(want, tail...)
+			filler := fillTestDisk(t, root)
+			defer os.Remove(filler)
+			check(cmd.Process.Kill())
+			if err := cmd.Wait(); err == nil {
+				t.Fatal("writer exited cleanly")
+			}
+			t.Logf("writer killed after append of %d bytes, before checkpoint", len(tail))
+			const route = "/sessions/last"
+			known, routes, packs := map[string]uint64{}, map[string]string{}, map[string]string{}
+			reload := func() error {
+				return upsertCanonicalManagedState(store, fs, state, route, known, routes, packs, mountAcknowledgement{}, func(st vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
+					return openManagedNamespaceSession(t.Context(), store, st)
+				})
+			}
+			err = reload()
+			if !errors.Is(err, vfs.ErrSessionRecoveryDeferred) || !fullVolumeError(err) {
+				t.Fatalf("expected read-only retry: %v", err)
+			}
+			if len(known) != 0 || writtenMountAcknowledgement(store, state.SessionID).Generation != 0 {
+				t.Fatal("early acknowledgement")
+			}
+			open := func(mode int) uint64 {
+				h, e := fs.Open(route, mode)
+				if e != 0 {
+					t.Fatal(e)
+				}
+				return h
+			}
+			read := func(h uint64, expected []byte) {
+				data := make([]byte, len(expected)+32)
+				n, e := fs.Read(h, data, 0)
+				if e != 0 || n != len(expected) || !bytes.Equal(data[:n], expected) {
+					t.Fatalf("read n=%d want=%d err=%v", n, len(expected), e)
+				}
+			}
+			h := open(os.O_RDONLY)
+			defer fs.Release(h)
+			read(h, want)
+			if _, e := fs.Open(route, os.O_WRONLY|os.O_TRUNC); e == 0 {
+				t.Fatal("accepted truncation while pending")
+			}
+			if fs.Unlink(route) == 0 || fs.Rename(route, "/sessions/moved") == 0 {
+				t.Fatal("accepted a namespace mutation")
+			}
+			read(h, want)
+			t.Logf("all %d bytes readable at ENOSPC, no truncate, rename, unlink or acknowledgement", len(want))
+			check(os.Remove(filler))
+			check(reload())
+			if known[state.SessionID] != state.Generation || writtenMountAcknowledgement(store, state.SessionID).Generation != state.Generation {
+				t.Fatal("missing acknowledgement")
+			}
+			read(h, want)
+			w := open(os.O_WRONLY)
+			if n, e := fs.Write(w, []byte{33}, int64(len(want))); n != 1 || e != 0 {
+				t.Fatalf("retry: n=%d err=%v", n, e)
+			}
+			if e := fs.Release(w); e != 0 {
+				t.Fatal(e)
+			}
+			check(reload())
+			fresh := open(os.O_RDONLY)
+			defer fs.Release(fresh)
+			read(fresh, append(want, 33))
+			t.Log("old reader, acknowledgement, retry write and fresh read passed after freeing space")
+		})
+	}
+}
