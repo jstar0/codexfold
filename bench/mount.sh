@@ -12,6 +12,7 @@ sw_vers; xcodebuild -version
 
 log build
 [ "$what" = crash ] || [ "$what" = away ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
+[ "$what" = busy ] && { python3 "$root/bench/busynotes.py" "$root" ${3:+"$3"} || exit 1; }
 # away ERRNO: the extension answers with another error while the service is away.
 [ "$what" = away ] && sed -i '' "s/POSIXError(\.EAGAIN)/POSIXError(.${2:-EAGAIN})/" "$root/platform/darwin/fskit/Extension/ProfileModule.swift" && grep -c "POSIXError(.${2:-EAGAIN})" "$root/platform/darwin/fskit/Extension/ProfileModule.swift"
 (cd "$root" && go build -o "$out/codexfold" ./cmd/codexfold) &
@@ -70,7 +71,9 @@ if [ "$what" = away ]; then
 fi
 if [ "$what" = busy ]; then
   log busy; python3 -u "$root/bench/busy.py" "$w/mount" "${2:-60}"; code=$?
-  grep -a "BUSY" "$out/serve.log" | sort | uniq -c | sort -rn | head -40; echo "RESULT busy answers of the service: $(grep -a -c BUSY "$out/serve.log")"; exit $code
+  grep -a "BUSY" "$out/serve.log" | head -40; echo "RESULT busy answers of the service: $(grep -a -c BUSY "$out/serve.log")"
+  /usr/bin/log show --info --style compact --start "$start" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep NOTE > "$out/notes.log"
+  echo "RESULT files the App itself still had open before deleting: $(grep -c "NOTE own" "$out/notes.log")"; grep "NOTE remove" "$out/notes.log" | cut -c12-24,60-420 | head -30; grep "NOTE own" "$out/notes.log" | cut -c12-24,60-420 | head -12; exit $code
 fi
 if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests

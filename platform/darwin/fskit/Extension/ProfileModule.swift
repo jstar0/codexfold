@@ -1284,6 +1284,10 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             throw POSIXError(.EINVAL)
         }
         let removedEntry = item.entry
+        // No program has the file open any more, but this extension may. The
+        // service does not delete an open file. If it stays, a later read opens
+        // it again.
+        closeIO(item.replaceIO(nil))
         try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
         item.markDeleted()
         closeIO(item.replaceIO(nil))
