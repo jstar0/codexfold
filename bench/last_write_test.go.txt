@@ -281,7 +281,16 @@ func checkMountedLastWrite(t *testing.T, root, store, native string, state vfs.S
 			serving = nil
 		}
 	}
-	defer kill()
+	defer func() {
+		if runtime.GOOS == "linux" {
+			// Detach before removing the test directory. A second kill
+			// would leave a disconnected kernel mount over that directory.
+			if out, err := exec.Command("fusermount3", "-u", "-z", mount).CombinedOutput(); err != nil {
+				t.Errorf("unmount test folder: %s %v", out, err)
+			}
+		}
+		kill()
+	}()
 	start := func() {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), binary, "fs", "serve", "--apply", "--canonical-namespace", "--codex-home", root, "--store", store, "--mount", mount, "--native-root", native)
@@ -339,13 +348,14 @@ func checkMountedLastWrite(t *testing.T, root, store, native string, state vfs.S
 	free, err := storage.AvailableBytes(root)
 	check(err)
 	t.Logf("space available after restart: %d", free)
-	if free == 0 {
-		if writer, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
-			_ = writer.Close()
-			t.Fatal("write opened on a full disk before recovery")
-		} else {
-			t.Logf("write refused during recovery: %v", err)
-		}
+	if free != 0 {
+		t.Fatal("the disk should still be full")
+	}
+	if writer, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		_ = writer.Close()
+		t.Fatal("write opened on a full disk before recovery")
+	} else {
+		t.Logf("write refused during recovery: %v", err)
 	}
 	read("after refused write")
 	check(os.Remove(filler))
