@@ -130,7 +130,10 @@ func TestScanCountsAStoreThatIsInUse(t *testing.T) {
 
 func TestScanConcurrentRetirement(t *testing.T) {
 	for _, file := range []string{"delta", "backing"} {
-		for _, change := range []string{"retired", "missing file", "missing directory", "old retirement", "incomplete retirement"} {
+		for _, change := range []string{
+			"retired", "missing file", "missing directory", "old retirement", "incomplete retirement",
+			"same state in another directory", "active again", "invalid suffix", "linked file", "linked directory",
+		} {
 			t.Run(file+"/"+change, func(t *testing.T) {
 				store := t.TempDir()
 				const id = "file-abc"
@@ -164,12 +167,34 @@ func TestScanConcurrentRetirement(t *testing.T) {
 					if err := os.Rename(active, retired); err != nil {
 						t.Fatal(err)
 					}
-					if change == "old retirement" {
+					switch change {
+					case "old retirement":
 						state["generation"] = 1
 						writeJSONFile(t, filepath.Join(retired, "state.json"), state)
-					}
-					if change == "incomplete retirement" {
+					case "incomplete retirement":
 						err = os.Remove(filepath.Join(retired, filepath.Base(path)))
+					case "same state in another directory":
+						if err := os.Rename(retired, filepath.Join(store, "unrelated")); err != nil {
+							t.Fatal(err)
+						}
+						writeJSONFile(t, filepath.Join(retired, "state.json"), state)
+						writeSizedFile(t, filepath.Join(retired, filepath.Base(path)), 13)
+					case "active again":
+						writeJSONFile(t, filepath.Join(active, "state.json"), state)
+					case "invalid suffix":
+						err = os.Rename(retired, filepath.Join(store, "fs", "retired", id+"-other"))
+					case "linked file", "linked directory":
+						link := retired
+						if change == "linked file" {
+							link = filepath.Join(retired, filepath.Base(path))
+						}
+						target := filepath.Join(store, "unrelated")
+						if err := os.Rename(link, target); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Symlink(target, link); err != nil {
+							t.Skipf("creating a test symlink requires permission: %v", err)
+						}
 					}
 				}
 				if err != nil {

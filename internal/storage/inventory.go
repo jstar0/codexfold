@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +92,8 @@ type manifestRecord struct {
 }
 
 type stateRecord struct {
+	file           os.FileInfo
+	digest         [sha256.Size]byte
 	Version        int    `json:"version"`
 	SessionID      string `json:"session_id"`
 	Generation     uint64 `json:"generation"`
@@ -269,7 +272,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 		directory := filepath.Join(root, entry.Name())
 		statePath := filepath.Join(directory, "state.json")
-		stateInfo, err := os.Lstat(statePath)
+		stateInfo, err := Lstat(statePath)
 		if err != nil {
 			return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
 		}
@@ -284,6 +287,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		if err := json.Unmarshal(data, &state); err != nil {
 			return fmt.Errorf("decode managed session state %s: %w", entry.Name(), err)
 		}
+		state.file, state.digest = stateInfo, sha256.Sum256(data)
 		if (state.Version != 1 && state.Version != 2) || state.SessionID != entry.Name() || state.Generation == 0 || state.ManifestPath == "" || (state.Version == 2 && !validSHA256(state.ManifestSHA256)) || state.BaseBytes < 0 || !validSHA256(state.BaseSHA256) || state.DeltaPath == "" {
 			return fmt.Errorf("invalid managed session state %s", statePath)
 		}
@@ -363,22 +367,86 @@ func (s *scanner) loadJournal(directory string) error {
 	return nil
 }
 
+// Rollback moves the whole session directory to fs/retired. Only the
+// inventory may discount a move, never a deletion proof. Match the very
+// state file we read, not a previous retirement of the same session.
+func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
+	active := filepath.Join("fs", "sessions", state.SessionID)
+	if filepath.Dir(path) != filepath.Join(s.store, active) {
+		return false
+	}
+	root, err := os.OpenRoot(s.store)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	retired := filepath.Join("fs", "retired")
+	for _, dir := range []string{"fs", filepath.Join("fs", "sessions"), retired} {
+		if requirePlainGCDirectory(root, dir) != nil {
+			return false
+		}
+	}
+	if _, err := root.Lstat(active); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	entries, err := fs.ReadDir(root.FS(), retired)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), state.SessionID+"-")
+		if !ok || !entry.IsDir() {
+			continue
+		}
+		stamp, err := strconv.ParseInt(suffix, 10, 64)
+		if err != nil || stamp <= 0 || strconv.FormatInt(stamp, 10) != suffix {
+			continue
+		}
+		dir := filepath.Join(retired, entry.Name())
+		if requirePlainGCDirectory(root, dir) != nil {
+			continue
+		}
+		record := filepath.Join(dir, "state.json")
+		info, err := Lstat(filepath.Join(s.store, record))
+		if err != nil || !sameFile(info, state.file) || !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := root.ReadFile(record)
+		if err != nil || sha256.Sum256(data) != state.digest {
+			return false
+		}
+		payload, err := root.Lstat(filepath.Join(dir, filepath.Base(path)))
+		if err != nil || !payload.Mode().IsRegular() {
+			return false
+		}
+		_, err = root.Lstat(active)
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return false
+}
+
 func (s *scanner) calculateLogicalBytes() error {
 	for sessionID, state := range s.managedStates {
-		var bytes int64
+		path, kind := state.DeltaPath, "active delta"
 		if state.BackingPath != "" {
-			info, err := os.Stat(state.BackingPath)
-			if err != nil {
-				return fmt.Errorf("stat writable backing for %s: %w", sessionID, err)
+			path, kind = state.BackingPath, "writable backing"
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && s.retiredDuringScan(state, path) {
+				// A remaining primary manifest is counted below, just as
+				// it would be by a scan started after the move.
+				delete(s.managedStates, sessionID)
+				delete(s.activeDeltas, path)
+				delete(s.backings, path)
+				continue
 			}
-			bytes = info.Size()
-		} else {
-			info, err := os.Stat(state.DeltaPath)
-			if err != nil {
-				return fmt.Errorf("stat active delta for %s: %w", sessionID, err)
-			}
+			return fmt.Errorf("stat %s for %s: %w", kind, sessionID, err)
+		}
+		bytes := info.Size()
+		if state.BackingPath == "" {
 			var overflow bool
-			bytes, overflow = addInt64(state.BaseBytes, info.Size())
+			bytes, overflow = addInt64(state.BaseBytes, bytes)
 			if overflow {
 				return fmt.Errorf("logical bytes overflow for managed session %s", sessionID)
 			}
