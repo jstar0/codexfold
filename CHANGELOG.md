@@ -33,6 +33,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On macOS, CodexFold starts again at once after it was killed while it looked into
   its own mount. Before, it could not end until macOS gave up waiting for it, and
   programs that used sessions waited too or got errors.
+- On macOS, a file can be deleted or replaced right after it was closed. Before, this
+  could fail with "resource busy" in rare cases, because the closing had not reached
+  CodexFold yet.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
