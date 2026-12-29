@@ -429,12 +429,15 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	if len(foldErrors) != 0 && len(migrationErrors) == 0 && maintenanceErr == nil {
 		// Only individual files failed. Keep the errors for diagnostics and
 		// for the window, but give the log the outcome of the whole round.
-		return result, &partialEnrollment{errors.Join(foldErrors...)}
+		return result, &partialEnrollment{error: errors.Join(foldErrors...), left: len(foldErrors)}
 	}
 	return result, errors.Join(append(append(foldErrors, migrationErrors...), maintenanceErr)...)
 }
 
-type partialEnrollment struct{ error }
+type partialEnrollment struct {
+	error
+	left int
+}
 
 func (e *partialEnrollment) Unwrap() error { return e.error }
 

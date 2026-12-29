@@ -1851,8 +1851,8 @@ func reportEnrollmentCycle(writer io.Writer, result FSEnrollmentApplyResult, err
 	if errors.Is(err, context.Canceled) || errors.Is(err, errEnrollmentStopped) {
 		return
 	}
-	if _, partial := err.(*partialEnrollment); partial {
-		_, _ = fmt.Fprintf(writer, "enrollment cycle partial: applied=%d left=%d: %v\n", result.Apply.Applied, result.Apply.Selected-result.Apply.Applied, err)
+	if partial, ok := err.(*partialEnrollment); ok {
+		_, _ = fmt.Fprintf(writer, "enrollment cycle partial: applied=%d left=%d error=%v\n", result.Apply.Applied, partial.left, err)
 		return
 	}
 	if err != nil {

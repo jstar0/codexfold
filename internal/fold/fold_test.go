@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/cdc"
@@ -240,13 +241,16 @@ func TestFoldChecksSpaceAgainAfterWaitingForObjects(t *testing.T) {
 	guard.Probe = func(string) (int64, error) {
 		checks++
 		if checks == 1 {
+			// The clock advances only once the fold actually waits.
 			time.AfterFunc(40*time.Millisecond, func() { _ = lock.Close() })
 			return 1 << 40, nil
 		}
 		return 0, nil
 	}
-	_, err = Fold(t.Context(), Session{ID: "waiting", RolloutPath: path, Archived: true}, FoldOptions{
-		StoreDir: store, Apply: true, RemoveSource: true, Budget: guard,
+	synctest.Test(t, func(t *testing.T) {
+		_, err = Fold(t.Context(), Session{ID: "waiting", RolloutPath: path, Archived: true}, FoldOptions{
+			StoreDir: store, Apply: true, RemoveSource: true, Budget: guard,
+		})
 	})
 	if !errors.Is(err, storage.ErrBudgetExceeded) || checks != 2 {
 		t.Fatalf("checks=%d, error=%v", checks, err)

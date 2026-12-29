@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -38,28 +39,36 @@ func TestObjectLockWaitsOnlyForShortConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer first.Close()
-	started := time.Now()
-	if _, err := AcquireObjectLock(t.Context(), store); !errors.Is(err, ErrOperationLockHeld) {
-		t.Fatalf("long conflict: %v", err)
-	}
-	if elapsed := time.Since(started); elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
-		t.Fatalf("waited %v", elapsed)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-	defer cancel()
-	if _, err := AcquireObjectLock(ctx, store); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("stopped while waiting: %v", err)
-	}
-	released := make(chan error, 1)
-	time.AfterFunc(30*time.Millisecond, func() { released <- first.Close() })
-	second, err := AcquireObjectLock(t.Context(), store)
-	if closeErr := <-released; closeErr != nil || err != nil {
-		t.Fatalf("short conflict: close=%v, acquire=%v", closeErr, err)
-	}
-	defer second.Close()
-	if _, err := AcquireOperationLock(store, "objects"); !errors.Is(err, ErrOperationLockHeld) {
-		t.Fatalf("another owner entered: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		if _, err := AcquireObjectLock(t.Context(), store); !errors.Is(err, ErrOperationLockHeld) {
+			t.Fatalf("long conflict: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed != 250*time.Millisecond {
+			t.Fatalf("waited %v", elapsed)
+		}
+		maintenance, err := BeginMaintenance(t.Context(), store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer maintenance.Close()
+		if requested, err := RequestForegroundAccess(store); err != nil || !requested {
+			t.Fatalf("request foreground: %t, %v", requested, err)
+		}
+		if _, err := AcquireObjectLock(maintenance.Context(), store); !errors.Is(err, context.Canceled) || !errors.Is(maintenance.YieldError(err), ErrManagedSessionBusy) {
+			t.Fatalf("yielded while waiting: %v", err)
+		}
+		released := make(chan error, 1)
+		time.AfterFunc(30*time.Millisecond, func() { released <- first.Close() })
+		second, err := AcquireObjectLock(t.Context(), store)
+		if closeErr := <-released; closeErr != nil || err != nil {
+			t.Fatalf("short conflict: close=%v, acquire=%v", closeErr, err)
+		}
+		defer second.Close()
+		if _, err := AcquireOperationLock(store, "objects"); !errors.Is(err, ErrOperationLockHeld) {
+			t.Fatalf("another owner entered: %v", err)
+		}
+	})
 }
 
 func TestOperationLockWithinTimesOutAndRecovers(t *testing.T) {

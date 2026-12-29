@@ -457,6 +457,9 @@ func TestEnrollmentFoldsTheRestWhenOneSessionCannotBeFolded(t *testing.T) {
 		t.Fatalf("pack builds = %d, applied = %d, want 1 and 1", packBuilds, result.Apply.Applied)
 	}
 	var log bytes.Buffer
+	// A candidate already managed by the time we checked is not left for later.
+	result.Apply.Selected++
+	result.Apply.SkippedManaged++
 	reportEnrollmentCycle(&log, result, err)
 	if !strings.Contains(log.String(), "partial: applied=1 left=1") || !strings.Contains(log.String(), "not valid JSON") || strings.Contains(log.String(), "cycle failed") {
 		t.Fatalf("partial round: %s", log.String())
@@ -465,6 +468,11 @@ func TestEnrollmentFoldsTheRestWhenOneSessionCannotBeFolded(t *testing.T) {
 	reportEnrollmentCycle(&log, result, errors.New("pack doctor reported 1 issue"))
 	if !strings.Contains(log.String(), "cycle failed: pack doctor reported") {
 		t.Fatalf("failed verification: %s", log.String())
+	}
+	log.Reset()
+	reportEnrollmentCycle(&log, result, context.Canceled)
+	if log.Len() != 0 {
+		t.Fatalf("canceled round: %s", log.String())
 	}
 }
 
