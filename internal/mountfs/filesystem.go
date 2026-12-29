@@ -2028,6 +2028,34 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 		f.bumpNamespaceVersion()
 		return errnoFor(owner.retire())
 	}
+	if busy {
+		var open []string
+		for _, handle := range f.handles {
+			if handle.path == cleaned {
+				open = append(open, fmt.Sprintf("native=%t", handle.native != nil))
+			}
+		}
+		go func(since time.Time) {
+			for time.Since(since) < 5*time.Second {
+				f.mu.RLock()
+				still := f.nameInUseLocked(cleaned)
+				f.mu.RUnlock()
+				if !still {
+					break
+				}
+				time.Sleep(200 * time.Microsecond)
+			}
+			took := time.Since(since)
+			bound := "over 5 s"
+			for _, limit := range []time.Duration{time.Millisecond, 5 * time.Millisecond, 20 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
+				if took < limit {
+					bound = "under " + limit.String()
+					break
+				}
+			}
+			fmt.Fprintf(os.Stderr, "BUSY open handles %v, closed after %s\n", open, bound)
+		}(time.Now())
+	}
 	f.mu.Unlock()
 	if busy {
 		return syscall.EBUSY

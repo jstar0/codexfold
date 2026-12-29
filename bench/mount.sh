@@ -68,6 +68,10 @@ if [ "$what" = away ]; then
   log away; begin=$(date "+%Y-%m-%d %H:%M:%S"); cd "$out"; python3 -u "$root/bench/away.py" "$out/codexfold" "$w" "$res"; code=$?
   /usr/bin/log show --info --style compact --start "$begin" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep "NOTE\|failed" | cut -c12-24,60-330 | tail -150; exit $code
 fi
+if [ "$what" = busy ]; then
+  log busy; python3 -u "$root/bench/busy.py" "$w/mount" "${2:-60}"; code=$?
+  grep -a "BUSY" "$out/serve.log" | sort | uniq -c | sort -rn | head -40; echo "RESULT busy answers of the service: $(grep -a -c BUSY "$out/serve.log")"; exit $code
+fi
 if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests
 cd "$root" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$w/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$w/native" CODEXFOLD_NATIVE_FSKIT_RESOURCE="$res" \
