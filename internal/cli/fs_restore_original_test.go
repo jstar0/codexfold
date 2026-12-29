@@ -127,6 +127,10 @@ func TestRestoreAllAfterAnObjectWentMissing(t *testing.T) {
 				!strings.Contains(out.String(), "failed=1") || strings.Contains(out.String()+err.Error(), "nothing was lost") {
 				t.Fatalf("unverified restore: %v, output: %s", err, out)
 			}
+			const keep = "Keep fold-store, fold-native and the session folders"
+			if !strings.Contains(out.String(), keep+".") || !strings.Contains(err.Error(), keep) {
+				t.Fatalf("missing recovery instructions in %q or %v", out.String(), err)
+			}
 			if damage == "occupied" {
 				if data, err := os.ReadFile(native); err != nil || !bytes.Equal(data, bytes.Repeat([]byte("x"), len(want))) {
 					t.Fatalf("overwrote another file: %q, %v", data, err)

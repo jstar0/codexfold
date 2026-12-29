@@ -93,7 +93,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 <tr><td nowrap><b>Windows</b></td><td>下载一个文件就能装，有托盘和窗口，在 Windows 11 上测过</td><td nowrap><a href="docs/install.zh-CN.md#windows">安装</a></td></tr>
 </table>
 
-现在是预览版，第一次用之前先备份 `~/.codex`。用三条命令[停用 CodexFold](docs/turn-off.zh-CN.md)（Windows 上直接卸载），把文件写回普通文件夹。如果写回失败，请保留存储目录和会话文件夹。
+现在是预览版，第一次用之前先备份 `~/.codex`。不想用了，三条命令（Windows 上直接卸载）把每个文件完整写回，变回普通文件夹：[停用 CodexFold](docs/turn-off.zh-CN.md)
 
 ## 更多
 

@@ -93,7 +93,7 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 <tr><td nowrap><b>Windows</b></td><td>Download one file and install, with a tray icon and window. Tested on Windows 11</td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
 </table>
 
-This is a preview, so back up `~/.codex` first. [Turn off CodexFold](docs/turn-off.md) with three commands or uninstall it on Windows to write the files back to ordinary folders. If that fails, keep the store and the session folders.
+This is a preview, so back up `~/.codex` first. To stop using it, three commands, or uninstalling it on Windows, write every file back in full and leave ordinary folders: [Turn off CodexFold](docs/turn-off.md)
 
 ## More
 
