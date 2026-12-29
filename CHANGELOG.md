@@ -58,6 +58,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   This happens only if the dropped original is all that changed and the ordinary file,
   archived or not, still begins with the bytes it was given. Otherwise nothing is
   touched. The log says so once, and `codexfold fs restore-all` names the session.
+- When CodexFold cannot read one or more session records, the error now
+  names the first affected session and gives the reason along with the count.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.
