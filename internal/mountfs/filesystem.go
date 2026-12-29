@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -1970,7 +1969,6 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 	cleaned := cleanPath(name)
 	f.mu.Lock()
 	sessionID, managed := f.paths[cleaned]
-	busy := f.nameInUseLocked(cleaned)
 	if managed {
 		owner := f.owners[sessionID]
 		if pendingSessionID, pending := f.pendingManagedUnlinks[cleaned]; pending {
@@ -2029,9 +2027,6 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 		return errnoFor(owner.retire())
 	}
 	f.mu.Unlock()
-	if busy {
-		return syscall.EBUSY
-	}
 	nativePath, ok := f.nativePath(cleaned)
 	if !ok {
 		return syscall.ENOENT
@@ -2111,24 +2106,10 @@ func (f *Filesystem) SyncAll() syscall.Errno {
 	return 0
 }
 
-// openFilesOutliveNames is true where a program keeps reading and writing a
-// file it has open after the name was deleted or given to another file. macOS
-// hides the name first and deletes it when the file is closed. Windows deletes
-// it when the last program closes it, but tells the mount about the closing
-// afterwards, and nobody hears about a deletion that is refused.
-const openFilesOutliveNames = runtime.GOOS != "darwin"
-
-func (f *Filesystem) nameInUseLocked(name string) bool {
-	return !openFilesOutliveNames && f.nativePathBusyLocked(name)
-}
-
 // detachHandlesLocked takes the name from the open handles of an ordinary file
 // that has just lost it, so that nothing done to the next file of that name
 // reaches them.
 func (f *Filesystem) detachHandlesLocked(name string) {
-	if !openFilesOutliveNames {
-		return
-	}
 	for _, handle := range f.handles {
 		if handle.path == name && handle.nativePath != "" {
 			handle.path, handle.nativePath = "", ""

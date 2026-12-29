@@ -15,23 +15,26 @@ if len(sys.argv) == 6:
                 if n % 4 == 0: q.write_bytes(data); os.replace(q, p); said["replaced"] += 1
                 else: p.write_bytes(data); said["written"] += 1
                 time.sleep(rng.choice([0, 0.001, 0.004]))
-                if n % 4 == 1: os.unlink(p); said["deleted"] += 1
-            except OSError as e: said[errno.errorcode[e.errno]] += 1
+            except OSError as e: said[errno.errorcode[e.errno]] += 1; wrong += 1
+            while n % 4 == 1:
+                try: os.unlink(p); said["deleted"] += 1; break
+                except OSError as e: said["delete " + errno.errorcode[e.errno]] += 1; wrong += 1; time.sleep(0.02)
     else:
         while time.time() < end:
             p = folder / f"f{rng.randrange(3)}.jsonl"
             try:
                 fd = os.open(p, os.O_RDONLY)
             except OSError as e: said["open " + errno.errorcode[e.errno]] += 1; time.sleep(0.001); continue
-            seen = set(); inode = os.fstat(fd).st_ino; at = 0
+            seen = set(); inode = at = 0
             try:
+                inode = os.fstat(fd).st_ino
                 for _ in range(6):
                     part = os.pread(fd, 16 * 2000, at)
                     if not part: break
                     seen |= {part[i:i + 16] for i in range(0, len(part) - 15, 16)}; at += len(part) // 16 * 16
                     time.sleep(rng.choice([0, 0.002, 0.008]))
                 said["read"] += 1
-            except OSError as e: said["read " + errno.errorcode[e.errno]] += 1
+            except OSError as e: said["read " + errno.errorcode[e.errno]] += 1; wrong += 1
             finally: os.close(fd)
             # write_bytes empties and fills the same file, so only a mix of a
             # deleted or replaced file with its successor is wrong.
@@ -39,6 +42,6 @@ if len(sys.argv) == 6:
             for a, b in zip(numbers, numbers[1:]):
                 if any(k % 4 == 1 for k in range(a, b)) or any(k % 4 == 0 for k in range(a + 1, b + 1)):
                     wrong += 1; print("WRONG file mixed", p.name, "inode", inode, numbers, flush=True); break
-    print(f"{role} {seed}: {dict(said)} mixed {wrong}", flush=True); sys.exit(wrong != 0)
+    print(f"{role} {seed}: {dict(said)} wrong {wrong}", flush=True); sys.exit(wrong != 0)
 programs = [subprocess.Popen([sys.executable, __file__, sys.argv[1], role, str(i), sys.argv[2], "x"]) for role, i in [("writer", 0), ("writer", 1), ("writer", 2), ("reader", 10), ("reader", 11), ("reader", 12), ("reader", 13)]]
-codes = [p.wait() for p in programs]; print("RESULT holders:", "nobody saw another file" if not any(codes) else f"WRONG {codes}"); sys.exit(any(codes))
+codes = [p.wait() for p in programs]; print("RESULT holders:", "all as on an ordinary disk" if not any(codes) else f"WRONG {codes}"); sys.exit(any(codes))
