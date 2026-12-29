@@ -121,7 +121,10 @@ func TestLastWriteBeforeKill(t *testing.T) {
 			check(err)
 			resolver, err := pack.Open(store, pack.OpenOptions{})
 			check(err)
-			s, err := vfs.OpenSession(t.Context(), vfs.SessionOptions{Root: store, ManifestPath: fold.ManifestPath(store, "last"), Manifest: manifest, Reader: resolver, Budget: budget})
+			s, err := vfs.OpenSession(t.Context(), vfs.SessionOptions{
+				Root: store, ManifestPath: fold.ManifestPath(store, "last"), Manifest: manifest, Reader: resolver, Budget: budget,
+				NativeSnapshot: vfs.NativeFile{Path: path, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256},
+			})
 			check(err)
 			if kind == "backing" {
 				w, err := s.OpenWriter()

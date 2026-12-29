@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           export CODEXFOLD_TEST_FULL_VOLUME="$(mktemp -d /private/tmp/codexfold-pressure-XXXXXX)"
           image="$RUNNER_TEMP/check-write.dmg"
-          hdiutil create -size 192m -fs HFS+J -volname CFLastWrite -type UDRW "$image"
+          hdiutil create -size 192m -fs HFS+J -volname CFLastWrite "$image"
           hdiutil attach -nobrowse -mountpoint "$CODEXFOLD_TEST_FULL_VOLUME" "$image"
           trap 'hdiutil detach "$CODEXFOLD_TEST_FULL_VOLUME"' EXIT
           "$RUNNER_TEMP/check-write.exe" -test.v -test.run '^TestLastWriteBeforeKill$' -test.timeout 3m
@@ -86,7 +86,7 @@ jobs:
             $vol = $partition | Format-Volume -FileSystem NTFS -NewFileSystemLabel CFLastWrite -Confirm:$false
             if (!$vol.DriveLetter -or $vol.Size -gt 160MB) { throw 'Unexpected volume' }
             $env:CODEXFOLD_TEST_FULL_VOLUME = "$($vol.DriveLetter):\"
-            & "$env:RUNNER_TEMP\check-write.exe" -test.v -test.run '^TestLastWriteBeforeKill$' -test.timeout 3m
+            & "$env:RUNNER_TEMP\check-write.exe" '-test.v' '-test.run=^TestLastWriteBeforeKill$' '-test.timeout=3m'
             if ($LASTEXITCODE -ne 0) { throw 'Last-write test failed' }
           } finally {
             if ((Test-Path -LiteralPath $image) -and (Get-DiskImage -ImagePath $image -ErrorAction SilentlyContinue).Attached) {
