@@ -11,6 +11,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 - The macOS App runs on macOS 26, and can be built with Xcode 26. It needed macOS 27
   before.
 
+### Changed
+
+- On macOS, a new, renamed or deleted file makes the service look at the folder it
+  is in, and no longer at every session. With 7,800 sessions that takes about 1
+  instead of 70 milliseconds of processor time each time.
+
 ### Fixed
 
 - On a store made by an older version, a pack may lack part of a folded file.
