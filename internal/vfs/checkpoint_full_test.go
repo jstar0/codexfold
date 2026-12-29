@@ -19,6 +19,10 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			lock := filepath.Join(root, "locks", sessionDeletionCheckpointLockName(manifest.Session.ID)+".lock")
+			if info, err := os.Lstat(lock); err != nil || !info.Mode().IsRegular() {
+				t.Fatalf("checkpoint lock missing before the first write: %v", err)
+			}
 			if kind == "backing" {
 				if _, err := writer.WriteAt(t.Context(), []byte("!"), 0); err != nil {
 					t.Fatal(err)
@@ -81,6 +85,24 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 				t.Fatalf("catalog changed: %v", err)
 			}
 			writeCheckpointData = write
+			guard, held, err := TryAcquireWriterLeaseGuard(root, manifest.Session.ID)
+			if err != nil || !held {
+				t.Fatalf("hold the writer lease: %t, %v", held, err)
+			}
+			busy, err := OpenSession(t.Context(), options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer busy.Close()
+			if ok, err := reopened.Adopt(busy); ok || !errors.Is(err, ErrSessionRecoveryDeferred) {
+				t.Fatalf("reload while recovery was skipped: %t, %v", ok, err)
+			}
+			if err := guard.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reopened.OpenWriter(); !errors.Is(err, ErrSessionRecoveryDeferred) {
+				t.Fatalf("writable after just releasing the lease: %v", err)
+			}
 			reloaded, err := OpenSession(t.Context(), options)
 			if err != nil {
 				t.Fatal(err)
@@ -125,6 +147,20 @@ func TestReadOnFullDiskRejectsOtherFailures(t *testing.T) {
 		t.Fatalf("I/O error: %v", err)
 	}
 	writeCheckpointData = func(*os.File, []byte) (int, error) { return 0, syscall.ENOSPC }
+	catalog, err := loadStateCatalog(session.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := filepath.Join(session.directory, "retire.request.json")
+	if err := os.WriteFile(pin, []byte(`{"checkpoint_sha256":"`+catalog.CheckpointSHA256+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenSession(t.Context(), options); err == nil || errors.Is(err, ErrSessionRecoveryDeferred) {
+		t.Fatalf("read through a retirement pin: %v", err)
+	}
+	if err := os.Remove(pin); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(session.directory, "backing-unknown.jsonl"), []byte("unaccounted"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,9 @@ func (s *Session) recover(ctx context.Context, writerLeaseHeld, readOnFullDisk b
 		var acquired bool
 		recoveryLease, acquired, err = TryAcquireWriterLeaseGuardAtPath(filepath.Join(s.directory, "writer.lease"))
 		if !acquired && err == nil && terminalJournalRecords(ordered) {
+			if readOnFullDisk {
+				s.recoverySkippedForWriter = true
+			}
 			return nil
 		}
 		if err != nil {

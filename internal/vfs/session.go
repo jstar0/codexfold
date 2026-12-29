@@ -32,15 +32,17 @@ type SessionOptions struct {
 }
 
 type Session struct {
-	mu               sync.Mutex
-	state            SessionState
-	statePath        string
-	directory        string
-	source           *source
-	readerLeases     map[uint64]int
-	readerLeaseFiles map[uint64]*storage.Lease
-	writerOpen       bool
-	recoveryDeferred error
+	mu                       sync.Mutex
+	state                    SessionState
+	statePath                string
+	directory                string
+	source                   *source
+	readerLeases             map[uint64]int
+	readerLeaseFiles         map[uint64]*storage.Lease
+	writerOpen               bool
+	checkpointLockReady      bool
+	recoveryDeferred         error
+	recoverySkippedForWriter bool
 	// unfinishedCOW is the last journal record of a finished copy-on-write
 	// while it could not be written yet, on a full disk for example.
 	unfinishedCOW  *JournalRecord
@@ -371,6 +373,21 @@ func (s *Session) OpenWriter() (*WriteHandle, error) {
 	if s.writerOpen {
 		s.mu.Unlock()
 		return nil, ErrWriterBusy
+	}
+	// Publishing the initial state needs no checkpoint lock. Put its file
+	// in place before the first write can fill the disk. Otherwise recovery
+	// on HFS+ can run out of space even before it can check the bytes.
+	if !s.checkpointLockReady && s.state.Generation == 1 {
+		store := filepath.Dir(filepath.Dir(filepath.Dir(s.directory)))
+		lock, err := storage.AcquireOperationLock(store, sessionDeletionCheckpointLockName(s.state.SessionID))
+		if err == nil {
+			err = lock.Close()
+		}
+		if err != nil && !errors.Is(err, storage.ErrOperationLockHeld) {
+			s.mu.Unlock()
+			return nil, err
+		}
+		s.checkpointLockReady = true
 	}
 	leasePath := filepath.Join(s.directory, "writer.lease")
 	lease, err := acquireWriterLease(leasePath)

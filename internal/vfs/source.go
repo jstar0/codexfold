@@ -93,6 +93,11 @@ func (s *Session) Adopt(loaded *Session) (bool, error) {
 	if loaded.statePath != s.statePath || !newer && loaded.state.ManifestSHA256 != s.state.ManifestSHA256 {
 		return false, nil
 	}
+	// A concurrent writer can let the reload read this file without
+	// checking its last write. That cannot lift a pending restriction.
+	if s.recoveryDeferred != nil && (loaded.recoverySkippedForWriter || loaded.state.Generation < s.state.Generation) {
+		return false, s.recoveryDeferred
+	}
 	if newer {
 		if s.writerOpen {
 			return false, errors.New("the stored file changed while a program has it open for writing")
