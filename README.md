@@ -90,7 +90,7 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 <table>
 <tr><td nowrap><b>Linux</b></td><td>Download and install, with a tray icon and window. Tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
 <tr><td nowrap><b>macOS 27</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>
-<tr><td nowrap><b>Windows</b></td><td>Download one file and install, with a tray icon and window. Tested on Windows 11. <a href="docs/platform-status.md#windows">Tests with two accounts on Windows Server</a></td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
+<tr><td nowrap><b>Windows</b></td><td>Download one file and install, with a tray icon and window. Tested on Windows 11</td><td nowrap><a href="docs/install.md#windows">Install</a></td></tr>
 </table>
 
 This is a preview, so back up `~/.codex` first. To stop using it, three commands, or uninstalling it on Windows, write every file back in full and leave ordinary folders: [Turn off CodexFold](docs/turn-off.md)
