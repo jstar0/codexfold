@@ -18,7 +18,7 @@ import (
 // Pack is one opened, published pack generation. Opening it must hold the
 // generation's lease until Close.
 type Pack interface {
-	fold.ObjectReader
+	fold.ReuseReader
 	Generation() string
 	Close() error
 }
@@ -129,7 +129,7 @@ func (s *Source) Close() error {
 }
 
 // ExistingObjects lets a fold reuse objects the current pack already holds.
-func (s *Source) ExistingObjects() (fold.ObjectReader, func(), error) {
+func (s *Source) ExistingObjects() (fold.ReuseReader, func(), error) {
 	shared, err := s.acquire()
 	if err != nil {
 		return nil, nil, err

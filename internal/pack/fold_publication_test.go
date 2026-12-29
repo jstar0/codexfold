@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 // Opening a pack pins it for the reader. It need not be the pack that a
@@ -66,16 +67,45 @@ func TestFoldAfterThePackDroppedAnObject(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := fold.Session{ID: "replacement", RolloutPath: source, Archived: true}
-			_, err = fold.Fold(ctx, session, fold.FoldOptions{StoreDir: root, Apply: true, Opaque: true, ExistingReader: old, RemoveSource: true})
+			folding := fold.FoldOptions{StoreDir: root, Apply: true, Opaque: true, ExistingReader: old, RemoveSource: true}
+			// A price based on reuse no longer holds. A full disk at the
+			// second check must leave the original alone.
+			priced := folding
+			priced.NewBytesEstimate = 1
+			checks := 0
+			priced.Budget = storage.Guard{StoreDir: root, Probe: func(string) (int64, error) {
+				checks++
+				if checks == 1 {
+					return 1 << 40, nil
+				}
+				return 0, nil
+			}}
+			if _, err := fold.Fold(ctx, session, priced); !errors.Is(err, storage.ErrBudgetExceeded) || checks != 2 {
+				t.Fatalf("stale price: %d checks, %v", checks, err)
+			}
+			if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, value) {
+				t.Fatalf("source after refusal: %v", err)
+			}
+			_, err = fold.Fold(ctx, session, folding)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := old.Close(); err != nil {
 				t.Fatal(err)
 			}
+			if phase != "published" {
+				if _, err := RetireLoose(ctx, root, RetireLooseOptions{Apply: true}); err == nil {
+					t.Fatal("retirement accepted the old pack during interrupted publication")
+				}
+			}
+			if got, err := fold.NewObjectStore(root).Read(refs[0]); err != nil || !bytes.Equal(got, value) {
+				t.Fatalf("loose copy before rebuilding: %v", err)
+			}
 			if _, err := Build(ctx, root, BuildOptions{}); err != nil {
-				_, sourceErr := os.Stat(source)
-				t.Fatalf("rebuild after replacement: %v (source: %v)", err, sourceErr)
+				t.Fatalf("rebuild after replacement: %v", err)
+			}
+			if _, err := RetireLoose(ctx, root, RetireLooseOptions{Apply: true}); err != nil {
+				t.Fatal(err)
 			}
 			current, err := Open(root, OpenOptions{})
 			if err != nil {
