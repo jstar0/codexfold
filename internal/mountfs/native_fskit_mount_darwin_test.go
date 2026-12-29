@@ -26,6 +26,7 @@ const (
 	nativeFSKitMountEnv                = "CODEXFOLD_NATIVE_FSKIT_MOUNT"
 	nativeFSKitNativeRootEnv           = "CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT"
 	nativeFSKitResourceEnv             = "CODEXFOLD_NATIVE_FSKIT_RESOURCE"
+	nativeFSKitUnsignedEnv             = "CODEXFOLD_NATIVE_FSKIT_UNSIGNED"
 	nativeFSKitVirtualFileEnv          = "CODEXFOLD_NATIVE_FSKIT_VIRTUAL_FILE"
 	nativeFSKitVirtualReferenceFileEnv = "CODEXFOLD_NATIVE_FSKIT_VIRTUAL_REFERENCE_FILE"
 )
@@ -323,6 +324,34 @@ func TestNativeFSKitMountedArchiveRoundTripAndMmap(t *testing.T) {
 	assertMountedTestContent(t, active, content)
 }
 
+func TestNativeFSKitMountedLookAgain(t *testing.T) {
+	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
+	if nativeRoot == "" {
+		t.Skipf("set %s to make a file behind the mount", nativeFSKitNativeRootEnv)
+	}
+	root := nativeFSKitMountedTestRoot(t)
+	relative, err := filepath.Rel(nativeFSKitMountPoint(t), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, missing := filepath.Join(root, "appears.jsonl"), filepath.Join(root, "missing.jsonl")
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the file is there already: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nativeRoot, relative, "appears.jsonl"), []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LookAgain([]string{root, target, missing}); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(target); err != nil || string(content) != "content" {
+		t.Fatalf("the file holds %q: %v", content, err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+		t.Fatalf("the folder holds %v: %v", entries, err)
+	}
+}
+
 func TestNativeFSKitMountedOpenUnlink(t *testing.T) {
 	root := nativeFSKitMountedTestRoot(t)
 	target := filepath.Join(root, "open-unlink.jsonl")
@@ -357,7 +386,27 @@ func TestNativeFSKitMountedOpenUnlink(t *testing.T) {
 	}
 }
 
+// canDropKernelCaches reports whether the App can tell the system that a file
+// changed in the native folder, behind the mount. macOS 26 has no way to do so,
+// and macOS 27 refuses it to an App without the signature of a paid developer.
+func canDropKernelCaches(t *testing.T) bool {
+	t.Helper()
+	version, err := unix.Sysctl("kern.osproductversion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return !strings.HasPrefix(version, "26.") && os.Getenv(nativeFSKitUnsignedEnv) == ""
+}
+
+func skipUnlessKernelCachesDrop(t *testing.T) {
+	t.Helper()
+	if !canDropKernelCaches(t) {
+		t.Skip("the App cannot tell this system that a file changed behind the mount")
+	}
+}
+
 func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
+	skipUnlessKernelCachesDrop(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -411,6 +460,7 @@ func TestNativeFSKitMountedExternalNamespaceRefresh(t *testing.T) {
 }
 
 func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
+	skipUnlessKernelCachesDrop(t)
 	root := nativeFSKitMountedTestRoot(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -463,6 +513,7 @@ func TestNativeFSKitMountedSamePathReplacementWatch(t *testing.T) {
 }
 
 func TestNativeFSKitMountedExternalDirectoryNamespaceRefresh(t *testing.T) {
+	skipUnlessKernelCachesDrop(t)
 	mountPoint := nativeFSKitMountPoint(t)
 	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
 	if nativeRoot == "" {
@@ -540,7 +591,9 @@ func TestNativeFSKitMountedPerformance(t *testing.T) {
 	nativePath := filepath.Join(nativeRoot, relativeRoot, "performance.bin")
 	const sourceBytes = int64(256 << 20)
 	versionBefore, observeVersion := nativeFSKitMountedNamespaceVersion(t)
-	if err := writePerformanceFixture(nativePath, sourceBytes); err != nil {
+	// It appears in one piece, so that nobody can look at half of it.
+	complete := filepath.Join(nativeRoot, "performance.bin")
+	if err := errors.Join(writePerformanceFixture(complete, sourceBytes), os.Rename(complete, nativePath)); err != nil {
 		t.Fatal(err)
 	}
 	nativeInfo, err := os.Stat(nativePath)
@@ -602,7 +655,9 @@ func TestNativeFSKitMountedPerformance(t *testing.T) {
 	if mountedCold < minimumThroughput || mountedWarm < minimumThroughput {
 		t.Fatalf("mounted throughput below 500 MiB/s: cold=%.2f MiB/s warm=%.2f MiB/s", mountedCold/(1<<20), mountedWarm/(1<<20))
 	}
-	if mountedCold/nativeCold < 0.10 || mountedWarm/nativeWarm < 0.05 {
+	// GitHub's Macs often read their own disk from memory, which says nothing
+	// about the mount. There only the limit above counts.
+	if os.Getenv(nativeFSKitUnsignedEnv) == "" && (mountedCold/nativeCold < 0.10 || mountedWarm/nativeWarm < 0.05) {
 		t.Fatalf("mounted/native throughput ratio too low: cold=%.3f warm=%.3f", mountedCold/nativeCold, mountedWarm/nativeWarm)
 	}
 
@@ -755,25 +810,27 @@ func TestNativeFSKitMountedReadAheadCoherency(t *testing.T) {
 		t.Fatalf("post-truncate read n=%d err=%v", n, err)
 	}
 
-	externalOffset := int64(64<<10 + len(prefix) + 32)
-	externalReplacement := bytes.Repeat([]byte{'X'}, 256)
-	native, err := os.OpenFile(nativePath, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
+	if canDropKernelCaches(t) {
+		externalOffset := int64(64<<10 + len(prefix) + 32)
+		externalReplacement := bytes.Repeat([]byte{'X'}, 256)
+		native, err := os.OpenFile(nativePath, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := native.WriteAt(externalReplacement, externalOffset); err != nil {
+			native.Close()
+			t.Fatalf("native overwrite: %v", err)
+		}
+		if err := native.Sync(); err != nil {
+			native.Close()
+			t.Fatalf("native overwrite sync: %v", err)
+		}
+		if err := native.Close(); err != nil {
+			t.Fatal(err)
+		}
+		copy(truncated[externalOffset:], externalReplacement)
+		waitForOpenFileRange(t, reader, truncated, externalOffset, len(externalReplacement), 3*time.Second)
 	}
-	if _, err := native.WriteAt(externalReplacement, externalOffset); err != nil {
-		native.Close()
-		t.Fatalf("native overwrite: %v", err)
-	}
-	if err := native.Sync(); err != nil {
-		native.Close()
-		t.Fatalf("native overwrite sync: %v", err)
-	}
-	if err := native.Close(); err != nil {
-		t.Fatal(err)
-	}
-	copy(truncated[externalOffset:], externalReplacement)
-	waitForOpenFileRange(t, reader, truncated, externalOffset, len(externalReplacement), 3*time.Second)
 
 	renamedPath := filepath.Join(root, "read-ahead-renamed.jsonl")
 	if err := os.Rename(mountedPath, renamedPath); err != nil {

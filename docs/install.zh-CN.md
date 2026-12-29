@@ -43,7 +43,7 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 ## macOS
 
-需要 macOS 27、Xcode 27 和 Go 1.26。Apple 只允许付费开发者给文件系统扩展签名，所以还要在 Xcode 里登录付费的开发者账号。没有账号的话，目前装不了：能直接下载的版本要等签名和公证。
+需要 macOS 26 或更新、Xcode 26 或更新，以及 Go 1.26。Apple 只允许付费开发者给文件系统扩展签名，所以还要在 Xcode 里登录付费的开发者账号。没有账号的话，目前装不了：能直接下载的版本要等签名和公证。
 
 1. 下载并编译。
 

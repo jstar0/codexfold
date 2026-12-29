@@ -143,6 +143,7 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSRepairRolloutCommand())
 	command.AddCommand(newFSReconcileRolloutCommand())
 	command.AddCommand(newFSNamespaceCommand())
+	command.AddCommand(newFSLookAgainCommand())
 	command.AddCommand(newFSServiceCommand())
 	return command
 }
@@ -768,7 +769,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 				}
 				if frontend == "native-fskit" {
-					filesystem.SetNativeNamespaceRefreshMount(mount)
+					filesystem.SetNameRefresher(func(routes []string) error { return lookAgainInMount(mount, routes) })
 				}
 				if err := filesystem.RecoverNativeAppendTransactions(); err != nil {
 					return fmt.Errorf("recover native append transactions: %w", err)

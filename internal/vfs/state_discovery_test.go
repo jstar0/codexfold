@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -165,6 +166,30 @@ func TestDiscoverSessionStatesIsolatesIncompleteAndInvalidSessions(t *testing.T)
 	var issueErr *SessionStateIssuesError
 	if !errors.As(err, &issueErr) || len(issueErr.Issues) != 5 {
 		t.Fatalf("strict discovery error = %#v, want five isolated issues", err)
+	}
+	first := issueErr.Issues[0]
+	for _, part := range []string{"5 isolated state issue", first.SessionID, string(first.Kind), first.Err.Error()} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("strict discovery error %q lacks %q", err, part)
+		}
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("callers must still be able to find the missing state among the causes")
+	}
+}
+
+func TestSessionStateIssuesErrorIdentifiesMissingEntry(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "fs", "sessions", "one"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := DiscoverSessionStates(root)
+	var issues *SessionStateIssuesError
+	if !errors.As(err, &issues) || len(issues.Issues) != 1 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing state returned %v", err)
+	}
+	if !strings.Contains(err.Error(), "missing-state") || !strings.Contains(err.Error(), issues.Issues[0].Err.Error()) {
+		t.Fatalf("missing state lacks a cause in %q", err)
 	}
 }
 

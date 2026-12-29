@@ -7,7 +7,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | | What works | How to install |
 |---|---|---|
 | **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
-| **macOS 27** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
+| **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
 
 **The last write on a full disk (unreleased)**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
@@ -50,9 +50,17 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## macOS
 
-**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md).
+**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
-**Not tested**: a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
+**Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
+
+**Killed again and again on December 28, 2026**, on GitHub's machines with macOS 26 and 27 and an App without a paid signature: in six rounds of 8 minutes the service was killed 243 times while programs wrote, overwrote, renamed, replaced and deleted generated files and CodexFold folded them, most often within milliseconds of a change being asked for. Every confirmed change was there, no program hung, and turning off left every file complete. The service was also kept away for 15 seconds in the middle of 22 operations on each system. Deleting, replacing and shortening a file waited for it and were then made. All others ended with an error after ten seconds and changed nothing.
+
+**Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
+
+**Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
+
+**Not tested**: everyday use on macOS 26, a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 
 ## Windows
 

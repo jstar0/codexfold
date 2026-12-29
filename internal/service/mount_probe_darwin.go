@@ -14,20 +14,14 @@ import (
 )
 
 func defaultMountProbe(path string) error {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
+	stat, err := mountedAt(path)
+	if err != nil {
 		return err
 	}
-	mountedAt := unix.ByteSliceToString(stat.Mntonname[:])
-	filesystem := strings.ToLower(unix.ByteSliceToString(stat.Fstypename[:]))
-	mountedFrom := strings.ToLower(unix.ByteSliceToString(stat.Mntfromname[:]))
-	if canonicalMountPath(mountedAt) != canonicalMountPath(path) {
-		return errors.New("path is not a mount root")
-	}
-	if !validDarwinMountProvider(filesystem, mountedFrom) {
+	if !validDarwinMountProvider(unix.ByteSliceToString(stat.Fstypename[:]), unix.ByteSliceToString(stat.Mntfromname[:])) {
 		return errors.New("mount root is not backed by CodexFold native FSKit or the supported FUSE-T fallback")
 	}
-	value, err := os.ReadFile(filepath.Join(path, mountid.Path))
+	value, err := mountid.Read(path)
 	if err != nil {
 		return fmt.Errorf("read CodexFold mount identity: %w", err)
 	}
@@ -38,6 +32,38 @@ func defaultMountProbe(path string) error {
 		return err
 	}
 	return nil
+}
+
+// mountedAt finds the mount whose root is path. It asks the system, not the
+// mount: the service checks its own mount too, see mountid.Own.
+func mountedAt(path string) (unix.Statfs_t, error) {
+	count, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil {
+		return unix.Statfs_t{}, err
+	}
+	mounts := make([]unix.Statfs_t, count+16)
+	if count, err = unix.Getfsstat(mounts, unix.MNT_NOWAIT); err != nil {
+		return unix.Statfs_t{}, err
+	}
+	path = filepath.Clean(path)
+	root := filepath.Join(canonicalMountPath(filepath.Dir(path)), filepath.Base(path))
+	for _, mount := range mounts[:count] {
+		if unix.ByteSliceToString(mount.Mntonname[:]) == root {
+			return mount, nil
+		}
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return unix.Statfs_t{}, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return unix.Statfs_t{}, err
+		}
+		return mountedAt(target)
+	}
+	return unix.Statfs_t{}, errors.New("path is not a mount root")
 }
 
 // MountPresent reports whether path is currently the root of any mounted

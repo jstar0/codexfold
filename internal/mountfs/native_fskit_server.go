@@ -434,6 +434,19 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 			byID:    map[uint64]string{2: "reserved:root", 3: "reserved:health"},
 		},
 	}
+	if options.MountPoint != "" {
+		end, err := mountid.Serve(mountid.Own{
+			MountPoint: options.MountPoint,
+			Identity:   func() ([]byte, error) { return []byte(health), nil },
+			Lstat: func(relative string) (os.FileInfo, error) {
+				return ownLstat(filesystem, path.Join("/", filepath.ToSlash(relative)))
+			},
+		})
+		if err != nil {
+			return err
+		}
+		defer end()
+	}
 	descriptor, err := fskitproto.EncodeDescriptor(fskitproto.Descriptor{
 		Generation: options.Generation,
 		SocketPath: options.SocketPath,
@@ -916,9 +929,6 @@ func (c *nativeFSKitConnection) dispatch(operation fskitproto.Op, payload []byte
 		if existing == 0 {
 			return nil, int32(syscall.EEXIST)
 		}
-		if c.server.filesystem.nativeNamespaceRefreshActive(name) {
-			return nil, int32(existing)
-		}
 		openFlags := int(flags&^fskitproto.OpenFlagSnapshot) | os.O_CREATE | os.O_EXCL
 		coreHandle, errno := c.server.filesystem.Open(name, openFlags)
 		if errno != 0 {
@@ -1031,13 +1041,6 @@ func (c *nativeFSKitConnection) dispatch(operation fskitproto.Op, payload []byte
 		mode, err := decoder.Uint32()
 		if err != nil || decoder.Done() != nil {
 			return nil, int32(syscall.EINVAL)
-		}
-		if c.server.filesystem.nativeNamespaceRefreshActive(name) {
-			_, existing := c.server.filesystem.Getattr(name)
-			if existing == 0 {
-				return nil, int32(syscall.EEXIST)
-			}
-			return nil, int32(existing)
 		}
 		errno = c.server.filesystem.Mkdir(name, mode)
 		if errno == 0 {

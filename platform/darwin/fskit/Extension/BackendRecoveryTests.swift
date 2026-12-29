@@ -6,7 +6,6 @@ import Foundation
 @main
 private enum BackendRecoveryTests {
     static func main() throws {
-        try testDirectoryEnumerationContinuation()
         try testTransportClassification()
         try testConnectErrorClassification()
         try testRecoveryRetriesBeforeSuccess()
@@ -20,19 +19,13 @@ private enum BackendRecoveryTests {
         try testFrontendStatusIsAtomicallyPublished()
         try testFrontendStatusUsesProvidedRuntimeRoot()
         try testFrontendStatusPublicationReportsUnsafeDestination()
+        try testChangeIsFinishedWhenTheServiceGoesAway()
+        try testSlowChangeIsAskedForOnce()
+        try testAbsentServiceSaysNothingAboutAFile()
+        try testNobodyWaitsForAsLongAsOthersHaveWaited()
+        try testChangeOutlastsShorterAttemptsOfOthers()
+        try testOpeningOutlastsShorterAttemptsOfOthers()
         print("BackendRecoveryTests: PASS")
-    }
-
-    private static func testDirectoryEnumerationContinuation() throws {
-        let cache = DirectoryEnumerationCache<Int>()
-        cache.store(node: 10, generation: 1, entries: [1, 2, 3])
-        try require(cache.continuation(node: 10, generation: 1, start: 2) == [1, 2, 3], "continuation must reuse listing")
-        try require(cache.continuation(node: 10, generation: 2, start: 2) == nil, "changed directory must not reuse listing")
-        cache.store(node: 10, generation: 2, entries: [4])
-        try require(cache.continuation(node: 10, generation: 2, start: 0) == nil, "new enumeration must reread even unchanged directory")
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "new enumeration invalidates previous snapshot")
-        cache.store(node: 10, generation: 2, entries: Array(0...16_384))
-        try require(cache.continuation(node: 10, generation: 2, start: 1) == nil, "oversized snapshots must not remain resident")
     }
 
     private static func testTransportClassification() throws {
@@ -161,6 +154,156 @@ private enum BackendRecoveryTests {
         try require(lock.withLock { failures.isEmpty }, "all recovery waiters must succeed")
         try require(lock.withLock { reconnects == 1 }, "concurrent callers must share one reconnect")
         try require(lock.withLock { generations == Array(repeating: 77, count: 8) }, "waiters must receive one result")
+    }
+
+    private static func testChangeIsFinishedWhenTheServiceGoesAway() throws {
+        let truncate = { (client: DaemonClient) in try client.truncate("/a", size: 1) }
+        let remove = { (client: DaemonClient) in try client.remove("/a", directory: false) }
+        let mkdir = { (client: DaemonClient) in try client.mkdir("/a", mode: 0o700) }
+        let create = { (client: DaemonClient) in try client.create("/a") }
+        let rename = { (client: DaemonClient) in try client.rename("/a", "/b", nodeID: 7) }
+        let setXattr = { (policy: UInt32) in
+            { (client: DaemonClient) in try client.setXattr("/a", name: "n", value: Data(), policy: policy) }
+        }
+        // The answers to the first and to the second request; nil hangs up.
+        try change(truncate, answers: [0], becomes: nil, "a change that is answered is made once")
+        try change(truncate, answers: [nil, 0], becomes: nil, "a change without an answer is asked for again")
+        try change(truncate, answers: [nil, ENOSPC], becomes: .ENOSPC, "another error of the second request counts")
+        try change(remove, answers: [nil, ENOENT], becomes: nil, "a file that is gone by then was deleted")
+        try change(remove, answers: [ENOENT], becomes: .ENOENT, "a file that was never there is an error")
+        // A file or folder that is there by then may be somebody else's.
+        try change(mkdir, answers: [nil, 0], becomes: nil, "a folder is made by the second request")
+        try change(mkdir, answers: [nil, EEXIST], becomes: .EEXIST, "a folder that is there by then may be another one")
+        try change(create, answers: [nil, 0, 0], becomes: nil, "a file is made by the second request")
+        try change(create, answers: [nil, EEXIST], becomes: .EEXIST, "a file that is there by then may be another one")
+        try change(create, answers: [0, nil], becomes: nil, "a file whose handle could not be given back is made")
+        // The service describes a file with the number 7 here.
+        try change(rename, answers: [nil, ENOENT, 0], becomes: nil, "the file has its new name by then")
+        try change(rename, answers: [nil, ENOENT, ENOENT], becomes: .ENOENT, "there is no such file under either name")
+        try change({ try $0.rename("/a", "/b", nodeID: 8) }, answers: [nil, ENOENT, 0], becomes: .ENOENT,
+                   "another file has the new name")
+        try change(setXattr(3), answers: [nil, ENOATTR], becomes: nil, "an attribute that is gone by then was deleted")
+        try change(setXattr(2), answers: [nil, ENOATTR], becomes: .ENOATTR, "nothing was there to replace")
+        try change(setXattr(1), answers: [nil, EEXIST], becomes: .EEXIST, "the attribute may have another value")
+        try change(setXattr(0), answers: [nil, ENOSPC], becomes: .ENOSPC, "an attribute that does not fit is not set")
+    }
+
+    private static func change(
+        _ change: (DaemonClient) throws -> Void,
+        answers: [Int32?],
+        after delay: TimeInterval = 0,
+        becomes expected: POSIXErrorCode?,
+        _ message: String
+    ) throws {
+        let service = try MadeUpService(answers: answers, after: delay)
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        var code: POSIXErrorCode?
+        do { try change(client) } catch let error as POSIXError { code = error.code }
+        try require(code == expected && service.changes == answers.count, message)
+    }
+
+    /// A service that starts again listens before its new token is written down.
+    private static func testAbsentServiceSaysNothingAboutAFile() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(3)
+        do { try client.remove("/a", directory: false) } catch { throw TestFailure("an old token ends no change: \(error)") }
+
+        try FileManager.default.removeItem(at: service.root.appendingPathComponent("descriptor.bin"))
+        service.hangUp()
+        do {
+            _ = try client.getattr("/a", waiting: 1)
+            throw TestFailure("a service that is not there cannot answer")
+        } catch let error where !(error is TestFailure) {
+            try require(isWireTransportError(error), "a missing descriptor is not a missing file")
+        }
+    }
+
+    /// The system hands over one request at a time, so all that come after wait too.
+    private static func testNobodyWaitsForAsLongAsOthersHaveWaited() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        let descriptor = service.root.appendingPathComponent("descriptor.bin")
+        let kept = try Data(contentsOf: descriptor)
+        func ask() throws -> TimeInterval {
+            let start = AwakeTime.uptime
+            do {
+                _ = try client.getattr("/a", waiting: 1.5)
+                throw TestFailure("a service that is not there cannot answer")
+            } catch let error where !(error is TestFailure) {
+                return AwakeTime.uptime - start
+            }
+        }
+
+        try FileManager.default.removeItem(at: descriptor)
+        service.hangUp()
+        let first = try ask()
+        try require(first > 1.4, "the first request gives the service its time")
+        for _ in 0..<3 {
+            let later = try ask()
+            try require(later < 1.2, "a later request does not wait again")
+        }
+
+        try kept.write(to: descriptor)
+        try client.remove("/a", directory: false)
+        try FileManager.default.removeItem(at: descriptor)
+        service.hangUp()
+        let again = try ask()
+        try require(again > 1.4, "a service that came back gets its time again")
+    }
+
+    /// All who wait share one attempt to reach the service, and it ends when the
+    /// patience of the first one does.
+    private static func testChangeOutlastsShorterAttemptsOfOthers() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(.max)
+        service.hangUp()
+        let end = AwakeDeadline.after(2)
+        Thread.detachNewThread { while !end.hasPassed { _ = try? client.getattr("/a", waiting: 0.1) } }
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 2.5)
+            service.refuseGreetings(0)
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        do { try client.remove("/a", directory: false) } catch { throw TestFailure("the change gave up early: \(error)") }
+        try require(service.changes == 1, "the change was asked for more than once")
+    }
+
+    /// A write opens the file first when it has no handle yet.
+    private static func testOpeningOutlastsShorterAttemptsOfOthers() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(.max)
+        service.hangUp()
+        Thread.detachNewThread { _ = try? client.getattr("/a", waiting: 0.5) }
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1.5)
+            service.refuseGreetings(0)
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        do {
+            let binding = try client.openBinding("/a", flags: O_RDWR, noLaterThan: client.patience(changeTimeout))
+            binding.connection.close()
+        } catch {
+            throw TestFailure("opening gave up early: \(error)")
+        }
+        try require(service.changes == 1, "the file was opened more than once")
+    }
+
+    private static func testSlowChangeIsAskedForOnce() throws {
+        try change({ try $0.truncate("/a", size: 1) }, answers: [0], after: 2.5, becomes: nil,
+                   "a change that takes a while must not be asked for twice")
     }
 
     private static func testRecoveryDeadlineIsBounded() throws {
@@ -517,6 +660,139 @@ private struct TestFailure: Error, CustomStringConvertible {
 
     init(_ description: String) {
         self.description = description
+    }
+}
+
+private extension WireWriter {
+    mutating func entry(nodeID: UInt64) {
+        string("/b")
+        string("b")
+        uint64(nodeID)
+        uint64(2)
+        uint8(WireEntryType.file.rawValue)
+        for _ in 0..<3 { uint32(0) }
+        for _ in 0..<2 { uint64(0) }
+        for _ in 0..<3 { time(timespec()) }
+        uint64(0)
+    }
+}
+
+/// Answers like the service, and hangs up in the middle of a change if told so.
+private final class MadeUpService: @unchecked Sendable {
+    let root: URL
+    private let lock = NSLock()
+    private let listener: Int32
+    private let delay: TimeInterval
+    private var answers: [Int32?]
+    private var asked = 0
+    private var refusals = 0
+    private var connections: Set<Int32> = []
+
+    var changes: Int { lock.withLock { asked } }
+
+    init(answers: [Int32?], after delay: TimeInterval = 0) throws {
+        self.answers = answers
+        self.delay = delay
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cf-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let path = root.appendingPathComponent("s").path
+        var descriptor = WireWriter()
+        descriptor.raw(Data([0x43, 0x46, 0x53, 0x52]))
+        descriptor.uint16(2)
+        descriptor.uint16(0)
+        descriptor.uint64(1)
+        descriptor.string(path)
+        descriptor.bytes(Data(repeating: 1, count: 32))
+        try descriptor.data.write(to: root.appendingPathComponent("descriptor.bin"))
+
+        signal(SIGPIPE, SIG_IGN)
+        listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, listen(listener, 16) == 0 else { throw POSIXError(.EIO) }
+        Thread.detachNewThread { [self] in
+            while case let connection = accept(listener, nil, nil), connection >= 0 {
+                Thread.detachNewThread { self.serve(connection) }
+            }
+        }
+    }
+
+    func stop() {
+        close(listener)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func refuseGreetings(_ count: Int) {
+        lock.withLock { refusals = count }
+    }
+
+    func hangUp() {
+        lock.withLock { connections.forEach { shutdown($0, SHUT_RDWR) } }
+    }
+
+    private func serve(_ connection: Int32) {
+        lock.withLock { _ = connections.insert(connection) }
+        defer {
+            lock.withLock { _ = connections.remove(connection) }
+            close(connection)
+        }
+        while let header = read(40, from: connection), let operation = WireOperation(rawValue: header[7]) {
+            let length = header[32..<36].enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+            guard read(length, from: connection) != nil else { return }
+            var status: Int32 = 0
+            var payload = WireWriter()
+            switch operation {
+            case .hello where lock.withLock({ refusals > 0 }):
+                lock.withLock { refusals -= 1 }
+                status = EACCES
+            case .hello:
+                payload.uint32(1 << 20)
+                payload.uint64(0)
+            case .ping:
+                break
+            default:
+                let answer = lock.withLock { asked += 1; return answers.removeFirst() }
+                Thread.sleep(forTimeInterval: delay)
+                guard let answer else { return }
+                status = answer
+                guard answer == 0 else { break }
+                switch operation {
+                case .open, .create: payload.uint64(1)
+                case .getattr: payload.entry(nodeID: 7)
+                default: break
+                }
+            }
+            var response = WireWriter()
+            response.raw(header[0..<6])
+            response.uint8(2)
+            response.uint8(header[7])
+            response.uint32(0)
+            response.raw(header[12..<20])
+            response.uint64(1)
+            response.uint32(UInt32(bitPattern: status))
+            response.uint32(UInt32(payload.data.count))
+            response.uint32(0)
+            let all = response.data + payload.data
+            guard all.withUnsafeBytes({ write(connection, $0.baseAddress, all.count) }) == all.count else { return }
+        }
+    }
+
+    private func read(_ count: Int, from connection: Int32) -> Data? {
+        var data = Data(count: count)
+        var done = 0
+        while done < count {
+            let part = data.withUnsafeMutableBytes { Darwin.read(connection, $0.baseAddress! + done, count - done) }
+            guard part > 0 else { return nil }
+            done += part
+        }
+        return data
     }
 }
 #endif
