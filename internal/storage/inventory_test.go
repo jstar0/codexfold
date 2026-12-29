@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,6 +125,72 @@ func TestScanCountsAStoreThatIsInUse(t *testing.T) {
 			t.Fatalf("a temporary file that went away stopped the count: %v", err)
 		}
 		assertUsage(t, "loose objects", inventory.UniqueLooseObjects, 1, 3)
+	}
+}
+
+func TestScanConcurrentRetirement(t *testing.T) {
+	for _, file := range []string{"delta", "backing"} {
+		for _, change := range []string{"retired", "missing file", "missing directory", "old retirement", "incomplete retirement"} {
+			t.Run(file+"/"+change, func(t *testing.T) {
+				store := t.TempDir()
+				const id = "file-abc"
+				manifest := writeJSONFile(t, filepath.Join(store, "manifests", id+".json"), manifestFixture(id, "", 64))
+				active := filepath.Join(store, "fs", "sessions", id)
+				delta := writeSizedFile(t, filepath.Join(active, "delta.jsonl"), 13)
+				path, backing := delta, ""
+				if file == "backing" {
+					backing = writeSizedFile(t, filepath.Join(active, "backing-00000000000000000002.jsonl"), 44)
+					path = backing
+				}
+				state := stateFixture(t, id, manifest, 64, delta, backing, "")
+				writeJSONFile(t, filepath.Join(active, "state.json"), state)
+				options := Options{StoreDir: store}
+				s, ok, err := prepareScanner(t.Context(), options)
+				if err != nil || !ok {
+					t.Fatalf("prepare scanner: %v, %v", ok, err)
+				}
+				// The service moves the whole directory in one step between
+				// reading the state and looking up the size of the active file.
+				retired := filepath.Join(store, "fs", "retired", id+"-123")
+				if err := os.MkdirAll(filepath.Dir(retired), 0700); err != nil {
+					t.Fatal(err)
+				}
+				switch change {
+				case "missing file":
+					err = os.Remove(path)
+				case "missing directory":
+					err = os.Rename(active, filepath.Join(store, "unrelated"))
+				default:
+					if err := os.Rename(active, retired); err != nil {
+						t.Fatal(err)
+					}
+					if change == "old retirement" {
+						state["generation"] = 1
+						writeJSONFile(t, filepath.Join(retired, "state.json"), state)
+					}
+					if change == "incomplete retirement" {
+						err = os.Remove(filepath.Join(retired, filepath.Base(path)))
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = s.calculateLogicalBytes()
+				if change != "retired" {
+					if !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("missing active data was not reported: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				fresh, err := Scan(t.Context(), options)
+				if err != nil || s.result.LogicalSessionBytes != fresh.LogicalSessionBytes {
+					t.Fatalf("logical bytes %d, fresh %d, err %v", s.result.LogicalSessionBytes, fresh.LogicalSessionBytes, err)
+				}
+			})
+		}
 	}
 }
 
