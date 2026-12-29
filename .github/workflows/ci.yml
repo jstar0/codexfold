@@ -8,6 +8,10 @@ permissions:
 jobs:
   pair:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        launch: [login, direct]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
@@ -36,4 +40,4 @@ jobs:
           reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - name: Install and fold separately, take one away, write with the other, remove and check both
         shell: pwsh
-        run: ./bench/two.ps1
+        run: ./bench/two.ps1 -Launch "${{ matrix.launch }}"

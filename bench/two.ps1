@@ -1,12 +1,13 @@
 # This probe belongs on an empty hosted Windows image. It uses the published
 # installer, the runner account and one temporary standard local account.
-param([string]$SecondSid = '')
+param([string]$SecondSid = '', [ValidateSet('login','direct')][string]$Launch = 'login')
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Disposable Windows runner required'
 }
 $second = [bool]$SecondSid
+$manual = $second -and $Launch -eq 'direct'
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($second -and $sid -ne $SecondSid) { throw 'Wrong test account' }
 $profileRoot = (Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
@@ -42,9 +43,27 @@ function Invoke-SetupFile([string]$exe) {
     }
 }
 function Invoke-FoldCLI {
-    $output = & $cli @args 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $output | Select-Object -Last 5 | ForEach-Object { Write-ProbeStatus ([string]$_) }
+    $output = Join-Path $env:TEMP 'probe-cli.out'
+    $errors = Join-Path $env:TEMP 'probe-cli.err'
+    $p = Start-Process -FilePath $cli -ArgumentList $args -WindowStyle Hidden -PassThru -RedirectStandardOutput $output -RedirectStandardError $errors
+    $until = [DateTime]::UtcNow.AddMinutes(3)
+    $previous = ''
+    while (-not $p.WaitForExit(500)) {
+        if ([DateTime]::UtcNow -gt $until) { throw 'CLI timed out' }
+        if ($second -and $args[0] -eq 'setup') {
+            $info = Get-ScheduledTaskInfo -TaskName $task -ErrorAction SilentlyContinue
+            if ($info) {
+                $state = "Task result $($info.LastTaskResult), started $($info.LastRunTime.Year -gt 2000)"
+                if ($previous -ne $state) { Write-ProbeStatus $state; $previous = $state }
+            }
+        }
+    }
+    if ($p.ExitCode -ne 0) {
+        Get-Content -LiteralPath $errors -Tail 5 | ForEach-Object { Write-ProbeStatus ([string]$_) }
+        $serviceLog = "$env:CODEX_HOME\fold-store\service\logs\stderr.log"
+        if (Test-Path -LiteralPath $serviceLog) {
+            Get-Content -LiteralPath $serviceLog -Tail 5 | ForEach-Object { Write-ProbeStatus ([string]$_) }
+        } else { Write-ProbeStatus 'no service log' }
         throw "CLI failed for $($args[0]) $($args[1])"
     }
 }
@@ -94,8 +113,22 @@ function Install-ProbeCopy {
     if (-not (Test-Path -LiteralPath $listed)) { throw 'Missing uninstall entry' }
     Write-ProbeStatus "installed $(& $cli --version)"
     Confirm-ProbeFiles
-    Invoke-FoldCLI setup start --apply --codex-compression-off
-    Invoke-FoldCLI fs service install --apply --canonical-namespace --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4
+    if ($manual) {
+        $parameters = "fs serve --apply --canonical-namespace --mount $env:CODEX_HOME\fold-fs --native-root $env:CODEX_HOME\fold-native --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4"
+        $script:hostProcess = Start-Process -FilePath $cli -ArgumentList $parameters -WindowStyle Hidden -PassThru -RedirectStandardError "$env:TEMP\probe-mount.err"
+        $limit = [DateTime]::UtcNow.AddSeconds(45)
+        while (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) {
+            if ($hostProcess.HasExited -or [DateTime]::UtcNow -gt $limit) {
+                Get-Content -LiteralPath "$env:TEMP\probe-mount.err" -Tail 6 | ForEach-Object { Write-ProbeStatus $_ }
+                throw 'Direct launch did not start'
+            }
+            Start-Sleep -Milliseconds 300
+        }
+        Invoke-FoldCLI fs namespace activate --apply
+    } else {
+        Invoke-FoldCLI setup start --apply --codex-compression-off
+        Invoke-FoldCLI fs service install --apply --canonical-namespace --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4
+    }
     $limit = [DateTime]::UtcNow.AddMinutes(3)
     do {
         Start-Sleep -Seconds 1
@@ -108,6 +141,14 @@ function Install-ProbeCopy {
     Write-ProbeStatus 'four folded, mount and per-user service present'
 }
 function Remove-ProbeCopy {
+    if ($manual) {
+        Invoke-FoldCLI fs restore-all --apply
+        Confirm-ProbeFiles
+        $hostProcess.Kill()
+        if (-not $hostProcess.WaitForExit(30000)) { throw 'Direct host has not ended' }
+        Invoke-FoldCLI fs namespace deactivate --apply
+        Confirm-ProbeFiles
+    }
     Invoke-SetupFile "$programs\codexfold-uninstall.exe"
     foreach ($path in @($programs, $listed, "$profileRoot\.codexfold", "$env:CODEX_HOME\fold-store", "$env:CODEX_HOME\fold-native")) {
         if (Test-Path -LiteralPath $path) { throw "Not removed: $path" }
@@ -140,7 +181,7 @@ if ($second) {
         $null = New-Item -ItemType File -Path "$messages\ready"
         Wait-ProbeFlag 'first-removed'
         if (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) { throw 'Second mount lost' }
-        $null = Get-ScheduledTask -TaskName $task
+        if (-not $manual) { $null = Get-ScheduledTask -TaskName $task }
         Add-ProbeBytes 'after first removal'
         Remove-ProbeCopy
         $null = New-Item -ItemType File -Path "$messages\done"
@@ -171,7 +212,7 @@ try {
     icacls.exe $messages /grant ("*" + $otherSid + ":(OI)(CI)M") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the result markers' }
     $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
-    $other = Start-Process -FilePath "$PSHOME\pwsh.exe" -Credential $credential -LoadUserProfile -WindowStyle Hidden -WorkingDirectory $work -ArgumentList "-NoProfile -NonInteractive -File two.ps1 -SecondSid $otherSid" -PassThru
+    $other = Start-Process -FilePath "$PSHOME\pwsh.exe" -Credential $credential -LoadUserProfile -WindowStyle Hidden -WorkingDirectory $work -ArgumentList "-NoProfile -NonInteractive -File two.ps1 -SecondSid $otherSid -Launch $Launch" -PassThru
     Wait-ProbeFlag 'ready'
     Add-ProbeBytes 'while both mounted'
     Remove-ProbeCopy
