@@ -58,7 +58,7 @@ Codex compresses a session into an archive after a week without use. To continue
 <tr><td>Read it again</td><td nowrap>0.007 s</td><td nowrap>0.007 s</td></tr>
 </table>
 
-The background service uses about 420 MB of memory, or about 530 MB on macOS with the app and its extension. When nothing is being folded, it takes 5% of one CPU core. Folding touches only idle sessions, runs at low priority on two cores at most, and stops before the disk fills up.
+The background service uses about 420 MB of memory, or about 530 MB on macOS with the app and its extension. When nothing is being folded, it takes 5% of one CPU core. Folding touches only idle sessions, runs at low priority on two cores at most, and stops before the disk fills up. [What happens on a full disk](docs/data-safety.md)
 
 <sub>Measured on an M4 Pro with 2,765 sessions. <a href="docs/performance.md">How it was measured, and how fast writing is</a></sub>
 

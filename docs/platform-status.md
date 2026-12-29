@@ -10,6 +10,10 @@ Every platform is still a preview. This page says what has been tested on each s
 | **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
 
+**The last write on a full disk (unreleased)**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
+
+[Through FUSE on Linux and WinFsp on Windows](https://github.com/jstar0/codexfold/actions/runs/52520293777), the service was killed with the file open. After a restart, the whole file could be read with zero bytes free. The service allowed writes again on its own once there was room. The tests used generated files on GitHub's machines. The macOS test exercised the code behind the mount. It did not run the App. None of these tests cut the power.
+
 ## Linux
 
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
@@ -110,7 +114,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Known limits**
 
-- If the service is killed on a completely full disk, right after a write, the file that was written last may not open until there is room. It stays in the list, programs get an input/output error, and nothing can take its place. Nothing is lost, and it is complete a few seconds after there is room.
+- In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. The next version can serve it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.

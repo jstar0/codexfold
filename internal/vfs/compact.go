@@ -35,12 +35,9 @@ type CompactResult struct {
 }
 
 func (s *Session) Compact(ctx context.Context, options CompactOptions) (result CompactResult, runErr error) {
-	s.mu.Lock()
-	if s.recoveryDeferred {
-		s.mu.Unlock()
-		return CompactResult{}, ErrSessionRecoveryDeferred
+	if err := s.DeferredRecovery(); err != nil {
+		return CompactResult{}, err
 	}
-	s.mu.Unlock()
 	if options.Prepare == nil {
 		return CompactResult{}, errors.New("compact preparation function is required")
 	}

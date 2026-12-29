@@ -39,6 +39,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A file folded just as a pack was replaced could become unreadable after
   a restart. The old pack still held bytes the new one had dropped. Folding
   now keeps those bytes separately until the next pack includes them.
+- If the service stopped just after a write and the disk is full, the last
+  file can be read while its checkpoint waits for space. It stays read-only
+  until the service can record the change. Uncertain files stay untouched.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.

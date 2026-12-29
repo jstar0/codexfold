@@ -58,7 +58,7 @@ Codex 会把闲置一周的会话压缩归档，想接着聊，得先把整个�
 <tr><td>再读一次</td><td nowrap>0.007 秒</td><td nowrap>0.007 秒</td></tr>
 </table>
 
-后台服务常驻约 420 MB 内存，macOS 加上 App 和扩展共约 530 MB。没有折叠任务时，CPU 占一个核心的 5%。折叠只挑闲置的会话，用低优先级，最多占两个核心，磁盘快满就停。
+后台服务常驻约 420 MB 内存，macOS 加上 App 和扩展共约 530 MB。没有折叠任务时，CPU 占一个核心的 5%。折叠只挑闲置的会话，用低优先级，最多占两个核心，磁盘快满就停。[磁盘写满后会怎样](docs/data-safety.zh-CN.md)
 
 <sub>在 M4 Pro 上管理 2,765 段会话时测得。<a href="docs/performance.zh-CN.md">怎么测的，写入有多快</a></sub>
 

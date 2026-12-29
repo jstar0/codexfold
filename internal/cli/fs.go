@@ -1353,6 +1353,9 @@ func newFSServeCommand() *cobra.Command {
 						}
 						stepStarted = time.Now()
 						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, written, stateOpen, &upsertProfile); err != nil {
+							if errors.Is(err, vfs.ErrSessionRecoveryDeferred) {
+								pendingRecovery[state.SessionID] = true
+							}
 							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 							continue
 						}
@@ -1369,6 +1372,11 @@ func newFSServeCommand() *cobra.Command {
 						continue
 					}
 					if err := filesystem.UpsertSessionOwned(state.SessionID, managed, resolver); err != nil {
+						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+						continue
+					}
+					if err := managed.DeferredRecovery(); err != nil {
+						pendingRecovery[state.SessionID] = true
 						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 						continue
 					}
@@ -3479,7 +3487,10 @@ func openManagedSessionWith(ctx context.Context, store string, state vfs.Session
 	if namespace {
 		reader, closer = managedObjectReader(store, state.SessionID, resolver)
 	}
-	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader, NativeSnapshot: state.NativeSnapshot})
+	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{
+		Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader,
+		NativeSnapshot: state.NativeSnapshot, ReadOnFullDisk: namespace,
+	})
 	if err != nil {
 		_ = closer.Close()
 		return nil, nil, err
@@ -3583,6 +3594,11 @@ func upsertCanonicalManagedState(
 	}
 	if profile != nil {
 		profile.Attach += time.Since(started)
+	}
+	// The file is readable. Leave the reload pending and withhold the
+	// acknowledgement until the checkpoint can be written.
+	if err := managed.DeferredRecovery(); err != nil {
+		return err
 	}
 	recovered := managed.State()
 	if recovered.SessionID != state.SessionID || recovered.Generation == 0 {
