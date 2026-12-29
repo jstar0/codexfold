@@ -1,6 +1,12 @@
 name: Trace one synthetic file across an interrupted Windows truncate
 on:
   workflow_dispatch:
+    inputs:
+      group:
+        type: choice
+        options: [native, crt, path]
+        required: true
+        default: native
 
 permissions:
   contents: read
@@ -8,6 +14,7 @@ jobs:
   observe:
     runs-on: windows-latest
     env:
+      GROUP: ${{ inputs.group }}
       CGO_ENABLED: "0"
     timeout-minutes: 12
     steps:
@@ -31,4 +38,7 @@ jobs:
         run: |
           go build -o probe.exe ./cmd/codexfold
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -u bench/truncate.py ./probe.exe
+          if ($env:GROUP -eq 'native') { python -u bench/truncate.py ./probe.exe SetEndOfFile SetFileInformationByHandle }
+          elseif ($env:GROUP -eq 'crt') { python -u bench/truncate.py ./probe.exe _chsize_s os.ftruncate }
+          elseif ($env:GROUP -eq 'path') { python -u bench/truncate.py ./probe.exe os.truncate }
+          else { throw "unknown group" }

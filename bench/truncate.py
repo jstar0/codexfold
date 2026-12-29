@@ -1,5 +1,7 @@
 """One generated file, one operation. Only runs on a disposable hosted runner."""
+import ctypes
 import hashlib
+import msvcrt
 import os
 from pathlib import Path
 import random
@@ -11,6 +13,18 @@ import time
 
 if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
     raise SystemExit("Only for hosted Windows runners")
+
+print("PYTHON", sys.version)
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+end = kernel.SetEndOfFile
+end.argtypes = (ctypes.c_void_p,)
+end.restype = ctypes.c_int
+info = kernel.SetFileInformationByHandle
+info.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+info.restype = ctypes.c_int
+chsize = ctypes.CDLL("ucrtbase", use_errno=True)._chsize_s
+chsize.argtypes = (ctypes.c_int, ctypes.c_longlong)
+chsize.restype = ctypes.c_int
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 old = random.Random(501).randbytes(82111)
@@ -33,8 +47,42 @@ def wait_until(check):
     raise TimeoutError("condition not met")
 
 
-def case(fold, point):
-    print(f"\nCASE folded={fold} cut={point}")
+def limit(api, path, size):
+    if api == "os.truncate":
+        os.truncate(path, size)
+        return True, "returned None"
+    fd = os.open(path, os.O_WRONLY | os.O_BINARY | os.O_NOINHERIT)
+    try:
+        handle = msvcrt.get_osfhandle(fd)
+        if api == "os.ftruncate":
+            os.ftruncate(fd, size)
+            return True, "returned None"
+        if api == "_chsize_s":
+            ctypes.set_errno(0)
+            result = chsize(fd, size)
+            err = ctypes.get_errno()
+            return result == 0, f"return={result} errno={err}"
+        if api == "SetEndOfFile":
+            assert os.lseek(fd, size, os.SEEK_SET) == size
+            ctypes.set_last_error(0)
+            result = end(handle)
+        elif api == "SetFileInformationByHandle":
+            value = ctypes.c_longlong(size)
+            ctypes.set_last_error(0)
+            result = info(handle, 6, ctypes.byref(value), ctypes.sizeof(value))
+        else:
+            raise RuntimeError(api)
+        err = ctypes.get_last_error()
+        return bool(result), f"return={result} winerror={err if not result else '-'}"
+    finally:
+        try:
+            os.close(fd)
+        except OSError as e:
+            print("CLOSE", repr(e))
+
+
+def case(api, fold, point):
+    print(f"\nCASE {api} folded={fold} cut={point}")
     home = Path(tempfile.mkdtemp(prefix="cut-"))
     os.environ["CODEX_HOME"] = str(home)
     path = home / "sessions/03/file-00039.bin"
@@ -46,12 +94,15 @@ def case(fold, point):
     store = home / "fold-store"
     health = mount / ".codexfold-health"
     cut = threading.Event()
+    markers = []
     seen = []
     processes = []
 
     def log(child):
         for line in child.stderr:
             print(line.strip()[:500])
+            if line.startswith("TRUNCATE ") and line.split()[2] == "81486":
+                markers.append(line.split()[1])
             if line.startswith("TRUNCATE " + point + " 81486 "):
                 cut.set()
 
@@ -78,33 +129,38 @@ def case(fold, point):
         return child
 
     try:
-        service = start(point, fold)
+        service = start(point, False)
         subprocess.run([binary, "fs", "namespace", "activate", "--apply"],
                        check=True, stdout=subprocess.DEVNULL, timeout=60)
         if fold:
+            service.terminate()
+            service.wait(timeout=20)
+            service = start(point, True)
             wait_until(lambda: len(list(store.glob("fs/sessions/*/state.json"))) == 1
                        and not list(store.glob("fs/snapshots/*/native.jsonl"))
                        and not list(store.glob("objects/*/*")))
-        print("states", len(list(store.glob("fs/sessions/*/state.json"))))
+        states = len(list(store.glob("fs/sessions/*/state.json")))
+        print("states", states)
+        assert states == int(fold)
         assert path.read_bytes() == old
         done = threading.Event()
         status = []
 
         def truncate():
             try:
-                print("begin os.truncate", time.time_ns())
-                os.truncate(path, len(new))
-                status.append("success")
+                print("begin", api, time.time_ns())
+                status.append(limit(api, path, len(new)))
             except OSError as e:
-                status.append(f"error {e!r}")
+                status.append((False, repr(e)))
             finally:
-                print("end os.truncate", time.time_ns(), status)
+                print("end", api, time.time_ns(), status)
                 done.set()
 
         t = threading.Thread(target=truncate)
         t.start()
         if point in ("before", "after"):
             assert cut.wait(16), "did not reach the expected callback"
+            assert not done.is_set(), "operation had returned before the kill"
         else:
             assert done.wait(16), "truncate response timed out"
         if point != "control":
@@ -115,11 +171,21 @@ def case(fold, point):
             start("inspect", False)
         t.join(20)
         actual = path.read_bytes()
-        print("OBSERVED", fold, point, status, describe(actual), "old?", actual == old, "new?", actual == new)
-        if not status or actual not in (old, new) or (status == ["success"] and actual != new) or (point == "control" and status != ["success"]):
-            print("SECOND READ", describe(path.read_bytes()))
-            raise AssertionError("unexpected truncate result")
-        print("PASS", fold, point)
+        second = path.read_bytes()
+        print("OBSERVED", api, fold, point, status, describe(actual), "old?", actual == old, "new?", actual == new,
+              "same again?", actual == second, "trace", markers)
+        assert second == actual and actual in (old, new), "unexpected bytes"
+        assert len(status) == 1, "caller did not return"
+        success, detail = status[0]
+        if success and actual != new:
+            raise AssertionError(f"{api} reported success but both reads got all the old bytes")
+        if point in ("control", "returned"):
+            assert success and actual == new, "uninterrupted truncate failed"
+        if point == "before":
+            assert actual == old and markers == ["before"], "wrong boundary at entry"
+        if point == "after":
+            assert actual == new and markers == ["before", "after"], "wrong boundary at exit"
+        print("PASS", api, fold, point)
     finally:
         for child in processes:
             if child.poll() is None:
@@ -127,6 +193,7 @@ def case(fold, point):
                 child.wait(timeout=20)
 
 
-for folded in (False, True):
-    for point in ("control", "before", "after", "returned"):
-        case(folded, point)
+for api in sys.argv[2:]:
+    for folded in (False, True):
+        for point in ("control", "before", "after", "returned"):
+            case(api, folded, point)
