@@ -27,7 +27,10 @@ jobs:
           go-version-file: go.mod
       - name: Check restoration, retirement and materialization
         shell: bash
+        env:
+          SOURCE: ${{ inputs.source }}
         run: |
           git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE"
           if [[ "$RUNNER_OS" == Windows ]]; then export CGO_ENABLED=0; fi
-          go test ./internal/cli ./internal/vfs ./internal/storage -count=1 -v -run 'Test(RestoreAll|RestoreRetained|RollbackMissing|CanonicalRollback|EnrollmentDaemonCommits|Materialize|SessionMaterialize|ScanMissing|InventoryMissing|ScanConcurrent|RollbackUses)' -timeout 6m
+          go test ./internal/cli ./internal/vfs ./internal/storage -count=1 -v -run 'Test(RestoreAll|RestoreRetained|RollbackMissing|CanonicalRollback|EnrollmentDaemonCommits|Materialize|SessionMaterialize|ScanMissing|InventoryMissing|ScanConcurrent|ScanRejects|DiscoverSessionStates|SessionStateIssues|RollbackUses)' -timeout 6m
