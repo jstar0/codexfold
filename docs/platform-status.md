@@ -109,7 +109,11 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
-**Not tested**: two people on one computer who both use CodexFold, a power cut, everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
+**Two accounts on one computer**. On December 29, 2026, [two runs on Windows Server 2025](https://github.com/jstar0/codexfold/actions/runs/52527818703) installed the published v0.6.0-beta.3 setup in two accounts. WinFsp was already installed. Each account folded four generated files with the same names and different contents. Both wrote with both mounts active. In either order of removal the remaining account could still append and read. After both removals all eight ordinary files and both configurations matched. WinFsp stayed installed.
+
+The first account used the normal service. The second had a separate Windows profile but no second desktop sign-in. [Its sign-in task did not start](https://github.com/jstar0/codexfold/actions/runs/52527400518/job/162511857667), so the test started its mount directly and restored its files before uninstalling.
+
+**Still untested** are two signed-in desktops with both services starting at sign-in, removing a shared WinFsp installed by the setup with two real accounts, a power cut, everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
 
 The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
 
