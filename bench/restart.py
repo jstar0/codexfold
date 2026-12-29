@@ -29,16 +29,17 @@ stuck = 0
 for pause in (0.1, 0.01):
     took, never, ours, wrong = [], 0, [], 0
     for n in range(rounds):
+        current = subprocess.run(["./identity", str(mount)], capture_output=True).stdout
         before = health.read_bytes(); end = time.time() + 1.5
         while time.time() < end: health.read_bytes(); time.sleep(pause)
         service.kill(); service.wait(); service = serve()
         # A second program keeps reading in the plain way all the time.
         plain = {}
         reader = threading.Thread(target=lambda: plain.update(said=wait_for_change(health, before, pause, 6))); reader.start()
-        began, own = time.time(), before
-        while own in (before, b"") and time.time() < began + 6:
+        began, own = time.time(), current
+        while own in (current, b"") and time.time() < began + 6:
             own = subprocess.run(["./identity", str(mount)], capture_output=True).stdout
-        if own in (before, b""): wrong += 1
+        if own in (current, b""): wrong += 1
         else: ours.append(round(time.time() - began, 2))
         reader.join(); after, reads, now = plain["said"]
         if after is None:
