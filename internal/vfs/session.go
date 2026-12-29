@@ -653,6 +653,17 @@ func (s *Session) finishCOWLocked() error {
 	return nil
 }
 func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwrite bool) (NativeFile, error) {
+	return s.materializeCurrent(ctx, target, overwrite, false)
+}
+
+// MaterializeFromOriginal is for rollback when a pack lacks a referenced
+// object. Only the base comes from the original. The current delta, storage
+// check, metadata and publication are the same as for a normal rollback.
+func (s *Session) MaterializeFromOriginal(ctx context.Context, target string) (NativeFile, error) {
+	return s.materializeCurrent(ctx, target, true, true)
+}
+
+func (s *Session) materializeCurrent(ctx context.Context, target string, overwrite, fromOriginal bool) (NativeFile, error) {
 	if target == "" {
 		return NativeFile{}, errors.New("materialize target is required")
 	}
@@ -698,6 +709,13 @@ func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwri
 	hasher := sha256.New()
 	buffer := make([]byte, 1<<20)
 	var offset int64
+	if fromOriginal {
+		offset, err = reader.WriteRetainedBase(ctx, io.MultiWriter(temporary, hasher))
+		if err != nil {
+			_ = temporary.Close()
+			return NativeFile{}, err
+		}
+	}
 	for offset < reader.Size() {
 		if err := ctx.Err(); err != nil {
 			_ = temporary.Close()
@@ -719,6 +737,10 @@ func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwri
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			_ = temporary.Close()
 			return NativeFile{}, readErr
+		}
+		if n == 0 {
+			_ = temporary.Close()
+			return NativeFile{}, io.ErrUnexpectedEOF
 		}
 	}
 	if err := temporary.Sync(); err != nil {
