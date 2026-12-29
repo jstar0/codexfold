@@ -13,6 +13,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- If the service stopped just after a write and the disk is full, the last
+  file can be read while its checkpoint waits for space. It stays read-only
+  until the service can record the change. Uncertain files stay untouched.
 - Folding a replaced file just after a pack was built no longer stops cleanup
   or shows a verification warning when the whole file still reads back correctly.
   The pack alone must still give back every byte before a copy is removed.
@@ -960,3 +963,5 @@ pre-1.0, so a minor version may contain compatibility changes.
 [0.2.1]: https://github.com/jstar0/codexfold/releases/tag/v0.2.1
 [0.2.0]: https://github.com/jstar0/codexfold/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jstar0/codexfold/releases/tag/v0.1.0
+
+

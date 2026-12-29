@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -52,6 +53,68 @@ func TestOpenManagedSessionDeferredReadsExactStateAndRejectsWriter(t *testing.T)
 	after := snapshotDeferredManagedSession(t, directory)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("owned loader changed managed session artifacts:\nbefore=%#v\nafter=%#v", before, after)
+	}
+}
+
+func TestManagedReloadServesPendingSessionWithoutHandingItOver(t *testing.T) {
+	store, state, want := deferredManagedSessionFixture(t)
+	native := t.TempDir()
+	if err := os.Mkdir(filepath.Join(native, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fs := mountfs.NewCanonical()
+	fs.SetNativeRoot(native)
+	if err := fs.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	defer fs.CloseSessions()
+	fs.SetSessionDeletionPublisher(func(vfs.SessionState, string) error {
+		t.Fatal("published a deletion while recovery was pending")
+		return nil
+	})
+	known, routes, packs := make(map[string]uint64), make(map[string]string), make(map[string]string)
+	const route = "/sessions/last"
+	load := func(open func(context.Context, string, vfs.SessionState) (*vfs.Session, *pack.Resolver, error)) error {
+		return upsertCanonicalManagedState(store, fs, state, route, known, routes, packs, mountAcknowledgement{}, func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
+			return open(t.Context(), store, state)
+		})
+	}
+	if err := load(openManagedSessionDeferred); !errors.Is(err, vfs.ErrSessionRecoveryDeferred) {
+		t.Fatalf("reload should retry: %v", err)
+	}
+	if len(known) != 0 || len(routes) != 0 || len(packs) != 0 || writtenMountAcknowledgement(store, state.SessionID).Generation != 0 {
+		t.Fatal("acknowledged a session before recovery")
+	}
+	handle, errno := fs.Open(route, os.O_RDONLY)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	defer fs.Release(handle)
+	if _, errno := fs.Open(route, os.O_WRONLY|os.O_TRUNC); errno == 0 {
+		t.Fatal("opened for writing during recovery")
+	}
+	if err := os.WriteFile(filepath.Join(native, "sessions", "other"), []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fs.Rename("/sessions/other", route) == 0 || fs.Rename(route, "/sessions/moved") == 0 || fs.Unlink(route) == 0 {
+		t.Fatal("replaced, moved or removed the pending file")
+	}
+	got := make([]byte, len(want))
+	if n, errno := fs.Read(handle, got, 0); errno != 0 || n != len(want) || !bytes.Equal(got, want) {
+		t.Fatalf("pending read: %d, %v", n, errno)
+	}
+	if err := load(openManagedNamespaceSession); err != nil {
+		t.Fatal(err)
+	}
+	if known[state.SessionID] != state.Generation || routes[state.SessionID] != route || writtenMountAcknowledgement(store, state.SessionID).Generation != state.Generation {
+		t.Fatal("the recovered file was not acknowledged")
+	}
+	writer, errno := fs.Open(route, os.O_WRONLY)
+	if errno != 0 {
+		t.Fatalf("write after recovery: %v", errno)
+	}
+	if errno := fs.Release(writer); errno != 0 {
+		t.Fatal(errno)
 	}
 }
 

@@ -21,6 +21,7 @@ The old copy goes last. First CodexFold rebuilds the whole file from what it has
 | A crash, a power cut or a restart | Every step is written to a journal first. At the next start, a half-finished step is either completed or undone |
 | The disk is getting full | Below 5 GB free, folding does not start. Below 2.5 GB, a running fold stops, discards what it has produced and keeps the original file |
 | The disk is completely full | New content cannot be written and Codex gets an error, as with an ordinary file. What is already there does not change |
+| The service stops just after a write and the disk is full | In v0.6.0-beta.3 the last file may not open until you free space. The next version can open it read-only if the service can account for all the bytes and only needs room to record the write. Once there is space, it retries on its own |
 | An update fails | The old version is put back, and folded sessions stay readable |
 | CodexFold finds conflicting data | It stops, keeps both copies and tells you. It does not guess |
 
