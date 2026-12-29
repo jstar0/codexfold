@@ -15,6 +15,14 @@ import time
 def run(*args, timeout=600):
     return subprocess.check_output(args, timeout=timeout, text=True).strip()
 
+def wait_until(check, timeout=90):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if check():
+            return
+        time.sleep(.1)
+    raise TimeoutError("condition not met")
+
 
 def log(process):
     for raw in process.stdout:
