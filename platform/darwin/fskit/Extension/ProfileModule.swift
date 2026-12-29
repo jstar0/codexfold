@@ -893,6 +893,8 @@ final class CodexFoldItem: FSItem {
     private var storedEntry: WireEntry
     private var storedIO: CodexFoldIO?
     private(set) var deleted = false
+    private(set) var isOpen = false
+    private var isHeld = false
 
     init(entry: WireEntry) {
         storedEntry = entry
@@ -938,6 +940,18 @@ final class CodexFoldItem: FSItem {
         storedIO = io
         lock.unlock()
         return previous
+    }
+
+    /// Notes who needs the handle: programs that have the file open, and `held`.
+    /// Returns it once nobody does.
+    func needIO(open: Bool? = nil, held: Bool? = nil) -> CodexFoldIO? {
+        lock.lock()
+        defer { lock.unlock() }
+        isOpen = open ?? isOpen
+        isHeld = held ?? isHeld
+        guard !isOpen, !isHeld else { return nil }
+        defer { storedIO = nil }
+        return storedIO
     }
 
     func removeIO(ifSame expected: CodexFoldIO) -> CodexFoldIO? {
@@ -1258,7 +1272,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
-        if let overItem = overItem as? CodexFoldItem { keepOpen(overItem) }
+        let replaced = overItem as? CodexFoldItem
+        if let replaced { hold(replaced) }
+        defer { if let replaced { letGo(replaced) } }
         try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
@@ -1267,9 +1283,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
         let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
-        if let overItem = overItem as? CodexFoldItem {
-            overItem.markDeleted()
-            removeCached(overItem)
+        if let replaced {
+            replaced.markDeleted()
+            removeCached(replaced)
         }
         return (renamedEntry, sourceEntry, destinationEntry)
     }
@@ -1284,19 +1300,29 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             throw POSIXError(.EINVAL)
         }
         let removedEntry = item.entry
-        keepOpen(item)
         try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
+        // A program may have opened the file just before. It keeps what it opened
+        // until it closes the file, as on any disk.
         item.markDeleted()
         removeCached(item)
         return (removedEntry, try refresh(directory))
     }
 
-    /// Opens a file that is about to lose its name. Whoever has it open keeps it
-    /// until they close it, as on any disk, and so does a program that has just
-    /// found the name and opens the file next. FSKit reclaims the file after the
-    /// last of them, and that closes it.
-    private func keepOpen(_ item: CodexFoldItem) {
-        if item.entry.type == .file { _ = try? ensureIO(item, writable: false) }
+    /// Opens a file that is about to be replaced. A program may have found it
+    /// just before and opens it next. The name is there all the time, so that
+    /// program must get a file.
+    private func hold(_ item: CodexFoldItem) {
+        guard item.entry.type == .file else { return }
+        _ = item.needIO(held: true)
+        _ = try? ensureIO(item, writable: false)
+    }
+
+    /// FSKit does not say when nobody can open a replaced file any more, and may
+    /// keep it for hours. Finding and opening a file is one step for a program.
+    private func letGo(_ item: CodexFoldItem) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.closeIO(item.needIO(held: false))
+        }
     }
 
     /// The name to ask the service about. A deleted file has none, and the next
@@ -1433,13 +1459,23 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func openFile(_ item: FSItem, writable: Bool) throws -> Bool {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         guard item.entry.type == .file else { return !writable }
-        let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
-        return !writable && !nativePassthrough
+        let wasOpen = item.isOpen
+        _ = item.needIO(open: true)
+        do {
+            let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
+            return !writable && !nativePassthrough
+        } catch {
+            // Nobody closes what could not be opened.
+            if !wasOpen { closeIO(item.needIO(open: false)) }
+            throw error
+        }
     }
 
-    func closeFile(_ item: FSItem) {
-        guard let item = item as? CodexFoldItem, !item.deleted else { return }
-        let closed = item.replaceIO(nil)
+    /// `last` means that no program has the file open any more. Before that, a
+    /// file without a name stays open: nothing could open it again.
+    func closeFile(_ item: FSItem, last: Bool = true) {
+        guard let item = item as? CodexFoldItem, last || !item.deleted else { return }
+        let closed = last ? item.needIO(open: false) : item.replaceIO(nil)
         closeIO(closed)
         if closed?.writable == true, let entry = try? getattr(item.entry.path) {
             item.update(entry)
