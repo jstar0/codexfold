@@ -42,11 +42,27 @@ jobs:
           echo "Checking $REF on $RUNNER_OS"
           cp bench/last_write_test.go.txt candidate/internal/cli/last_write_test.go
           cd candidate
+          if [[ "$RUNNER_OS" != "macOS" ]]; then export CGO_ENABLED=0; fi
           go test -c -o "$RUNNER_TEMP/check-write.exe" ./internal/cli
+          if [[ "$RUNNER_OS" != "macOS" ]]; then
+            go build -o "$RUNNER_TEMP/codexfold.exe" ./cmd/codexfold
+          fi
+      - if: runner.os == 'Windows'
+        name: Install the same WinFsp used in CI
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "winfsp.msi"
+          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
+          $setup = Start-Process msiexec -WindowStyle Hidden -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
+          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq fuse3 >/dev/null
           export CODEXFOLD_TEST_FULL_VOLUME="$(mktemp -d "$RUNNER_TEMP/codexfold-pressure-XXXXXX")"
           image="$(mktemp "$RUNNER_TEMP/ext4-XXXXXX")"
           truncate -s 128M "$image"

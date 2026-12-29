@@ -9,8 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
@@ -91,8 +93,13 @@ func TestLastWriteBeforeKill(t *testing.T) {
 		_, _ = os.Stdin.Read(make([]byte, 1))
 		t.Fatal("unexpected end of input")
 	}
-	for _, kind := range []string{"delta", "backing"} {
-		t.Run(kind, func(t *testing.T) {
+	cases := []string{"delta", "backing"}
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		cases = append(cases, "mounted-delta", "mounted-backing")
+	}
+	for _, name := range cases {
+		t.Run(name, func(t *testing.T) {
+			kind, mounted := strings.CutPrefix(name, "mounted-")
 			check := func(err error) {
 				t.Helper()
 				if err != nil {
@@ -110,6 +117,10 @@ func TestLastWriteBeforeKill(t *testing.T) {
 			check(os.MkdirAll(filepath.Join(native, "sessions"), 0700))
 			want := bytes.Repeat([]byte{42, 0, 83, 0, 186, 88}, 16384)
 			path := filepath.Join(root, "source")
+			if mounted {
+				path = filepath.Join(store, "fs", "snapshots", "last", "native.jsonl")
+				check(os.MkdirAll(filepath.Dir(path), 0700))
+			}
 			check(os.WriteFile(path, want, 0600))
 			// Only fixture preparation uses a zero reserve on this tiny test disk.
 			budget := storage.Guard{StoreDir: store}
@@ -144,6 +155,11 @@ func TestLastWriteBeforeKill(t *testing.T) {
 			fs.SetNativeRoot(native)
 			check(fs.SetManagedStore(store))
 			defer fs.CloseSessions()
+			if mounted {
+				check(fs.PublishRouteBackfill(map[string]string{"last": "/sessions/last"}, nil, true))
+				checkMountedLastWrite(t, root, store, native, state, want, tail)
+				return
+			}
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLastWriteBeforeKill$")
 			cmd.Env = append(os.Environ(), "LAST_WRITE_CHILD="+store)
 			cmd.Stderr = os.Stderr
@@ -234,4 +250,114 @@ func TestLastWriteBeforeKill(t *testing.T) {
 			t.Log("old reader, acknowledgement, retry write and fresh read passed after freeing space")
 		})
 	}
+}
+
+func checkMountedLastWrite(t *testing.T, root, store, native string, state vfs.SessionState, want, tail []byte) {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := filepath.Join(os.Getenv("RUNNER_TEMP"), "codexfold.exe")
+	mount := filepath.Join(t.TempDir(), "mount")
+	check(os.MkdirAll(mount, 0700))
+	path := filepath.Join(mount, "sessions", "last")
+	var serving *exec.Cmd
+	wait := func(label string, fn func() bool) {
+		t.Helper()
+		end := time.Now().Add(30 * time.Second)
+		for !fn() {
+			if time.Now().After(end) {
+				t.Fatalf("timeout waiting for %s", label)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	kill := func() {
+		if serving != nil {
+			_ = serving.Process.Kill()
+			_ = serving.Wait()
+			serving = nil
+		}
+	}
+	defer kill()
+	start := func() {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), binary, "fs", "serve", "--apply", "--canonical-namespace", "--codex-home", root, "--store", store, "--mount", mount, "--native-root", native)
+		cmd.Env = append(os.Environ(), "CODEX_HOME="+root)
+		cmd.Stdout = os.Stderr
+		cmd.Stderr = os.Stderr
+		check(cmd.Start())
+		serving = cmd
+		wait("health", func() bool { _, err := os.ReadFile(filepath.Join(mount, ".codexfold-health")); return err == nil })
+	}
+	read := func(label string) {
+		t.Helper()
+		var got []byte
+		var err error
+		until := time.Now().Add(20 * time.Second)
+		for {
+			got, err = os.ReadFile(path)
+			if err == nil || time.Now().After(until) {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s: mounted read of %d bytes, expected %d: %v", label, len(got), len(want), err)
+		}
+		t.Logf("%s: all %d bytes read through the mount", label, len(got))
+	}
+	start()
+	read("start")
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	check(err)
+	n, err := out.Write(tail)
+	check(err)
+	if n != len(tail) {
+		t.Fatalf("short append %d", n)
+	}
+	want = append(want, tail...)
+	active, raw := state.DeltaPath, tail
+	if state.BackingPath != "" {
+		active, raw = state.BackingPath, want
+	}
+	wait("write to reach the store", func() bool { data, err := os.ReadFile(active); return err == nil && bytes.Equal(data, raw) })
+	filler := fillTestDisk(t, root)
+	defer os.Remove(filler)
+	check(serving.Process.Kill())
+	if err := serving.Wait(); err == nil {
+		t.Fatal("service exited cleanly")
+	}
+	serving = nil
+	_ = out.Close()
+	t.Log("killed the serving process while its writer was open")
+	wait("old mount to disappear", func() bool { _, err := os.ReadFile(filepath.Join(mount, ".codexfold-health")); return err != nil })
+	start()
+	read("after kill with the disk full")
+	free, err := storage.AvailableBytes(root)
+	check(err)
+	t.Logf("space available after restart: %d", free)
+	if free == 0 {
+		if writer, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+			_ = writer.Close()
+			t.Fatal("write opened on a full disk before recovery")
+		} else {
+			t.Logf("write refused during recovery: %v", err)
+		}
+	}
+	read("after refused write")
+	check(os.Remove(filler))
+	var retry *os.File
+	wait("the service to complete recovery", func() bool { retry, err = os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); return err == nil })
+	n, err = retry.Write([]byte{33})
+	check(err)
+	if n != 1 {
+		t.Fatalf("retry short write %d", n)
+	}
+	check(retry.Sync())
+	check(retry.Close())
+	want = append(want, 33)
+	read("automatic retry after making room")
 }
