@@ -22,7 +22,7 @@ wire_api = "responses"
 ''')
 
 def codex(home, *arguments, words):
-    done = subprocess.run(["codex", "exec", *arguments, "--skip-git-repo-check", words], cwd=project, stdin=subprocess.DEVNULL,
+    done = subprocess.run(["codex", "exec", *arguments, "--skip-git-repo-check", "-"], cwd=project, input=words,
                           env={**os.environ, "CODEX_HOME": str(home)}, capture_output=True, text=True, timeout=120)
     return done.returncode, (done.stdout + done.stderr)[-900:]
 
@@ -107,7 +107,7 @@ def pack(what, home, folded):
     data = plain.read_bytes()
     if folded:
         for _ in range(60):
-            if any(plain.name in p.read_text(errors="replace") for p in (work / "store/fs/sessions").glob("*/state.json")): break
+            if not (work / "native" / plain.relative_to(home)).exists(): break
             time.sleep(1)
         else: print("not folded within a minute")
     old = time.time() - 10 * 86400; os.utime(plain, (old, old))
@@ -127,7 +127,9 @@ pack("an ordinary folder", plainhome, False)
 pack("on the mount", home, True)
 
 # CodexFold stores a packed file itself once it has been left alone for a while.
-second = compressed(home, "said on the mount")
+import base64
+second = compressed(home, "said on the mount " + base64.b64encode(os.urandom(600_000)).decode())
+print("packed size", Path(f"{second[0]}.zst").stat().st_size)
 native = work / "native" / second[0].relative_to(home).with_name(second[0].name + ".zst")
 for n in range(90):
     if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", n * 10, "s"); break
