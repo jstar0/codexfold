@@ -75,7 +75,6 @@ class Service:
         self.mounted = False
         self.process = None
         self.identity = None
-        self.health_history = []
         self.command = [binary, "fs", "serve", "--apply", "--canonical-namespace",
                         "--mount", self.mount, "--native-root", home / "fold-native"]
         if MAC:
@@ -98,60 +97,64 @@ class Service:
             run("mount", "-F", "-t", "codexfoldnative", self.resource, self.mount)
             self.mounted = True
 
-        def healthy():
-            if self.process.poll() is not None:
-                raise RuntimeError("service exited during startup")
-            began = time_ns()
-            try:
-                current = (self.mount / ".codexfold-health").read_bytes()
-            except OSError as error:
-                self.health_history.append(("error", repr(error), time_ns() - began))
-                del self.health_history[:-24]
-                return False
-            self.health_history.append(("content", current[:96].hex(), time_ns() - began))
-            del self.health_history[:-24]
-            if not current.startswith(b"codexfold-") or current == self.identity:
-                return False
-            self.identity = current
-            return True
+        previous = self.identity
+        history = []
+        ready = threading.Event()
+        expired = threading.Event()
+        read_start = None
 
-        try:
-            wait_for("mount", healthy)
-        except TimeoutError:
+        def healthy():
+            nonlocal read_start
+            while not expired.is_set() and self.process.poll() is None:
+                read_start = monotonic()
+                try:
+                    current = (self.mount / ".codexfold-health").read_bytes()
+                except OSError as error:
+                    detail = f"errno={error.errno} error={error!r}"
+                else:
+                    detail = f"old={current == previous} value={current[:128]!r}"
+                    if current.startswith(b"codexfold-") and current != previous:
+                        self.identity = current
+                        ready.set()
+                        return
+                history.append((time_ns(), round((monotonic()-read_start)*1000, 3), detail))
+                read_start = None
+                if expired.wait(.1):
+                    break
+
+        # The mount can block inside a read. Time out the wait even in that case.
+        reader = threading.Thread(target=healthy, daemon=True)
+        reader.start()
+        reader.join(90)
+        expired.set()
+        if not ready.is_set():
+            pending = read_start
+            print("HEALTH FAILURE", time_ns(), "pid", self.process.pid, "exit", self.process.poll(),
+                  "kills", self.kills, "previous", previous, "completed reads", len(history),
+                  "pending read seconds", None if pending is None else monotonic() - pending)
+            for when, elapsed, detail in history[-24:]:
+                print("HEALTH", when, "read_ms", elapsed, detail)
             self.dump_health_failure()
-            raise
-        print(f"{time_ns()} mount ready, pid {self.process.pid}")
+            raise TimeoutError("mount")
+        print(f"{time_ns()} mount ready, pid {self.process.pid}, "
+              f"read_ms={(monotonic()-read_start)*1000:.3f}, previous attempts={len(history)}")
         self.ready.set()
 
     def dump_health_failure(self):
-        print("HEALTH FAILURE pid", self.process.pid, "kills", self.kills)
-        for kind, value, elapsed in self.health_history:
-            print("HEALTH", kind, "read_ns", elapsed, value)
-        try:
-            mounted = subprocess.run(["mount"], capture_output=True, text=True, timeout=30)
-            print("MOUNT OUTPUT", mounted.stdout[-12000:], mounted.stderr[-4000:], sep="\n")
-        except Exception as error:
-            print("MOUNT ERROR", repr(error))
-        try:
-            ids = subprocess.run(["pgrep", "-x", "CodexFoldFSKitModule"],
-                                 capture_output=True, text=True, timeout=30)
-            print("FSKIT MODULE PIDS", ids.stdout.strip(), ids.stderr.strip())
-            for pid in ids.stdout.split():
-                sample = subprocess.run(["sample", pid, "3"],
-                                        capture_output=True, text=True, timeout=45)
-                print("SAMPLE", pid, sample.stdout[-16000:], sample.stderr[-4000:], sep="\n")
-        except Exception as error:
-            print("SAMPLE ERROR", repr(error))
-        predicate = ('process IN {"fskitd", "fskit_agent", "amfid"} '
-                     'OR process CONTAINS "CodexFold"')
-        try:
-            notes = subprocess.run(
-                ["/usr/bin/log", "show", "--last", "3m", "--style", "compact",
-                 "--predicate", predicate],
-                capture_output=True, text=True, timeout=90)
-            print("APP LOG", notes.stdout[-24000:], notes.stderr[-4000:], sep="\n")
-        except Exception as error:
-            print("APP LOG ERROR", repr(error))
+        sample = self.home / "module.sample"
+        predicate = 'subsystem BEGINSWITH "vip.jstar.codexfold" AND NOT eventMessage BEGINSWITH "lookup failed"'
+        commands = (["/usr/bin/sample", "CodexFoldFSKitModule", "3", "-file", str(sample)],
+                    ["/sbin/mount"],
+                    ["/usr/bin/log", "show", "--last", "3m", "--style", "compact", "--predicate", predicate])
+        for args in commands:
+            print("DIAGNOSTIC", *args)
+            try:
+                result = subprocess.run(args, timeout=60, capture_output=True, text=True, errors="replace")
+                print("exit", result.returncode, result.stdout, result.stderr, sep="\n")
+                if args[0] == "/usr/bin/sample" and sample.is_file():
+                    print(sample.read_text(errors="replace"))
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print("DIAGNOSTIC ERROR", repr(error))
 
     def show_errors(self, process):
         with process.stderr as stream:
@@ -340,7 +343,7 @@ def exercise(service, files, seconds, result):
     end = monotonic() + seconds
 
     def writer(index, paths):
-        rng = random.Random(SEED * 100 + 100 + index)
+        rng = random.Random(SEED * 100 + index)
         leftovers = {}
         actions = cut = returned = 0
         try:
@@ -405,6 +408,7 @@ def main():
         files[path] = b"".join(rng.choices(pieces, k=rng.randint(5, 40)))
         path.write_bytes(files[path])
     binary = Path(sys.argv[1]).resolve(strict=True)
+    print("TRACE SEED", SEED, "worker seeds", [SEED * 100 + i for i in range(4)])
     service = Service(binary, home)
     result = {}
     try:

@@ -1,28 +1,38 @@
 name: macOS remount health trace
-
 on:
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: App and service revision
+        required: true
+        type: choice
+        options:
+          - '91de8b1957009a595157963f2d81db0b6b771fea'
+          - 'e3702c2a346a68b4f46c49e31217939ac9ffd6f3'
+      repeat:
+        description: Repeat one failing seed instead of three different seeds
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   trace:
+    name: ${{ matrix.candidate }} / ${{ inputs.repeat || matrix.seed }} (slot ${{ matrix.seed }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - candidate: 8a526ce25817cd29f373f95f41ecb18be80cd191
-            label: pr77
-          - candidate: 1fd43f0a80d1591f615db3724f3e990365ff1f6e
-            label: pr88
-        seed: [75, 501, 502]
+        candidate:
+          - ${{ inputs.candidate }}
+        seed: [501, 75, 502]
     runs-on: xcode-27
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 48
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -32,17 +42,21 @@ jobs:
         with:
           go-version-file: candidate/go.mod
           cache: false
-      - name: Build the candidate daemon
-        working-directory: candidate
-        run: |
-          mkdir -p .tmp/release
-          go build -o .tmp/release/codexfold ./cmd/codexfold
-      - name: Prepare the unsigned FSKit App
-        working-directory: candidate
-        run: bash scripts/release-tests/macos.sh
-      - name: Run the repeated kill and remount trace
-        working-directory: candidate
+      - name: Confirm the two checkouts and build the candidate daemon
         env:
-          FOLD_PRESSURE_SEED: ${{ matrix.seed }}
-        run: python3 -u scripts/release-tests/pressure.py .tmp/release/codexfold
+          REVISION: ${{ matrix.candidate }}
+        run: |
+          set -eu
+          test "$(git -C candidate rev-parse HEAD)" = "$REVISION"
+          test -f scripts/release-tests/macos.sh
+          test -f scripts/release-tests/pressure.py
+          test -d candidate/platform/darwin/fskit
+          sw_vers
+          (cd candidate && go build -o ../codexfold-trace ./cmd/codexfold)
+      - name: Prepare the FSKit App from the same revision
+        run: bash scripts/release-tests/macos.sh
+      - name: Exercise the mount and check every byte
+        env:
+          FOLD_PRESSURE_SEED: ${{ inputs.repeat || matrix.seed }}
+        run: python3 -u scripts/release-tests/pressure.py ./codexfold-trace
 
