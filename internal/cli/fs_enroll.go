@@ -1005,9 +1005,8 @@ func checkEnrollmentInventory(ctx context.Context, store string) error {
 		if err != nil {
 			return err
 		}
-		if foldReport.IssueCount != 0 {
-			issue := foldReport.Issues[0]
-			return fmt.Errorf("fold doctor reported %d issue(s): %s: %s", foldReport.IssueCount, issue.Path, issue.Error)
+		if err := foldReport.Err(); err != nil {
+			return err
 		}
 	}
 	inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)})
@@ -1194,22 +1193,21 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 			args = append(args, "--workers", "1", "--paced")
 		}
 		retireErr := runEnrollmentCommand(ctx, args)
-		if retireErr != nil {
-			// Timestamps are only a quick trigger. If an older/restored manifest
-			// escaped that trigger, the pack-only proof is authoritative: rebuild
-			// it once, verify it, and only then retry retirement.
-			if !packPending && strings.Contains(retireErr.Error(), "pack doctor reported") {
-				total++
+		// A restored manifest may predate CURRENT. Another replacement may
+		// even arrive after the catch-up build. Allow one retry of the full
+		// pack-only proof, always after a new verified build.
+		if retireErr != nil && strings.Contains(retireErr.Error(), "pack doctor reported") &&
+			(!packPending || strings.Contains(retireErr.Error(), pack.ErrObjectNotPacked.Error())) {
+			total++
+			report()
+			if resumeErr := resumeEnrollmentPack(ctx, home, store); resumeErr != nil {
+				packUnverified = true
+				maintenanceErrors = append(maintenanceErrors, resumeErr)
+			} else {
+				done++
 				report()
-				if resumeErr := resumeEnrollmentPack(ctx, home, store); resumeErr != nil {
-					packUnverified = true
-					maintenanceErrors = append(maintenanceErrors, resumeErr)
-				} else {
-					done++
-					report()
-					result.PackRecovered = true
-					retireErr = runEnrollmentCommand(ctx, args)
-				}
+				result.PackRecovered = true
+				retireErr = runEnrollmentCommand(ctx, args)
 			}
 		}
 		if retireErr != nil {

@@ -51,10 +51,10 @@ func TestEnrollmentFailureKindExplainsBudgetAndStorageBlockers(t *testing.T) {
 	}
 }
 
-// A replacement can finish folding between the build and either of the two
-// checks. No clock or concurrent writer is needed to put it there.
+// A replacement can finish folding between the build and either check, or
+// even after the catch-up build. No concurrent writer is needed to put it there.
 func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
-	for _, when := range []string{"before pack check", "before store check", "missing object"} {
+	for _, when := range []string{"before pack check", "before store check", "before loose retirement", "missing object"} {
 		t.Run(when, func(t *testing.T) {
 			home, store, native, _ := nativeEnrollmentFixture(t, true)
 			allowEnrollmentWriterProbe(t)
@@ -69,7 +69,7 @@ func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
 				collected = true
 				return storage.StorageGCResult{}, nil
 			}
-			inserted, built := false, false
+			inserted, builds := false, 0
 			runEnrollmentCommand = func(ctx context.Context, args []string) error {
 				root := NewRootCommand()
 				root.SetOut(io.Discard)
@@ -78,8 +78,13 @@ func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
 				if err := root.ExecuteContext(ctx); err != nil {
 					return err
 				}
-				built = built || args[1] == "build"
-				if inserted || !built || (when == "before store check" && args[1] != "doctor") {
+				if args[1] == "build" {
+					builds++
+					if builds == 2 && when == "before loose retirement" {
+						foldFixtureManifest(t, store, "later", "", []byte("{\"later\":true}\n"))
+					}
+				}
+				if inserted || builds == 0 || (when == "before store check" && args[1] != "doctor") {
 					return nil
 				}
 				inserted = true
@@ -109,12 +114,16 @@ func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !collected || !result.Maintenance.LooseRetirementRan {
+			if err != nil || !collected || !result.Maintenance.PackRecovered || !result.Maintenance.LooseRetirementRan {
 				t.Fatalf("loose retirement=%t, collected=%t: %v", result.Maintenance.LooseRetirementRan, collected, err)
 			}
+			want := 2
+			if when == "before loose retirement" {
+				want = 3
+			}
 			report, err := pack.Doctor(t.Context(), store)
-			if err != nil || report.IssueCount != 0 || report.VerifiedManifestCount != 2 {
-				t.Fatalf("pack after cleanup: %+v, %v", report, err)
+			if err != nil || builds != want || report.IssueCount != 0 || report.VerifiedManifestCount != want {
+				t.Fatalf("pack after %d builds: %+v, %v", builds, report, err)
 			}
 		})
 	}

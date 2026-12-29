@@ -68,6 +68,25 @@ func TestCheckAfterFoldingNeverProvesLooseObjectsForDeletion(t *testing.T) {
 	}
 }
 
+func TestCheckAfterFoldingDoesNotHideDamageBehindALooseCopy(t *testing.T) {
+	root := t.TempDir()
+	refs := putObjects(t, root, []byte("packed and loose"))
+	writeManifest(t, root, "first", refs)
+	buildIncremental(t, root)
+	writeManifest(t, root, "late", append(putObjects(t, root, []byte("new")), refs...))
+	decay(t, currentPacks(t, root)[0])
+	if err := os.Remove(generationProofPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := CheckAfterFolding(t.Context(), root)
+	if err != nil || report.Err() == nil || !strings.Contains(report.Err().Error(), refs[0].SHA256) {
+		t.Fatalf("bad packed object: %+v, %v", report, err)
+	}
+	if data, err := fold.NewObjectStore(root).Read(refs[0]); err != nil || string(data) != "packed and loose" {
+		t.Fatalf("loose copy: %q, %v", data, err)
+	}
+}
+
 // recordVerifiedObjects returns the digests read back while run was working.
 func recordVerifiedObjects(t *testing.T, run func()) []string {
 	t.Helper()
