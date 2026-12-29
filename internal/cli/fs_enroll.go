@@ -555,6 +555,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		// Folding Codex .zst files adds manifests; one appearing between this
 		// cycle's pack build and its loose retirement fails the pack-only proof.
 		storeMaintenanceMu.Lock()
+		waitForReplacement(cycleCtx)
 		result, err := runServiceEnrollmentCycle(withBackgroundWork(cycleCtx), cycleFlags, enrollmentApplyHooks{
 			onManagedCount: func(count int) {
 				progressMu.Lock()

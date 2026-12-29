@@ -41,9 +41,7 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 			}
 			err := filesystem.RetireReplacedFiles(ctx)
 			if err == nil && enabled() && !restoreAllInProgress(store) {
-				err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
-					return prepareNamespaceReplacement(ctx, store, source, id)
-				})
+				err = foldWaitingReplacements(ctx, filesystem, store)
 			}
 			if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, storage.ErrManagedSessionBusy) {
 				err = nil
@@ -58,6 +56,43 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 		}
 	}()
 	return done
+}
+
+// Only the service's background folders use this. All access to the pair is
+// under storeMaintenanceMu. Foreground file operations take neither lock.
+var replacementPass struct {
+	stop context.CancelFunc
+	done <-chan struct{}
+}
+
+func foldWaitingReplacements(ctx context.Context, filesystem *mountfs.Filesystem, store string) error {
+	if !storeMaintenanceMu.TryLock() {
+		return nil
+	}
+	pass, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	replacementPass.stop, replacementPass.done = stop, done
+	storeMaintenanceMu.Unlock()
+	defer stop()
+	defer close(done)
+	return filesystem.FoldNativeReplacements(pass, func(_ context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		// Stop picking up new files, but let this one finish. A shutdown or
+		// foreground request can still interrupt work on the current file.
+		return prepareNamespaceReplacement(ctx, store, source, id)
+	})
+}
+
+func waitForReplacement(ctx context.Context) {
+	if replacementPass.stop == nil {
+		return
+	}
+	replacementPass.stop()
+	select {
+	case <-replacementPass.done:
+		replacementPass.stop, replacementPass.done = nil, nil
+	case <-ctx.Done():
+	case <-time.After(250 * time.Millisecond):
+	}
 }
 
 func prepareNamespaceReplacement(ctx context.Context, store, source, id string) (session *vfs.Session, closer io.Closer, err error) {
