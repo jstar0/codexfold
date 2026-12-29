@@ -86,7 +86,12 @@ func runEnrollmentChild(ctx context.Context, args []string) ([]byte, error) {
 	command.WaitDelay = enrollmentChildStopGrace
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
+	started := time.Now()
 	err = command.Run()
+	if len(args) > 2 && args[0] == "fs" && args[1] == "rollback" && command.ProcessState != nil {
+		cpu := command.ProcessState.UserTime() + command.ProcessState.SystemTime()
+		fmt.Fprintf(os.Stderr, "CHILD pid=%d id=%s us=%d cpu=%d ok=%v\n%s", command.ProcessState.Pid(), args[2], time.Since(started).Microseconds(), cpu.Microseconds(), err == nil, stderr.String())
+	}
 	if err == nil {
 		return stdout.Bytes(), nil
 	}

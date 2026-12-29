@@ -581,6 +581,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		storeMaintenanceMu.Unlock()
 		cycleCancel()
 		<-watchDone
+		fmt.Fprintf(os.Stderr, "CYCLE applied=%d retired=%d deferred=%t err=%v\n", result.Apply.Applied, result.Maintenance.NativeRetired, result.Maintenance.ReclaimDeferred, err)
 		if report != nil {
 			report(result, err)
 		}

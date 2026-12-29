@@ -2553,6 +2553,17 @@ func newFSRollbackCommand() *cobra.Command {
 		Short: "Route a managed session to a verified native file containing its latest visible bytes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(command *cobra.Command, args []string) error {
+			started := time.Now()
+			last := started
+			var timing strings.Builder
+			mark := func(step string) {
+				now := time.Now()
+				fmt.Fprintf(&timing, " %s=%d", step, now.Sub(last).Microseconds())
+				last = now
+			}
+			defer func() {
+				fmt.Fprintf(os.Stderr, "BENCH pid=%d id=%s total=%d%s\n", os.Getpid(), args[0], time.Since(started).Microseconds(), timing.String())
+			}()
 			home, err := codex.ResolveHome(codexHome)
 			if err != nil {
 				return err
@@ -2567,10 +2578,12 @@ func newFSRollbackCommand() *cobra.Command {
 				}
 				defer func() { _ = turn.Close() }()
 			}
+			mark("turn")
 			state, err := managedState(store, args[0])
 			if err != nil {
 				return err
 			}
+			mark("discover")
 			if targetPath != "" {
 				if err := refuseTargetInStore(store, targetPath); err != nil {
 					return err
@@ -2629,6 +2642,7 @@ func newFSRollbackCommand() *cobra.Command {
 			} else if targetPath == "" {
 				targetPath = filepath.Join(store, "fs", "fallbacks", state.SessionID, "fallback-current.jsonl")
 			}
+			mark("route")
 			result := FSRollbackResult{SessionID: state.SessionID, From: current.RolloutPath, Target: vfs.NativeFile{Path: filepath.Clean(targetPath)}, DryRun: !apply}
 			if apply {
 				if currentNativeFallback {
@@ -2660,11 +2674,13 @@ func newFSRollbackCommand() *cobra.Command {
 						return fmt.Errorf("canonical filesystem mount is not healthy: %w", err)
 					}
 				}
+				mark("health")
 				managed, resolver, err := openManagedSession(command.Context(), store, state)
 				if err != nil {
 					return err
 				}
 				defer resolver.Close()
+				mark("open")
 				rollbackLease, err := managed.OpenWriter()
 				if errors.Is(err, vfs.ErrWriterBusy) {
 					return errors.New("cannot rollback while the session has an active writer")
@@ -2688,6 +2704,7 @@ func newFSRollbackCommand() *cobra.Command {
 				} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
+				mark("lease")
 				storageAssessment, err := assessStoreMutation(command.Context(), store, storage.Projection{
 					Operation: "fs-rollback", AdditionalPersistentBytes: visible.Size, TemporaryBytes: visible.Size,
 					TemporaryPersistentOverlapBytes: visible.Size, ReclaimableBytes: reclaimableBytes,
@@ -2695,11 +2712,13 @@ func newFSRollbackCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				mark("assess")
 				target, err := managed.MaterializeCurrent(command.Context(), filepath.Clean(targetPath), true)
 				if err != nil {
 					return err
 				}
 				// The file takes its space now, so the next one can be checked.
+				mark("copy")
 				if err := turn.Close(); err != nil {
 					return err
 				}
@@ -2831,16 +2850,19 @@ func newFSRollbackCommand() *cobra.Command {
 						}
 						return errors.Join(append([]error{cause}, restoreErrors...)...)
 					}
+					mark("request")
 					if err := waitForRetirementAcknowledgement(command.Context(), store, state.SessionID, retirement, mountWait); err != nil {
 						if errors.Is(err, errRetirementRejected) {
 							return restoreManagedRoute(err, "", "")
 						}
 						return fmt.Errorf("canonical retirement cutover is pending automatic recovery: %w", err)
 					}
+					mark("ack")
 					retiredState, err := waitForCanonicalRetirementCompletion(command.Context(), store, state.SessionID, recoveryWait)
 					if err != nil {
 						return fmt.Errorf("canonical retirement is committed and pending daemon completion: %w", err)
 					}
+					mark("completion")
 					// The retired file is native again at the same route.
 					mountedTarget, routeErr := canonicalMountRoute(home, mount, current.RolloutPath)
 					if routeErr != nil {
@@ -2860,11 +2882,13 @@ func newFSRollbackCommand() *cobra.Command {
 					}
 					result.RetiredState = retiredState
 				}
+				mark("prefix")
 				result.Target = target
 				result.Routed = true
 				result.DryRun = false
 				result.Storage = storage.CompleteAccounting(command.Context(), storageAssessment, store)
 			}
+			mark("accounting")
 			if jsonOutput {
 				return writeJSON(command, result)
 			}
