@@ -75,7 +75,7 @@ if [ "$what" = busy ] || [ "$what" = holders ] || [ "$what" = replace ]; then
   /usr/bin/log show --info --style compact --start "$start" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep NOTE > "$out/notes.log"
   echo "RESULT files the App itself still had open before deleting: $(grep -c "NOTE own" "$out/notes.log")"; grep "NOTE remove" "$out/notes.log" | cut -c12-24,60-420 | head -30; grep "NOTE own" "$out/notes.log" | cut -c12-24,60-420 | head -12; exit $code
 fi
-if [ "$what" = restart ]; then log restart; cd "$out"; python3 -u "$root/bench/restart.py" "$out/codexfold" "$w" "$res" "${2:-20}"; exit $?; fi
+if [ "$what" = restart ]; then log restart; (cd "$root" && go build -o "$out/identity" ./bench/identity) || exit 1; cd "$out"; python3 -u "$root/bench/restart.py" "$out/codexfold" "$w" "$res" "${2:-20}"; exit $?; fi
 if [ "$what" = caches ]; then log caches; python3 -u "$root/bench/caches.py" "$w/mount" "$w/native"; exit $?; fi
 log tests
 cd "$root" && CODEXFOLD_NATIVE_FSKIT_MOUNT="$w/mount" CODEXFOLD_NATIVE_FSKIT_NATIVE_ROOT="$w/native" CODEXFOLD_NATIVE_FSKIT_RESOURCE="$res" \

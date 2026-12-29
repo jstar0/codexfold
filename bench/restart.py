@@ -27,21 +27,26 @@ service = serve(); time.sleep(4)
 health = mount / ".codexfold-health"
 stuck = 0
 for pause in (0.1, 0.01):
-    took, never = [], 0
+    took, never, ours, wrong = [], 0, [], 0
     for n in range(rounds):
         before = health.read_bytes(); end = time.time() + 1.5
         while time.time() < end: health.read_bytes(); time.sleep(pause)
         service.kill(); service.wait(); service = serve()
-        after, reads, now = wait_for_change(health, before, pause, 20)
+        # A second program keeps reading in the plain way all the time.
+        plain = {}
+        reader = threading.Thread(target=lambda: plain.update(said=wait_for_change(health, before, pause, 6))); reader.start()
+        began, own = time.time(), before
+        while own in (before, b"") and time.time() < began + 6:
+            own = subprocess.run(["./identity", str(mount)], capture_output=True).stdout
+        if own in (before, b""): wrong += 1
+        else: ours.append(round(time.time() - began, 2))
+        reader.join(); after, reads, now = plain["said"]
         if after is None:
             never += 1
-            other = subprocess.run([sys.executable, "-c", "import sys;sys.stdout.buffer.write(open(sys.argv[1],'rb').read())", str(health)], capture_output=True).stdout
-            idle = 0
-            while health.read_bytes() == before and idle < 15: idle += 1; time.sleep(idle)
-            print(f"round {n}: old for 20 s in {reads} reads; another program at once: {'old' if other == before else 'new'}; new after a pause of {idle} s", flush=True)
         else: took.append(after)
-    stuck += never
-    print(f"RESULT health every {pause} s: {rounds} restarts, new after {sorted(took)[len(took) // 2] if took else '-'} s in the middle and {max(took, default='-')} s at most, still old after 20 s: {never}", flush=True)
+    stuck += wrong
+    print(f"RESULT CodexFold's own reader, with the other one every {pause} s: {rounds} restarts, new after {sorted(ours)[len(ours) // 2] if ours else '-'} s in the middle and {max(ours, default='-')} s at most, old or nothing for 6 s: {wrong}", flush=True)
+    print(f"RESULT plain reader every {pause} s: {rounds} restarts, new after {sorted(took)[len(took) // 2] if took else '-'} s in the middle and {max(took, default='-')} s at most, still old after 6 s: {never}", flush=True)
 
 folder = Path("sessions/2034/01/02"); (native / folder).mkdir(parents=True, exist_ok=True)
 said = collections.Counter(); took = []
