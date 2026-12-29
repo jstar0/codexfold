@@ -1,0 +1,48 @@
+name: macOS remount health trace
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - candidate: 8a526ce25817cd29f373f95f41ecb18be80cd191
+            label: pr77
+          - candidate: 1fd43f0a80d1591f615db3724f3e990365ff1f6e
+            label: pr88
+        seed: [75, 501, 502]
+    runs-on: xcode-27
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.candidate }}
+          path: candidate
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Build the candidate daemon
+        working-directory: candidate
+        run: |
+          mkdir -p .tmp/release
+          go build -o .tmp/release/codexfold ./cmd/codexfold
+      - name: Prepare the unsigned FSKit App
+        working-directory: candidate
+        run: bash scripts/release-tests/macos.sh
+      - name: Run the repeated kill and remount trace
+        working-directory: candidate
+        env:
+          FOLD_PRESSURE_SEED: ${{ matrix.seed }}
+        run: python3 -u scripts/release-tests/pressure.py .tmp/release/codexfold
+
