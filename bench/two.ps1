@@ -1,6 +1,7 @@
 # This probe belongs on an empty hosted Windows image. It uses the published
 # installer, the runner account and one temporary standard local account.
-param([string]$SecondSid = '', [ValidateSet('login','direct')][string]$Launch = 'login')
+param([string]$SecondSid = '', [ValidateSet('login','direct')][string]$Launch = 'login',
+      [ValidateSet('first','second')][string]$FirstOut = 'first')
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -136,9 +137,13 @@ function Install-ProbeCopy {
     } until ($count -eq 4 -or [DateTime]::UtcNow -gt $limit)
     if ($count -ne 4) { throw "Only $count files folded" }
     if (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) { throw 'No live mount' }
-    $null = Get-ScheduledTask -TaskName $task
     Confirm-ProbeFiles
-    Write-ProbeStatus 'four folded, mount and per-user service present'
+    if ($manual) {
+        Write-ProbeStatus 'four folded, direct mount active'
+    } else {
+        $null = Get-ScheduledTask -TaskName $task
+        Write-ProbeStatus 'four folded, mount and per-user service present'
+    }
 }
 function Remove-ProbeCopy {
     if ($manual) {
@@ -179,10 +184,12 @@ if ($second) {
         Install-ProbeCopy
         Add-ProbeBytes 'while both mounted'
         $null = New-Item -ItemType File -Path "$messages\ready"
-        Wait-ProbeFlag 'first-removed'
-        if (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) { throw 'Second mount lost' }
-        if (-not $manual) { $null = Get-ScheduledTask -TaskName $task }
-        Add-ProbeBytes 'after first removal'
+        Wait-ProbeFlag 'continue'
+        if ($FirstOut -eq 'first') {
+            if (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) { throw 'Second mount lost' }
+            if (-not $manual) { $null = Get-ScheduledTask -TaskName $task }
+            Add-ProbeBytes 'after first removal'
+        }
         Remove-ProbeCopy
         $null = New-Item -ItemType File -Path "$messages\done"
     } catch {
@@ -212,13 +219,19 @@ try {
     icacls.exe $messages /grant ("*" + $otherSid + ":(OI)(CI)M") | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not share the result markers' }
     $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
-    $other = Start-Process -FilePath "$PSHOME\pwsh.exe" -Credential $credential -LoadUserProfile -WindowStyle Hidden -WorkingDirectory $work -ArgumentList "-NoProfile -NonInteractive -File two.ps1 -SecondSid $otherSid -Launch $Launch" -PassThru
+    $other = Start-Process -FilePath "$PSHOME\pwsh.exe" -Credential $credential -LoadUserProfile -WindowStyle Hidden -WorkingDirectory $work -ArgumentList "-NoProfile -NonInteractive -File two.ps1 -SecondSid $otherSid -Launch $Launch -FirstOut $FirstOut" -PassThru
     Wait-ProbeFlag 'ready'
     Add-ProbeBytes 'while both mounted'
-    Remove-ProbeCopy
-    $null = New-Item -ItemType File -Path "$messages\first-removed"
+    if ($FirstOut -eq 'first') { Remove-ProbeCopy }
+    $null = New-Item -ItemType File -Path "$messages\continue"
     if (-not $other.WaitForExit(300000) -or $other.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$messages\done")) {
         throw 'Second account did not complete'
+    }
+    if ($FirstOut -eq 'second') {
+        if (-not (Test-Path -LiteralPath "$env:CODEX_HOME\fold-fs\.codexfold-health")) { throw 'First mount lost' }
+        $null = Get-ScheduledTask -TaskName $task
+        Add-ProbeBytes 'after second removal'
+        Remove-ProbeCopy
     }
     Confirm-ProbeFiles
     Confirm-SharedDriver
