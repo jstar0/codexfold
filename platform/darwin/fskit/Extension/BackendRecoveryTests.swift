@@ -24,6 +24,7 @@ private enum BackendRecoveryTests {
         try testAbsentServiceSaysNothingAboutAFile()
         try testNobodyWaitsForAsLongAsOthersHaveWaited()
         try testChangeOutlastsShorterAttemptsOfOthers()
+        try testOpeningOutlastsShorterAttemptsOfOthers()
         print("BackendRecoveryTests: PASS")
     }
 
@@ -159,14 +160,32 @@ private enum BackendRecoveryTests {
         let truncate = { (client: DaemonClient) in try client.truncate("/a", size: 1) }
         let remove = { (client: DaemonClient) in try client.remove("/a", directory: false) }
         let mkdir = { (client: DaemonClient) in try client.mkdir("/a", mode: 0o700) }
+        let create = { (client: DaemonClient) in try client.create("/a") }
+        let rename = { (client: DaemonClient) in try client.rename("/a", "/b", nodeID: 7) }
+        let setXattr = { (policy: UInt32) in
+            { (client: DaemonClient) in try client.setXattr("/a", name: "n", value: Data(), policy: policy) }
+        }
         // The answers to the first and to the second request; nil hangs up.
         try change(truncate, answers: [0], becomes: nil, "a change that is answered is made once")
         try change(truncate, answers: [nil, 0], becomes: nil, "a change without an answer is asked for again")
         try change(truncate, answers: [nil, ENOSPC], becomes: .ENOSPC, "another error of the second request counts")
         try change(remove, answers: [nil, ENOENT], becomes: nil, "a file that is gone by then was deleted")
         try change(remove, answers: [ENOENT], becomes: .ENOENT, "a file that was never there is an error")
-        try change(mkdir, answers: [nil, EEXIST], becomes: nil, "a folder that is there by then was made")
-        try change(mkdir, answers: [EEXIST], becomes: .EEXIST, "a folder that was there before is an error")
+        // A file or folder that is there by then may be somebody else's.
+        try change(mkdir, answers: [nil, 0], becomes: nil, "a folder is made by the second request")
+        try change(mkdir, answers: [nil, EEXIST], becomes: .EEXIST, "a folder that is there by then may be another one")
+        try change(create, answers: [nil, 0, 0], becomes: nil, "a file is made by the second request")
+        try change(create, answers: [nil, EEXIST], becomes: .EEXIST, "a file that is there by then may be another one")
+        try change(create, answers: [0, nil], becomes: nil, "a file whose handle could not be given back is made")
+        // The service describes a file with the number 7 here.
+        try change(rename, answers: [nil, ENOENT, 0], becomes: nil, "the file has its new name by then")
+        try change(rename, answers: [nil, ENOENT, ENOENT], becomes: .ENOENT, "there is no such file under either name")
+        try change({ try $0.rename("/a", "/b", nodeID: 8) }, answers: [nil, ENOENT, 0], becomes: .ENOENT,
+                   "another file has the new name")
+        try change(setXattr(3), answers: [nil, ENOATTR], becomes: nil, "an attribute that is gone by then was deleted")
+        try change(setXattr(2), answers: [nil, ENOATTR], becomes: .ENOATTR, "nothing was there to replace")
+        try change(setXattr(1), answers: [nil, EEXIST], becomes: .EEXIST, "the attribute may have another value")
+        try change(setXattr(0), answers: [nil, ENOSPC], becomes: .ENOSPC, "an attribute that does not fit is not set")
     }
 
     private static func change(
@@ -257,6 +276,29 @@ private enum BackendRecoveryTests {
         Thread.sleep(forTimeInterval: 0.05)
         do { try client.remove("/a", directory: false) } catch { throw TestFailure("the change gave up early: \(error)") }
         try require(service.changes == 1, "the change was asked for more than once")
+    }
+
+    /// A write opens the file first when it has no handle yet.
+    private static func testOpeningOutlastsShorterAttemptsOfOthers() throws {
+        let service = try MadeUpService(answers: [0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(.max)
+        service.hangUp()
+        Thread.detachNewThread { _ = try? client.getattr("/a", waiting: 0.5) }
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1.5)
+            service.refuseGreetings(0)
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        do {
+            let binding = try client.openBinding("/a", flags: O_RDWR, noLaterThan: client.patience(changeTimeout))
+            binding.connection.close()
+        } catch {
+            throw TestFailure("opening gave up early: \(error)")
+        }
+        try require(service.changes == 1, "the file was opened more than once")
     }
 
     private static func testSlowChangeIsAskedForOnce() throws {
@@ -621,6 +663,20 @@ private struct TestFailure: Error, CustomStringConvertible {
     }
 }
 
+private extension WireWriter {
+    mutating func entry(nodeID: UInt64) {
+        string("/b")
+        string("b")
+        uint64(nodeID)
+        uint64(2)
+        uint8(WireEntryType.file.rawValue)
+        for _ in 0..<3 { uint32(0) }
+        for _ in 0..<2 { uint64(0) }
+        for _ in 0..<3 { time(timespec()) }
+        uint64(0)
+    }
+}
+
 /// Answers like the service, and hangs up in the middle of a change if told so.
 private final class MadeUpService: @unchecked Sendable {
     let root: URL
@@ -706,6 +762,12 @@ private final class MadeUpService: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: delay)
                 guard let answer else { return }
                 status = answer
+                guard answer == 0 else { break }
+                switch operation {
+                case .open, .create: payload.uint64(1)
+                case .getattr: payload.entry(nodeID: 7)
+                default: break
+                }
             }
             var response = WireWriter()
             response.raw(header[0..<6])

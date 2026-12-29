@@ -22,6 +22,8 @@ let frontendRecoveryTimeout: TimeInterval = 10
 /// or the old file under a name, and it would read wrong content. So changes and
 /// writes wait much longer for the service than a question does.
 let changeTimeout: TimeInterval = 60
+/// `XattrDelete` of the service and `delete` of FSKit.
+private let xattrDelete: UInt32 = 3
 /// How long a request tries once others have waited for the service in vain.
 private let absentServiceTimeout: TimeInterval = 0.5
 
@@ -1287,7 +1289,7 @@ final class DaemonClient {
             } catch {
                 connectionSnapshot.connection.close()
                 guard isWireTransportError(error) else { throw error }
-                try recover(
+                try? recover(
                     after: error,
                     observedEpoch: connectionSnapshot.epoch,
                     noLaterThan: operationDeadline
@@ -1403,9 +1405,11 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.uint32(UInt32(bitPattern: O_RDWR))
-        try withChangeConnection(isDone: { $0 == .EEXIST }) { connection in
+        try withChangeConnection { connection in
             var reader = WireReader(try connection.request(.create, payload: writer.data))
-            try self.handleOperation(.release, handle: try reader.uint64(), connection: connection)
+            let handle = try reader.uint64()
+            // The file is made, whatever becomes of its handle.
+            try? self.handleOperation(.release, handle: handle, connection: connection)
         }
     }
 
@@ -1490,16 +1494,16 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.uint32(mode)
-        try withChangeConnection(isDone: { $0 == .EEXIST }) { connection in
+        try withChangeConnection { connection in
             _ = try connection.request(.mkdir, payload: writer.data)
         }
     }
 
-    func rename(_ oldPath: String, _ newPath: String) throws {
+    func rename(_ oldPath: String, _ newPath: String, nodeID: UInt64) throws {
         var writer = WireWriter()
         writer.string(oldPath)
         writer.string(newPath)
-        try withChangeConnection(isDone: { $0 == .ENOENT && (try? self.getattr(newPath)) != nil }) { connection in
+        try withChangeConnection(isDone: { $0 == .ENOENT && (try? self.getattr(newPath))?.nodeID == nodeID }) { connection in
             _ = try connection.request(.rename, payload: writer.data)
         }
     }
@@ -1580,7 +1584,7 @@ final class DaemonClient {
         writer.string(name)
         writer.uint32(policy)
         writer.bytes(value)
-        try withChangeConnection(isDone: { $0 == .EEXIST || $0 == .ENOATTR }) { connection in
+        try withChangeConnection(isDone: { policy == xattrDelete && $0 == .ENOATTR }) { connection in
             _ = try connection.request(.setXattr, payload: writer.data)
         }
     }
@@ -1644,9 +1648,12 @@ final class DaemonClient {
     }
 
     /// Makes a change, and asks for it again when the service goes away before it
-    /// answers. The kernel lets nobody else touch the name meanwhile, so the
-    /// second answer tells whether the first request had arrived: `isDone`. A
-    /// change to a size or a time comes to the same when it is made twice.
+    /// answers. The answer to the second request can be an error because the
+    /// first one was carried out. `isDone` tells when that is certain, or the
+    /// result is what was asked for anyway: a file that is gone is deleted. A
+    /// file that exists by then may be somebody else's, so that stays an error,
+    /// and the kernel opens the file if the program does not mind. A change to a
+    /// size or a time comes to the same when it is made twice.
     ///
     /// A change can take a while, for example when a whole session is written
     /// out. It has a connection of its own, so that nothing else waits for it.
@@ -1661,7 +1668,6 @@ final class DaemonClient {
             do {
                 current = try makeConnection(noLaterThan: deadline)
             } catch {
-                // Somebody with less patience may have ended this attempt.
                 guard isWireTransportError(error) else { throw error }
                 continue
             }
@@ -1700,8 +1706,10 @@ final class DaemonClient {
             } catch {
                 guard isWireTransportError(error) else { throw error }
                 lastTransportError = error
-                try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
-                attempts += 1
+                // Somebody with less patience may have ended this attempt.
+                if (try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)) != nil {
+                    attempts += 1
+                }
             }
         }
         throw lastTransportError ?? POSIXError(.ETIMEDOUT)

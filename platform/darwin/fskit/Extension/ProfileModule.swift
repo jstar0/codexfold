@@ -1259,7 +1259,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
-        try client.rename(sourcePath, destinationPath)
+        try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
         known.add(item, at: destinationPath)
@@ -1534,15 +1534,14 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         offset: Int64
     ) throws -> Int {
         guard !contents.isEmpty else { return 0 }
-        var deadline: AwakeDeadline?
+        let deadline = client.patience(changeTimeout)
         var requests = 0
-        while requests < 8, deadline?.hasPassed != true {
+        while requests < 8, !deadline.hasPassed {
             let io: CodexFoldIO
             do {
                 io = try ensureIO(item, writable: true, noLaterThan: deadline)
             } catch {
-                // Nothing was sent yet, or the service is still away.
-                guard deadline != nil, isWireTransportError(error) else { throw error }
+                guard isWireTransportError(error) else { throw error }
                 continue
             }
             io.invalidateReadCache()
@@ -1564,9 +1563,7 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
                 closeIO(item.removeIO(ifSame: io))
                 // After a timeout the service is still at it, see `withChangeConnection`.
                 if (error as? POSIXError)?.code == .ETIMEDOUT { break }
-                let recoveryDeadline = deadline ?? client.patience(changeTimeout)
-                deadline = recoveryDeadline
-                try? client.recover(after: error, observedEpoch: io.clientEpoch, noLaterThan: recoveryDeadline)
+                try? client.recover(after: error, observedEpoch: io.clientEpoch, noLaterThan: deadline)
             }
         }
         throw POSIXError(.EIO)
