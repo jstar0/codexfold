@@ -592,12 +592,21 @@ func readStableNativeRetirementDirectory(root *os.Root, relative string) ([]stri
 }
 
 func captureNativeRetirementFile(root *os.Root, relative string, proofPath string) (NativeFile, error) {
+	return copyNativeRetirementFile(root, relative, proofPath, nil, 0)
+}
+
+// When restoring, hash the very bytes sent to the temporary file. Never
+// copy more than the length reserved by the space check.
+func copyNativeRetirementFile(root *os.Root, relative, proofPath string, dst io.Writer, size int64) (NativeFile, error) {
 	before, err := root.Lstat(relative)
 	if err != nil {
 		return NativeFile{}, err
 	}
 	if !before.Mode().IsRegular() {
 		return NativeFile{}, errors.New("native retirement entry is not a regular file")
+	}
+	if dst != nil && before.Size() != size {
+		return NativeFile{}, errors.New("retained original has the wrong size")
 	}
 	file, err := root.Open(relative)
 	if err != nil {
@@ -612,7 +621,13 @@ func captureNativeRetirementFile(root *os.Root, relative string, proofPath strin
 		return NativeFile{}, err
 	}
 	hasher := sha256.New()
-	bytesRead, copyErr := io.Copy(hasher, file)
+	var writer io.Writer = hasher
+	var reader io.Reader = file
+	if dst != nil {
+		writer = io.MultiWriter(dst, hasher)
+		reader = io.LimitReader(file, size)
+	}
+	bytesRead, copyErr := io.Copy(writer, reader)
 	openedAfter, statErr := file.Stat()
 	closeErr := file.Close()
 	after, lstatErr := root.Lstat(relative)
