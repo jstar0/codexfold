@@ -117,6 +117,42 @@ func TestFullBatchRetriesBusyCleanupBeforeFoldingMore(t *testing.T) {
 	}
 }
 
+func TestFullBatchReclaimDelay(t *testing.T) {
+	const step = 8 * time.Second
+	const interval = 5 * time.Minute
+	for _, test := range []struct {
+		name              string
+		retrying, busy    bool
+		retired, deferred int
+		want              time.Duration
+		cleanupOnly       bool
+	}{
+		{"all done", false, false, 20, 0, step, false},
+		{"busy after the last original", false, true, 20, 0, step, true},
+		{"another original still busy", false, true, 20, 1, interval, false},
+		{"retirement incomplete", false, true, 19, 0, interval, false},
+		{"busy twice", true, true, 0, 0, interval, false},
+		{"second try finished", true, false, 0, 0, step, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := FSEnrollmentApplyResult{
+				Maintenance: FSEnrollmentMaintenanceResult{ReclaimDeferred: test.busy, NativeRetired: test.retired, NativeDeferred: test.deferred},
+			}
+			if !test.retrying {
+				result.Apply.Applied = 20
+				result.Plan.Decisions = []enroll.Decision{{Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}
+			}
+			got, only := enrollmentBacklogPause(result, test.retrying, step, interval)
+			if got != test.want || only != test.cleanupOnly {
+				t.Fatalf("wait %s cleanup=%t, want %s cleanup=%t", got, only, test.want, test.cleanupOnly)
+			}
+			if got, only := enrollmentBacklogPause(result, test.retrying, step, time.Second); got != time.Second || only {
+				t.Fatalf("shorter interval changed: wait %s cleanup=%t", got, only)
+			}
+		})
+	}
+}
+
 func TestEnrollmentReclaimProgressWaitsForMaintenance(t *testing.T) {
 	for _, failure := range []string{"", "retire-native", "retire-loose", "gc", "busy"} {
 		name := failure

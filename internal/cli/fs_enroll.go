@@ -413,25 +413,37 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		return result, errors.Join(append(foldErrors, migrationErrors...)...)
 	}
 	hooks.reportPhase(enroll.PhaseReclaiming)
-	baseDone := operationDone
 	maintain := runEnrollmentMaintenanceWithProgress
 	if isBackgroundWork(ctx) {
 		maintain = runGatedMaintenance
 	}
-	maintenance, maintenanceErr := maintain(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, func(done, total, managed int) {
-		operationDone, operationTotal = baseDone+done, baseDone+total
+	maintenance, maintenanceErr := maintain(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, hooks.reclaimProgress(operationDone))
+	result.Maintenance = maintenance
+	return result, errors.Join(append(append(foldErrors, migrationErrors...), maintenanceErr)...)
+}
+
+func (hooks enrollmentApplyHooks) reclaimProgress(alreadyDone int) func(int, int, int) {
+	return func(done, total, managed int) {
 		if hooks.onManagedCount != nil {
 			hooks.onManagedCount(managed)
 		}
-		hooks.reportProgress(operationDone, operationTotal)
-	})
-	result.Maintenance = maintenance
-	return result, errors.Join(append(append(foldErrors, migrationErrors...), maintenanceErr)...)
+		hooks.reportProgress(alreadyDone+done, alreadyDone+total)
+	}
+}
+
+func retryBusyReclaim(ctx context.Context, flags enrollmentFlags, hooks enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+	if err := hooks.stopIfRequested(); err != nil {
+		return FSEnrollmentApplyResult{}, err
+	}
+	hooks.reportPhase(enroll.PhaseReclaiming)
+	maintenance, err := runGatedMaintenance(ctx, flags.codexHome, flags.storeDir, 0, true, hooks.reclaimProgress(0))
+	return FSEnrollmentApplyResult{Maintenance: maintenance}, err
 }
 
 func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval time.Duration, report enrollmentCycleReporter) {
 	control := resolveEnrollmentControl(flags, interval)
 	nextApply := time.Time{}
+	cleanupOnly := false
 	if control.Enabled {
 		nextApply = time.Now()
 	}
@@ -469,9 +481,10 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		if enrollmentControlChanged(previous, control) {
 			if control.Enabled && !previous.Enabled {
 				nextApply = now
-			} else if control.Enabled && previous.Interval != control.Interval {
+			} else if control.Enabled && (cleanupOnly || previous.Interval != control.Interval) {
 				nextApply = now.Add(effectiveEnrollmentInterval(control, interval))
 			}
+			cleanupOnly = false
 			if !control.Enabled {
 				nextApply = time.Time{}
 			}
@@ -543,8 +556,12 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 		cycleStarted := time.Now()
 		// Folding Codex .zst files adds manifests; one appearing between this
 		// cycle's pack build and its loose retirement fails the pack-only proof.
+		run := runServiceEnrollmentCycle
+		if cleanupOnly {
+			run = retryBusyReclaim
+		}
 		storeMaintenanceMu.Lock()
-		result, err := runServiceEnrollmentCycle(withBackgroundWork(cycleCtx), cycleFlags, enrollmentApplyHooks{
+		result, err := run(withBackgroundWork(cycleCtx), cycleFlags, enrollmentApplyHooks{
 			onManagedCount: func(count int) {
 				progressMu.Lock()
 				defer progressMu.Unlock()
@@ -577,8 +594,10 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 			return
 		}
 		progress = applyEnrollmentControl(progress, flags, control)
-		progress.WaitingCount = enrollmentRemainingWaiting(result)
-		progress.WaitingKnown = true
+		if !cleanupOnly {
+			progress.WaitingCount = enrollmentRemainingWaiting(result)
+			progress.WaitingKnown = true
+		}
 		progress.ManagedCount = enrollmentManagedCount(withBackgroundWork(ctx), cycleFlags)
 		if progress.CycleTotal > 0 && err == nil && !result.Maintenance.ReclaimDeferred {
 			progress.CycleDone = progress.CycleTotal
@@ -590,12 +609,13 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 			progress.LastError = ""
 			progress.ErrorKind = ""
 		}
+		wasCleanup := cleanupOnly
+		cleanupOnly = false
 		control = resolveEnrollmentControl(flags, interval)
 		if control.Enabled {
 			pause := effectiveEnrollmentInterval(control, interval)
-			if err == nil && control.BatchSize <= 0 && enrollmentHasBacklog(result) {
-				// Half of the time is left to everybody else.
-				pause = min(pause, max(enrollmentBacklogMinPause, time.Since(cycleStarted)))
+			if err == nil && control.BatchSize <= 0 && !enrollmentControlChanged(previous, control) {
+				pause, cleanupOnly = enrollmentBacklogPause(result, wasCleanup, time.Since(cycleStarted), pause)
 			}
 			nextApply = time.Now().Add(pause)
 			progress.Phase = enroll.PhaseIdle
@@ -613,14 +633,30 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 	}
 }
 
-// enrollmentHasBacklog reports that a round folded files and left others that
-// were ready only because it was full. While Codex keeps the store busy and the
-// originals cannot be removed, folding more would only take up space.
-func enrollmentHasBacklog(result FSEnrollmentApplyResult) bool {
-	return result.Apply.Applied > 0 && !result.Maintenance.ReclaimDeferred &&
-		slices.ContainsFunc(result.Plan.Decisions, func(decision enroll.Decision) bool {
-			return slices.Equal(decision.Reasons, []enroll.Reason{enroll.ReasonBatchLimit})
-		})
+// After a full automatic batch, give other work at least as much time as
+// this pass used. If all originals are gone but loose retirement or collection
+// met a reader, retry just cleanup once. Never speed up folding while it waits.
+func enrollmentBacklogPause(result FSEnrollmentApplyResult, cleanupOnly bool, elapsed, interval time.Duration) (time.Duration, bool) {
+	pause := max(enrollmentBacklogMinPause, elapsed)
+	if pause >= interval {
+		return interval, false
+	}
+	m := result.Maintenance
+	if cleanupOnly {
+		if m.ReclaimDeferred {
+			return interval, false
+		}
+		return pause, false
+	}
+	if result.Apply.Applied == 0 || !slices.ContainsFunc(result.Plan.Decisions, func(decision enroll.Decision) bool {
+		return slices.Equal(decision.Reasons, []enroll.Reason{enroll.ReasonBatchLimit})
+	}) {
+		return interval, false
+	}
+	if m.ReclaimDeferred && (m.NativeDeferred != 0 || m.NativeRetired < result.Apply.Applied) {
+		return interval, false
+	}
+	return pause, m.ReclaimDeferred
 }
 
 func enrollmentFailureKind(err error) string {
