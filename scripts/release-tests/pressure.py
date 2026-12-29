@@ -126,7 +126,6 @@ class Service:
         reader = threading.Thread(target=healthy, daemon=True)
         reader.start()
         reader.join(90)
-        expired.set()
         if not ready.is_set():
             pending = read_start
             print("HEALTH FAILURE", time_ns(), "pid", self.process.pid, "exit", self.process.poll(),
@@ -136,8 +135,19 @@ class Service:
                 print("HEALTH", when, "read_ms", elapsed, detail)
             print("SUMMARY health attempts", "old", sum(x[2].startswith("old=True") for x in history),
                   "errors", sum(x[2].startswith("errno") for x in history))
-            self.dump_health_failure()
+            try:
+                self.dump_health_failure()
+            finally:
+                expired.set()
+            print("HEALTH polling throughout diagnostics", len(history), "latest", self.identity)
+            for delay in (0.5, 2, 5):
+                sleep(delay)
+                try:
+                    print("HEALTH after idle", delay, (self.mount / ".codexfold-health").read_bytes())
+                except OSError as err:
+                    print("HEALTH after idle", delay, repr(err))
             raise TimeoutError("mount")
+        expired.set()
         print(f"{time_ns()} mount ready, pid {self.process.pid}, "
               f"read_ms={(monotonic()-read_start)*1000:.3f}, previous attempts={len(history)}")
         self.ready.set()
@@ -150,6 +160,11 @@ class Service:
                       ("state", "summary", "pid", "mountID", "generation", "observationSequence")})
             except (OSError, ValueError) as err:
                 print("STATUS", component, repr(err))
+        try:
+            subprocess.run([sys.executable, "-u", str(Path(__file__).with_name("witness.py")),
+                            self.home, str(self.process.pid)], timeout=20, check=True)
+        except (OSError, subprocess.SubprocessError) as err:
+            print("WITNESS FAILURE", repr(err))
         targets = []
         ps = subprocess.run(["/bin/ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10)
         for line in ps.stdout.splitlines():
@@ -171,13 +186,6 @@ class Service:
                     print(Path(args[-1]).read_text(errors="replace"))
             except (OSError, subprocess.TimeoutExpired) as error:
                 print("DIAGNOSTIC ERROR", repr(error))
-
-        # Only on an already failed run. Use a fresh name, unrelated to every worker.
-        try:
-            subprocess.run([sys.executable, "-u", str(Path(__file__).with_name("witness.py")),
-                            self.home, str(self.process.pid)], timeout=30, check=True)
-        except (OSError, subprocess.SubprocessError) as err:
-            print("WITNESS FAILURE", repr(err))
 
     def show_errors(self, process):
         with process.stderr as stream:
