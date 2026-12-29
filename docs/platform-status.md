@@ -104,6 +104,8 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
+On Windows Server, a [test with a missing object](https://github.com/jstar0/codexfold/actions/runs/52568120411/job/162652727619) used a generated file folded by the service. The next version restored the verified original and later writes, including after a retry. A short, changed or missing original stopped restoration. A file already at the same path before the mount was left in place along with the managed copy.
+
 **The tray icon and window**: the pages, buttons and menus were used on the same machine, in light and dark, at 100, 125 and 150%, in English, Simplified and Traditional Chinese. A notification about a failure has not been seen there yet.
 
 **Known limits**

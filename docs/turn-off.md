@@ -14,7 +14,9 @@ Close Codex first. On macOS, run `cd "$HOME/Library/Application Support/CodexFol
 codexfold fs restore-all --apply
 ```
 
-Continue only when it says `failed=0` and `ready_to_deactivate=true`. If a file could not be written back, its content is still there: fix the cause and run the command again. If you change your mind at this point, `codexfold fs restore-all --cancel` resumes folding.
+Continue only when it says `failed=0` and `ready_to_deactivate=true`. If a file could not be written back, keep `fold-store`, `fold-native` and the session folders. Check the reason shown for that file before trying again. If you change your mind at this point, `codexfold fs restore-all --cancel` resumes folding.
+
+On older stores, a pack may be missing part of a file. CodexFold can use the original it kept if the length and SHA-256 match the folded base. It then adds any later appends. If it cannot verify the original, it stops restoring that file.
 
 **Then stop the service and bring back the ordinary folders.**
 
