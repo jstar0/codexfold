@@ -110,7 +110,7 @@ func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
 				return
 			}
 			if err != nil || !collected || !result.Maintenance.LooseRetirementRan {
-				t.Fatalf("cycle stopped before reclaiming space: %+v, %v", result.Maintenance, err)
+				t.Fatalf("loose retirement=%t, collected=%t: %v", result.Maintenance.LooseRetirementRan, collected, err)
 			}
 			report, err := pack.Doctor(t.Context(), store)
 			if err != nil || report.IssueCount != 0 || report.VerifiedManifestCount != 2 {
@@ -316,7 +316,7 @@ func TestEnrollmentResumesUnpackedManifestBeforeAnyRetirement(t *testing.T) {
 				return nil
 			}
 			var progress [][2]int
-			result, err := runEnrollmentMaintenanceWithProgress(context.Background(), t.TempDir(), store, 0, true, func(done, total, _ int) {
+			result, err := runEnrollmentMaintenanceWithProgress(context.Background(), t.TempDir(), store, 0, true, false, func(done, total, _ int) {
 				progress = append(progress, [2]int{done, total})
 			})
 			if buildFailure {

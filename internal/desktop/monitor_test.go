@@ -81,6 +81,25 @@ func (b *bench) healthy() snapshot {
 	return b.pass(time.Minute, func() { b.sessions("healthy", uint64(b.now.Unix())*1000) })
 }
 
+func TestVerificationWarningClearsWhenTheFileIsReadable(t *testing.T) {
+	b := newBench(t)
+	b.healthy()
+	language := NewLanguage("en", "en")
+	for _, broken := range []bool{false, true, false} {
+		progress := enroll.Progress{Enabled: true, Phase: enroll.PhaseIdle}
+		want := ""
+		if broken {
+			progress.LastError, progress.ErrorKind = "retry", "storage"
+			want = language.text("autoFoldStorageNeedsReview")
+		}
+		b.write("enrollment/status.json", progress)
+		state := b.pass(time.Second, nil)
+		if got := language.foldProblem(state); state.Progress == nil || got != want || needsReview(state.Progress) != broken {
+			t.Fatalf("broken=%t: problem=%q, progress=%+v", broken, got, state.Progress)
+		}
+	}
+}
+
 func TestAllIsWell(t *testing.T) {
 	b := newBench(t)
 	state := b.healthy()

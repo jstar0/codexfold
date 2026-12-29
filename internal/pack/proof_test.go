@@ -17,6 +17,57 @@ import (
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
+func TestCheckAfterFoldingNeverProvesLooseObjectsForDeletion(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	first := putObjects(t, root, []byte("already packed"))
+	writeManifest(t, root, "first", first)
+	buildIncremental(t, root)
+	late := putObjects(t, root, []byte("only loose"))
+	writeManifest(t, root, "late", append(late, first...))
+	loose := fold.NewObjectStore(root)
+	if err := os.Remove(loose.ObjectPath(first[0].SHA256)); err != nil {
+		t.Fatal(err)
+	}
+	// Force the check to save its proof. Only the first manifest may enter it.
+	if err := os.Remove(generationProofPath(root)); err != nil {
+		t.Fatal(err)
+	}
+	report, err := CheckAfterFolding(ctx, root)
+	if err != nil || report.IssueCount != 0 || report.ManifestCount != 2 || report.VerifiedManifestCount != 1 {
+		t.Fatalf("after folding: %+v, %v", report, err)
+	}
+	for _, check := range []func(context.Context, string) (DoctorResult, error){ProveCurrent, Doctor} {
+		strict, err := check(ctx, root)
+		if err != nil || strict.IssueCount != 1 || !strings.Contains(strict.Issues[0].Message, "object is not packed") {
+			t.Fatalf("pack alone: %+v, %v", strict, err)
+		}
+	}
+	if _, err := RetireLoose(ctx, root, RetireLooseOptions{Apply: true}); err == nil || !strings.Contains(err.Error(), "late.json") || !strings.Contains(err.Error(), late[0].SHA256) {
+		t.Fatalf("retirement must refuse and name the manifest and object: %v", err)
+	}
+	if data, err := loose.Read(late[0]); err != nil || string(data) != "only loose" {
+		t.Fatalf("last loose copy: %q, %v", data, err)
+	}
+	// Every object is good, but they no longer give the recorded file.
+	path := fold.ManifestPath(root, "late")
+	m, err := fold.LoadManifestPath(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte(m.Source.SHA256), bytes.Repeat([]byte("0"), 64), 1)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := CheckAfterFolding(ctx, root)
+	if err != nil || bad.IssueCount != 1 || !strings.Contains(bad.Issues[0].Message, "reconstructed SHA-256") {
+		t.Fatalf("changed checksum: %+v, %v", bad, err)
+	}
+}
+
 // recordVerifiedObjects returns the digests read back while run was working.
 func recordVerifiedObjects(t *testing.T, run func()) []string {
 	t.Helper()

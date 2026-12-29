@@ -93,8 +93,8 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 	if err != nil {
 		return RetireLooseResult{}, err
 	}
-	if packReport.IssueCount != 0 {
-		return RetireLooseResult{}, fmt.Errorf("refusing loose retirement: pack doctor reported %d issue(s)", packReport.IssueCount)
+	if err := packReport.Err(); err != nil {
+		return RetireLooseResult{}, fmt.Errorf("refusing loose retirement: %w", err)
 	}
 	result.PackManifestCount = packReport.ManifestCount
 	// The proof covers every object and every live manifest of this exact

@@ -200,6 +200,35 @@ func ProveCurrent(ctx context.Context, storeDir string) (DoctorResult, error) {
 }
 
 func proveCurrent(ctx context.Context, storeDir string) (DoctorResult, *generationProof, error) {
+	return checkCurrent(ctx, storeDir, false)
+}
+
+// CheckAfterFolding also checks files folded since the pack was built. A file
+// that needed a loose object remains outside the pack proof. The difference
+// between ManifestCount and VerifiedManifestCount still needs packing.
+func CheckAfterFolding(ctx context.Context, storeDir string) (DoctorResult, error) {
+	result, _, err := checkCurrent(ctx, storeDir, true)
+	return result, err
+}
+
+// Only an absent object can come from outside the pack. A broken index, a
+// wrong size or a read error must be reported even if a loose copy is fine.
+type afterFoldReader struct {
+	*Resolver
+	loose     *fold.ObjectStore
+	usedLoose bool
+}
+
+func (r *afterFoldReader) OpenObject(ctx context.Context, ref fold.ObjectRef) (io.ReadCloser, error) {
+	stream, err := r.Resolver.OpenObject(ctx, ref)
+	if !errors.Is(err, ErrObjectNotPacked) {
+		return stream, err
+	}
+	r.usedLoose = true
+	return r.loose.OpenObject(ctx, ref)
+}
+
+func checkCurrent(ctx context.Context, storeDir string, afterFolding bool) (DoctorResult, *generationProof, error) {
 	resolver, err := Open(storeDir, OpenOptions{CacheBytes: -1})
 	if err != nil {
 		bootstrap, bootstrapErr := IsBootstrapStore(storeDir)
@@ -255,6 +284,12 @@ func proveCurrent(ctx context.Context, storeDir string) (DoctorResult, *generati
 	if err := proveObjects(ctx, resolver, recorded, proof, &result, unproven, func() { changed = true; checkpoint(false) }); err != nil {
 		return DoctorResult{}, nil, err
 	}
+	var reader fold.ObjectReader = resolver
+	var recent afterFoldReader
+	if afterFolding {
+		recent = afterFoldReader{Resolver: resolver, loose: fold.NewObjectStore(storeDir)}
+		reader = &recent
+	}
 	live := make(map[string]bool)
 	err = fold.WalkManifestPaths(storeDir, func(path string) error {
 		if err := ctx.Err(); err != nil {
@@ -270,7 +305,8 @@ func proveCurrent(ctx context.Context, storeDir string) (DoctorResult, *generati
 			result.VerifiedManifestCount++
 			return nil
 		}
-		proven, err := proveManifest(ctx, resolver, path)
+		recent.usedLoose = false
+		proven, err := proveManifest(ctx, reader, path)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -282,6 +318,11 @@ func proveCurrent(ctx context.Context, storeDir string) (DoctorResult, *generati
 				return nil
 			}
 			result.Issues = append(result.Issues, DoctorIssue{Message: fmt.Sprintf("manifest %s: %v", path, err)})
+			return nil
+		}
+		if recent.usedLoose {
+			// The length and SHA-256 matched, but the next deletion must
+			// still prove this manifest from the pack alone.
 			return nil
 		}
 		proof.Manifests[name] = proven
