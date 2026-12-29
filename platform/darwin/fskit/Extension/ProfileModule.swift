@@ -893,6 +893,8 @@ final class CodexFoldItem: FSItem {
     private var storedEntry: WireEntry
     private var storedIO: CodexFoldIO?
     private(set) var deleted = false
+    private(set) var isOpen = false
+    private var isHeld = false
 
     init(entry: WireEntry) {
         storedEntry = entry
@@ -908,7 +910,6 @@ final class CodexFoldItem: FSItem {
     func update(_ entry: WireEntry) {
         lock.lock()
         storedEntry = entry
-        deleted = false
         let currentIO = storedIO
         lock.unlock()
         currentIO?.updateFileSize(entry.size)
@@ -939,6 +940,18 @@ final class CodexFoldItem: FSItem {
         storedIO = io
         lock.unlock()
         return previous
+    }
+
+    /// Notes who needs the handle: programs that have the file open, and `held`.
+    /// Returns it once nobody does.
+    func needIO(open: Bool? = nil, held: Bool? = nil) -> CodexFoldIO? {
+        lock.lock()
+        defer { lock.unlock() }
+        isOpen = open ?? isOpen
+        isHeld = held ?? isHeld
+        guard !isOpen, !isHeld else { return nil }
+        defer { storedIO = nil }
+        return storedIO
     }
 
     func removeIO(ifSame expected: CodexFoldIO) -> CodexFoldIO? {
@@ -1259,6 +1272,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
+        let replaced = overItem as? CodexFoldItem
+        if let replaced { hold(replaced) }
+        defer { if let replaced { letGo(replaced) } }
         try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)
         for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
         item.move(to: destinationPath)
@@ -1267,9 +1283,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         item.update(renamedEntry)
         let sourceEntry = try refresh(sourceDirectory)
         let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
-        if let overItem = overItem as? CodexFoldItem {
-            overItem.markDeleted()
-            removeCached(overItem)
+        if let replaced {
+            replaced.markDeleted()
+            removeCached(replaced)
         }
         return (renamedEntry, sourceEntry, destinationEntry)
     }
@@ -1285,14 +1301,40 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let removedEntry = item.entry
         try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
+        // A program may have opened the file just before. It keeps what it opened
+        // until it closes the file, as on any disk.
         item.markDeleted()
-        closeIO(item.replaceIO(nil))
         removeCached(item)
         return (removedEntry, try refresh(directory))
     }
 
+    /// Opens a file that is about to be replaced. A program may have found it
+    /// just before and opens it next. The name is there all the time, so that
+    /// program must get a file.
+    private func hold(_ item: CodexFoldItem) {
+        guard item.entry.type == .file else { return }
+        _ = item.needIO(held: true)
+        _ = try? ensureIO(item, writable: false)
+    }
+
+    /// FSKit does not say when nobody can open a replaced file any more, and may
+    /// keep it for hours. Finding and opening a file is one step for a program.
+    private func letGo(_ item: CodexFoldItem) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.closeIO(item.needIO(held: false))
+        }
+    }
+
+    /// The name to ask the service about. A deleted file has none, and the next
+    /// file of that name is another one.
+    private func name(of item: CodexFoldItem) throws -> String {
+        guard !item.deleted else { throw POSIXError(.ENOENT) }
+        return item.entry.path
+    }
+
     func entry(of item: FSItem) throws -> WireEntry {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        guard !item.deleted else { return item.entry }
         do {
             let entry = try getattr(item.entry.path)
             item.update(entry)
@@ -1302,7 +1344,6 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             logger.notice("getAttributes during backend recovery path=\(item.entry.path, privacy: .public) error=\(String(describing: error), privacy: .public)")
             // macOS 26 asks for this right after the lookup, and drops the file
             // after an error here too.
-            guard !item.deleted else { throw POSIXError(.EAGAIN) }
             return item.entry
         }
     }
@@ -1310,8 +1351,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func change(_ newAttributes: FSItem.SetAttributesRequest, on item: FSItem) throws -> WireEntry {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         item.invalidateReadCache()
-        try applyAttributes(newAttributes, path: item.entry.path, type: itemType(item.entry.type))
-        let entry = try getattr(afterChangeOf: item.entry.path)
+        let path = try name(of: item)
+        try applyAttributes(newAttributes, path: path, type: itemType(item.entry.type))
+        let entry = try getattr(afterChangeOf: path)
         item.update(entry)
         return entry
     }
@@ -1355,20 +1397,21 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
 
     func xattr(_ name: FSFileName, of item: FSItem) throws -> Data {
         guard let item = item as? CodexFoldItem, let nameString = name.string else { throw POSIXError(.EINVAL) }
-        return try client.getXattr(item.entry.path, name: nameString)
+        return try client.getXattr(self.name(of: item), name: nameString)
     }
 
     func change(_ name: FSFileName, to value: Data?, of item: FSItem, policy: FSVolume.SetXattrPolicy) throws {
         guard let item = item as? CodexFoldItem, let nameString = name.string else { throw POSIXError(.EINVAL) }
-        try client.setXattr(item.entry.path, name: nameString, value: value ?? Data(), policy: UInt32(policy.rawValue))
-        if let entry = try? getattr(item.entry.path) {
+        let path = try self.name(of: item)
+        try client.setXattr(path, name: nameString, value: value ?? Data(), policy: UInt32(policy.rawValue))
+        if let entry = try? getattr(path) {
             item.update(entry)
         }
     }
 
     func xattrNames(of item: FSItem) throws -> [FSFileName] {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
-        return try client.listXattrs(item.entry.path).map { FSFileName(string: $0) }
+        return try client.listXattrs(name(of: item)).map { FSFileName(string: $0) }
     }
 
     func readFile(
@@ -1396,7 +1439,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         }
         let previousSize = item.entry.size
         let count = try writeWithRecovery(contents, to: item, offset: Int64(offset))
-        let entry = try getattr(afterChangeOf: item.entry.path)
+        var entry = item.entry
+        if item.deleted {
+            entry.size = max(entry.size, UInt64(offset) + UInt64(count))
+        } else {
+            entry = try getattr(afterChangeOf: entry.path)
+        }
         let cacheIsStale = writeRequiresKernelCacheInvalidation(
             previousSize: previousSize,
             offset: Int64(offset),
@@ -1411,16 +1459,26 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     func openFile(_ item: FSItem, writable: Bool) throws -> Bool {
         guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
         guard item.entry.type == .file else { return !writable }
-        let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
-        // The health file is another one after every start of the service. The
-        // system keeps what it may cache for as long as a program reads it again
-        // and again, and that program would wait for the new one in vain.
-        return !writable && !nativePassthrough && item.entry.path != "/.codexfold-health"
+        let wasOpen = item.isOpen
+        _ = item.needIO(open: true)
+        do {
+            let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
+            // The health file is another one after every start of the service. The
+            // system keeps what it may cache for as long as a program reads it again
+            // and again, and that program would wait for the new one in vain.
+            return !writable && !nativePassthrough && item.entry.path != "/.codexfold-health"
+        } catch {
+            // Nobody closes what could not be opened.
+            if !wasOpen { closeIO(item.needIO(open: false)) }
+            throw error
+        }
     }
 
-    func closeFile(_ item: FSItem) {
-        guard let item = item as? CodexFoldItem else { return }
-        let closed = item.replaceIO(nil)
+    /// `last` means that no program has the file open any more. Before that, a
+    /// file without a name stays open: nothing could open it again.
+    func closeFile(_ item: FSItem, last: Bool = true) {
+        guard let item = item as? CodexFoldItem, last || !item.deleted else { return }
+        let closed = last ? item.needIO(open: false) : item.replaceIO(nil)
         closeIO(closed)
         if closed?.writable == true, let entry = try? getattr(item.entry.path) {
             item.update(entry)
@@ -1430,12 +1488,12 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
     private func item(for entry: WireEntry) -> CodexFoldItem {
         itemLock.lock()
         defer { itemLock.unlock() }
-        if let existing = known[entry.path], existing.entry.type == entry.type {
+        if let existing = known[entry.path], !existing.deleted, existing.entry.type == entry.type {
             existing.update(entry)
             items[entry.nodeID] = existing
             return existing
         }
-        if let existing = items[entry.nodeID] {
+        if let existing = items[entry.nodeID], !existing.deleted {
             known.forget(existing, at: existing.entry.path)
             known.add(existing, at: entry.path)
             existing.update(entry)
@@ -1461,17 +1519,17 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         writable: Bool,
         noLaterThan deadline: AwakeDeadline? = nil
     ) throws -> CodexFoldIO {
-        if let existing = item.io() {
-            if existing.clientEpoch == client.currentEpoch, !writable || existing.writable {
-                return existing
-            }
-            closeIO(item.removeIO(ifSame: existing))
+        let existing = item.io()
+        if let existing, existing.clientEpoch == client.currentEpoch, !writable || existing.writable {
+            return existing
         }
+        let path = try name(of: item)
+        if let existing { closeIO(item.removeIO(ifSame: existing)) }
         // The kernel gives every write its offset, appends included, so no
         // file needs an append mode here.
         let flags: Int32 = writable ? O_RDWR : O_RDONLY
         let binding = try client.openBinding(
-            item.entry.path,
+            path,
             flags: flags,
             noLaterThan: deadline
         )
@@ -1480,12 +1538,17 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
             client: client,
             connection: binding.connection,
             handle: binding.opened.handle,
-            path: item.entry.path,
+            path: path,
             writable: writable,
             clientEpoch: binding.clientEpoch,
             size: item.entry.size,
             nativeReadFD: binding.opened.nativeReadFD
         )
+        if item.deleted {
+            // Deleted meanwhile. This may be the next file of that name.
+            closeIO(io)
+            throw POSIXError(.ENOENT)
+        }
         let installed = item.installIO(io, requiresWritable: writable)
         closeIO(installed.discarded)
         return installed.selected
