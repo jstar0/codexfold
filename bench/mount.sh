@@ -12,7 +12,7 @@ sw_vers; xcodebuild -version
 
 log build
 [ "$what" = crash ] || [ "$what" = away ] && { python3 "$root/bench/notes.py" "$root" || exit 1; }
-{ [ "$what" = busy ] || [ "$what" = holders ]; } && { if [ "${3:-}" = old ]; then (cd "$root/bench/old" && tar cf - .) | tar xf - -C "$root"; fi; python3 "$root/bench/busynotes.py" "$root" || exit 1; }
+{ [ "$what" = busy ] || [ "$what" = holders ] || [ "$what" = replace ]; } && { if [ "${3:-}" = old ]; then (cd "$root/bench/old" && tar cf - .) | tar xf - -C "$root"; fi; python3 "$root/bench/busynotes.py" "$root" || exit 1; }
 # away ERRNO: the extension answers with another error while the service is away.
 [ "$what" = away ] && sed -i '' "s/POSIXError(\.EAGAIN)/POSIXError(.${2:-EAGAIN})/" "$root/platform/darwin/fskit/Extension/ProfileModule.swift" && grep -c "POSIXError(.${2:-EAGAIN})" "$root/platform/darwin/fskit/Extension/ProfileModule.swift"
 (cd "$root" && go build -o "$out/codexfold" ./cmd/codexfold) &
@@ -69,7 +69,7 @@ if [ "$what" = away ]; then
   log away; begin=$(date "+%Y-%m-%d %H:%M:%S"); cd "$out"; python3 -u "$root/bench/away.py" "$out/codexfold" "$w" "$res"; code=$?
   /usr/bin/log show --info --style compact --start "$begin" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep "NOTE\|failed" | cut -c12-24,60-330 | tail -150; exit $code
 fi
-if [ "$what" = busy ] || [ "$what" = holders ]; then
+if [ "$what" = busy ] || [ "$what" = holders ] || [ "$what" = replace ]; then
   log "$what"; python3 -u "$root/bench/$what.py" "$w/mount" "${2:-60}"; code=$?
   grep -a "BUSY" "$out/serve.log" | head -40; echo "RESULT busy answers of the service: $(grep -a -c BUSY "$out/serve.log")"
   /usr/bin/log show --info --style compact --start "$start" --predicate 'subsystem == "vip.jstar.codexfold.fskitprofileprobe.module"' | grep NOTE > "$out/notes.log"
