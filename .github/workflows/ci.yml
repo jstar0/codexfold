@@ -36,7 +36,17 @@ jobs:
       - name: Fold, measure each restore phase, verify mounted and ordinary files
         env:
           FILES: ${{ inputs.files }}
+          BENCH_CAPTURE: ${{ runner.temp }}/checkpoint-evidence
         run: |
+          New-Item -Path $env:BENCH_CAPTURE -ItemType Directory | Out-Null
           go build -o probe.exe ./cmd/codexfold
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -u bench/measure.py ./probe.exe
+      - name: Keep synthetic state records, checkpoint bytes and writer times
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: synthetic-checkpoints
+          path: ${{ runner.temp }}/checkpoint-evidence
+          if-no-files-found: warn
+          retention-days: 5

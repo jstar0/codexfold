@@ -163,9 +163,11 @@ func publishSessionStateAtLocked(path string, temporaryPath string, state Sessio
 			return err
 		}
 	}
+	writeBegin := time.Now()
 	if err := writeImmutableStateCheckpoint(metadataDirectory, checkpointName, checkpointData); err != nil {
 		return err
 	}
+	checkpointEnd := time.Now()
 	catalog := sessionStateCatalog{
 		Version: sessionStateCatalogVersion, SessionID: state.SessionID, Generation: state.Generation,
 		Sequence: checkpoint.Sequence, StateSHA256: stateSHA256, Checkpoint: checkpointName, CheckpointSHA256: checkpointSHA256,
@@ -173,7 +175,10 @@ func publishSessionStateAtLocked(path string, temporaryPath string, state Sessio
 	if err := writeStateCatalog(metadataDirectory, catalog); err != nil {
 		return err
 	}
-	return commitPublishedSessionState(path, temporaryPath, state)
+	catalogEnd := time.Now()
+	commitErr := commitPublishedSessionState(path, temporaryPath, state)
+	recordWriterTimes(state, writeBegin, checkpointEnd, catalogEnd, time.Now(), commitErr)
+	return commitErr
 }
 
 func commitPublishedSessionState(path string, temporaryPath string, state SessionState) error {

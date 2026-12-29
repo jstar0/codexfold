@@ -42,19 +42,12 @@ func checkPublication(path string, old, current SessionState, oldData []byte, ki
 	if proof.Snapshot != old.NativeSnapshot || proof.StateGeneration != old.Generation || proof.SessionID != old.SessionID {
 		return errors.New("unrelated retirement proof")
 	}
-	until := time.Now().Add(2 * time.Second)
-	for {
-		primary, primaryData, err := readSessionState(path)
-		if err != nil {
-			return err
-		}
-		if primary == current {
-			break
-		}
-		if primary != old || !bytes.Equal(primaryData, original) || time.Now().After(until) {
-			return errors.New("primary did not converge on the new checkpoint")
-		}
-		time.Sleep(10 * time.Millisecond)
+	primary, _, err := readSessionState(path)
+	if err != nil {
+		return err
+	}
+	if primary != current {
+		return errors.New("primary did not converge on the new checkpoint")
 	}
 	if err := ValidateNativeRetirementProofForState(store, current, proof); err != nil {
 		return err
@@ -78,6 +71,20 @@ func checkPublication(path string, old, current SessionState, oldData []byte, ki
 
 func observeCheckpointDifference(path string, old SessionState, data []byte, published SessionState) error {
 	cause := errors.New("primary session state differs from its published checkpoint")
+	first := time.Now()
+	captureObserved(path, first, "observed", data)
+	time.Sleep(time.Second)
+	again := time.Now()
+	state, raw, stateErr := readSessionState(path)
+	head, headErr := loadCatalogStateCheckpoint(filepath.Dir(path), old.SessionID)
+	captureObserved(path, first, "after-1s", raw)
+	agreed := stateErr == nil && headErr == nil && state == head.checkpoint.State && state == published &&
+		digestStateBytes(raw) == head.catalog.StateSHA256 && head.checkpoint.StateSHA256 == head.catalog.StateSHA256
+	fmt.Fprintf(os.Stderr, "SECOND id=%s first_ns=%d second_ns=%d agreed=%v primary_err=%v catalog_err=%v\n", old.SessionID, first.UnixNano(), again.UnixNano(), agreed, stateErr, headErr)
+	if !agreed {
+		fmt.Fprintf(os.Stderr, "UNPROVED id=%s kind=catalog did not match at one second\n", old.SessionID)
+		return cause
+	}
 	if err := checkPublication(path, old, published, data, "catalog"); err != nil {
 		fmt.Fprintf(os.Stderr, "UNPROVED id=%s kind=catalog err=%v\n", old.SessionID, err)
 		return cause
