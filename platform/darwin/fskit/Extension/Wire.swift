@@ -488,7 +488,7 @@ struct WireEntry {
     let mode: UInt32
     let uid: UInt32
     let gid: UInt32
-    let size: UInt64
+    var size: UInt64
     let allocSize: UInt64
     let modifyTime: timespec
     let changeTime: timespec
