@@ -119,7 +119,7 @@ func authorizeGenerationRemoval(ctx context.Context, storeDir string, candidate 
 		return nil, err
 	}
 
-	objectLock, err := storage.AcquireOperationLock(storeDir, "objects")
+	objectLock, err := storage.AcquireObjectLock(ctx, storeDir)
 	if err != nil {
 		return nil, fmt.Errorf("lock object store before pack cleanup: %w", err)
 	}

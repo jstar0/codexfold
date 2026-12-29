@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -121,11 +122,25 @@ func AcquireOperationLock(storeDir string, name string) (*OperationLock, error) 
 // lock. A timeout returns ErrOperationLockHeld so callers can surface a
 // retryable health incident instead of hanging indefinitely.
 func AcquireOperationLockWithin(storeDir string, name string, timeout time.Duration) (*OperationLock, error) {
+	return acquireOperationLockWithin(context.Background(), storeDir, name, timeout)
+}
+
+// AcquireObjectLock lets a fold or cleanup outlast a short replacement fold.
+// Opening a file, repairing a store and removing abandoned builds still try
+// the lock just once. A foreground request can interrupt maintenance here.
+func AcquireObjectLock(ctx context.Context, storeDir string) (*OperationLock, error) {
+	return acquireOperationLockWithin(ctx, storeDir, "objects", 250*time.Millisecond)
+}
+
+func acquireOperationLockWithin(ctx context.Context, storeDir, name string, timeout time.Duration) (*OperationLock, error) {
 	if timeout <= 0 {
 		return AcquireOperationLock(storeDir, name)
 	}
 	deadline := time.Now().Add(timeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		lock, err := AcquireOperationLock(storeDir, name)
 		if err == nil || !errors.Is(err, ErrOperationLockHeld) {
 			return lock, err
@@ -134,11 +149,11 @@ func AcquireOperationLockWithin(storeDir string, name string, timeout time.Durat
 		if remaining <= 0 {
 			return nil, err
 		}
-		pause := 10 * time.Millisecond
-		if remaining < pause {
-			pause = remaining
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(min(remaining, 10*time.Millisecond)):
 		}
-		time.Sleep(pause)
 	}
 }
 

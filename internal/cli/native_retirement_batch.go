@@ -125,7 +125,7 @@ func (b *nativeRetirementBatch) open(ctx context.Context, store string, state vf
 	}
 	store = filepath.Clean(store)
 	if b.resolver == nil {
-		lock, err := storage.AcquireOperationLock(store, "objects")
+		lock, err := storage.AcquireObjectLock(ctx, store)
 		if err != nil {
 			if errors.Is(err, storage.ErrOperationLockHeld) {
 				err = fmt.Errorf("%w: %v", storage.ErrManagedSessionBusy, err)

@@ -21,6 +21,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.
+- Folding and cleanup wait up to a quarter of a second for another fold to finish
+  with the object store. A round that folds some files and leaves others for later
+  now says how many of each in the log.
 - Turning CodexFold off takes less time. Several files at once now wait for the
   service instead of one after another. They are still written one at a time, so
   each is checked against the free space that is really there.

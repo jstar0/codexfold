@@ -426,8 +426,17 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 		hooks.reportProgress(operationDone, operationTotal)
 	})
 	result.Maintenance = maintenance
+	if len(foldErrors) != 0 && len(migrationErrors) == 0 && maintenanceErr == nil {
+		// Only individual files failed. Keep the errors for diagnostics and
+		// for the window, but give the log the outcome of the whole round.
+		return result, &partialEnrollment{errors.Join(foldErrors...)}
+	}
 	return result, errors.Join(append(append(foldErrors, migrationErrors...), maintenanceErr)...)
 }
+
+type partialEnrollment struct{ error }
+
+func (e *partialEnrollment) Unwrap() error { return e.error }
 
 func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval time.Duration, report enrollmentCycleReporter) {
 	control := resolveEnrollmentControl(flags, interval)

@@ -186,16 +186,25 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 		if options.RemoveSource {
 			reclaimableBytes = contentBytes
 		}
-		storageAssessment, err = budget.Check(ctx, storage.Projection{
+		projection := storage.Projection{
 			Operation: "fold", AdditionalPersistentBytes: persistentBytes,
 			TemporaryBytes: temporaryBytes, TemporaryPersistentOverlapBytes: min(temporaryBytes, persistentBytes),
 			ReclaimableBytes: reclaimableBytes,
-		})
+		}
+		storageAssessment, err = budget.Check(ctx, projection)
 		if err != nil {
 			return FoldResult{}, err
 		}
 		lock, err := storage.AcquireOperationLock(options.StoreDir, "objects")
+		if errors.Is(err, storage.ErrOperationLockHeld) {
+			lock, err = storage.AcquireObjectLock(ctx, options.StoreDir)
+			if err == nil {
+				// The other fold may have used up the available space.
+				storageAssessment, err = budget.Check(ctx, projection)
+			}
+		}
 		if err != nil {
+			_ = lock.Close()
 			return FoldResult{}, err
 		}
 		defer lock.Close()

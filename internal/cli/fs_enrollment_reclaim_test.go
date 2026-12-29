@@ -456,6 +456,16 @@ func TestEnrollmentFoldsTheRestWhenOneSessionCannotBeFolded(t *testing.T) {
 	if packBuilds != 1 || result.Apply.Applied != 1 {
 		t.Fatalf("pack builds = %d, applied = %d, want 1 and 1", packBuilds, result.Apply.Applied)
 	}
+	var log bytes.Buffer
+	reportEnrollmentCycle(&log, result, err)
+	if !strings.Contains(log.String(), "partial: applied=1 left=1") || !strings.Contains(log.String(), "not valid JSON") || strings.Contains(log.String(), "cycle failed") {
+		t.Fatalf("partial round: %s", log.String())
+	}
+	log.Reset()
+	reportEnrollmentCycle(&log, result, errors.New("pack doctor reported 1 issue"))
+	if !strings.Contains(log.String(), "cycle failed: pack doctor reported") {
+		t.Fatalf("failed verification: %s", log.String())
+	}
 }
 
 // An older build could reuse a deleted id for a later file, leaving a state

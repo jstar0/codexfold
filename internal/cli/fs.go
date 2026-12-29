@@ -824,16 +824,7 @@ func newFSServeCommand() *cobra.Command {
 						default:
 						}
 					}
-					if cycleErr != nil {
-						if !errors.Is(cycleErr, context.Canceled) && !errors.Is(cycleErr, errEnrollmentStopped) {
-							_, _ = fmt.Fprintf(command.ErrOrStderr(), "enrollment cycle failed: %v\n", cycleErr)
-						}
-						return
-					}
-					if len(result.Plan.Selected) == 0 && result.Apply.Applied == 0 && result.Maintenance.NativeCandidates == 0 {
-						return
-					}
-					_, _ = fmt.Fprintf(command.ErrOrStderr(), "enrollment cycle sessions=%d selected=%d applied=%d native_retired=%d native_deferred=%d gc_removed=%d\n", len(result.Plan.Decisions), len(result.Plan.Selected), result.Apply.Applied, result.Maintenance.NativeRetired, result.Maintenance.NativeDeferred, result.Maintenance.StorageGC.RemovedCount)
+					reportEnrollmentCycle(command.ErrOrStderr(), result, cycleErr)
 				})
 			}()
 			known := make(map[string]uint64)
@@ -1854,6 +1845,24 @@ type managedDeletionReplay struct {
 	Purged     int
 	Unfinished int
 	Postponed  int
+}
+
+func reportEnrollmentCycle(writer io.Writer, result FSEnrollmentApplyResult, err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, errEnrollmentStopped) {
+		return
+	}
+	if _, partial := err.(*partialEnrollment); partial {
+		_, _ = fmt.Fprintf(writer, "enrollment cycle partial: applied=%d left=%d: %v\n", result.Apply.Applied, result.Apply.Selected-result.Apply.Applied, err)
+		return
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(writer, "enrollment cycle failed: %v\n", err)
+		return
+	}
+	if len(result.Plan.Selected) == 0 && result.Apply.Applied == 0 && result.Maintenance.NativeCandidates == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(writer, "enrollment cycle sessions=%d selected=%d applied=%d native_retired=%d native_deferred=%d gc_removed=%d\n", len(result.Plan.Decisions), len(result.Plan.Selected), result.Apply.Applied, result.Maintenance.NativeRetired, result.Maintenance.NativeDeferred, result.Maintenance.StorageGC.RemovedCount)
 }
 
 func reportManagedDeletionCleanup(writer io.Writer, err error, previous *string) {

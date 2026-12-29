@@ -69,7 +69,7 @@ func RetireLoose(ctx context.Context, storeDir string, options RetireLooseOption
 	defer guard.Close()
 	ctx = guard.Context()
 	defer func() { runErr = guard.YieldError(runErr) }()
-	lock, err := storage.AcquireOperationLock(storeDir, "objects")
+	lock, err := storage.AcquireObjectLock(ctx, storeDir)
 	if err != nil {
 		return RetireLooseResult{}, err
 	}

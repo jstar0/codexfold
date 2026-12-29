@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,6 +28,37 @@ func TestOperationLockExcludesSecondMutation(t *testing.T) {
 	}
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestObjectLockWaitsOnlyForShortConflicts(t *testing.T) {
+	store := t.TempDir()
+	first, err := AcquireOperationLock(store, "objects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	started := time.Now()
+	if _, err := AcquireObjectLock(t.Context(), store); !errors.Is(err, ErrOperationLockHeld) {
+		t.Fatalf("long conflict: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("waited %v", elapsed)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if _, err := AcquireObjectLock(ctx, store); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stopped while waiting: %v", err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(30*time.Millisecond, func() { released <- first.Close() })
+	second, err := AcquireObjectLock(t.Context(), store)
+	if closeErr := <-released; closeErr != nil || err != nil {
+		t.Fatalf("short conflict: close=%v, acquire=%v", closeErr, err)
+	}
+	defer second.Close()
+	if _, err := AcquireOperationLock(store, "objects"); !errors.Is(err, ErrOperationLockHeld) {
+		t.Fatalf("another owner entered: %v", err)
 	}
 }
 

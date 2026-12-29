@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/cdc"
 	"github.com/jstar0/codexfold/internal/storage"
@@ -217,6 +218,49 @@ func TestFoldBudgetRejectsBeforeWritingObjectsOrManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(storeDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fold store exists after preflight rejection: %v", err)
+	}
+}
+
+func TestFoldChecksSpaceAgainAfterWaitingForObjects(t *testing.T) {
+	store := t.TempDir()
+	path := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(path, []byte("keep this"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := storage.AcquireOperationLock(store, "objects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	guard, err := storage.DefaultGuard(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := 0
+	guard.Probe = func(string) (int64, error) {
+		checks++
+		if checks == 1 {
+			time.AfterFunc(40*time.Millisecond, func() { _ = lock.Close() })
+			return 1 << 40, nil
+		}
+		return 0, nil
+	}
+	_, err = Fold(t.Context(), Session{ID: "waiting", RolloutPath: path, Archived: true}, FoldOptions{
+		StoreDir: store, Apply: true, RemoveSource: true, Budget: guard,
+	})
+	if !errors.Is(err, storage.ErrBudgetExceeded) || checks != 2 {
+		t.Fatalf("checks=%d, error=%v", checks, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "keep this" {
+		t.Fatalf("original: %q, %v", data, err)
+	}
+	if _, err := os.Stat(ManifestPath(store, "waiting")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest after refusal: %v", err)
+	}
+	if next, err := storage.AcquireOperationLock(store, "objects"); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = next.Close()
 	}
 }
 
