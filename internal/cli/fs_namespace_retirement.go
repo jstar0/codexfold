@@ -40,10 +40,11 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				previousCleanup = cleanupErr.Error()
 			}
 			err := filesystem.RetireReplacedFiles(ctx)
-			if err == nil && enabled() && !restoreAllInProgress(store) {
+			if err == nil && enabled() && !restoreAllInProgress(store) && storeMaintenanceMu.TryLock() {
 				err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
 					return prepareNamespaceReplacement(ctx, store, source, id)
 				})
+				storeMaintenanceMu.Unlock()
 			}
 			if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, storage.ErrManagedSessionBusy) {
 				err = nil
