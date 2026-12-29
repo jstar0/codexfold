@@ -77,6 +77,46 @@ func TestPeriodicEnrollmentDeferredReclaimStaysIncompleteWithoutError(t *testing
 	t.Fatalf("deferred cleanup was not published: progress=%#v error=%v", progress, err)
 }
 
+// Once every original in the batch is gone, only a busy cleanup step
+// separates the waiting files from the next round.
+func TestFullBatchRetriesBusyCleanupBeforeFoldingMore(t *testing.T) {
+	g := newGatedMaintenance(t)
+	previous, pause := runServiceEnrollmentCycle, enrollmentBacklogMinPause
+	t.Cleanup(func() { runServiceEnrollmentCycle, enrollmentBacklogMinPause = previous, pause })
+	enrollmentBacklogMinPause = time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var steps []string
+	runServiceEnrollmentCycle = func(context.Context, enrollmentFlags, enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+		steps = append(steps, "fold")
+		if len(steps) > 1 {
+			cancel()
+			return FSEnrollmentApplyResult{}, nil
+		}
+		return FSEnrollmentApplyResult{
+			Plan:        enroll.Plan{Decisions: []enroll.Decision{{Selected: true}, {Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}},
+			Apply:       enroll.ApplyResult{Applied: 1},
+			Maintenance: FSEnrollmentMaintenanceResult{NativeRetired: 1, ReclaimDeferred: true},
+		}, nil
+	}
+	runEnrollmentStorageGC = func(ctx context.Context, _ string) (storage.StorageGCResult, error) {
+		if !isBackgroundWork(ctx) {
+			t.Error("cleanup ran as foreground work")
+		}
+		steps = append(steps, "clean")
+		return storage.StorageGCResult{}, nil
+	}
+	runPeriodicEnrollment(ctx, enrollmentFlags{codexHome: g.home, storeDir: g.store}, 5*time.Minute, func(_ FSEnrollmentApplyResult, err error) {
+		if err != nil {
+			t.Errorf("unexpected cleanup failure: %v", err)
+			cancel()
+		}
+	})
+	if !reflect.DeepEqual(steps, []string{"fold", "clean", "fold"}) {
+		t.Fatalf("got %v, want one cleanup retry before the next round", steps)
+	}
+}
+
 func TestEnrollmentReclaimProgressWaitsForMaintenance(t *testing.T) {
 	for _, failure := range []string{"", "retire-native", "retire-loose", "gc", "busy"} {
 		name := failure
