@@ -134,6 +134,8 @@ class Service:
                   "pending read seconds", None if pending is None else monotonic() - pending)
             for when, elapsed, detail in history[-24:]:
                 print("HEALTH", when, "read_ms", elapsed, detail)
+            print("SUMMARY health attempts", "old", sum(x[2].startswith("old=True") for x in history),
+                  "errors", sum(x[2].startswith("errno") for x in history))
             self.dump_health_failure()
             raise TimeoutError("mount")
         print(f"{time_ns()} mount ready, pid {self.process.pid}, "
@@ -141,20 +143,41 @@ class Service:
         self.ready.set()
 
     def dump_health_failure(self):
-        sample = self.home / "module.sample"
+        for component in ("daemon", "frontend"):
+            try:
+                raw = json.loads((self.resource / "status" / (component + ".json")).read_bytes())
+                print("STATUS", component, {k: raw.get(k) for k in
+                      ("state", "summary", "pid", "mountID", "generation", "observationSequence")})
+            except (OSError, ValueError) as err:
+                print("STATUS", component, repr(err))
+        targets = []
+        ps = subprocess.run(["/bin/ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10)
+        for line in ps.stdout.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit() and Path(parts[1]).name == "CodexFoldFSKitModule":
+                targets.append(parts[0])
+        print("SAMPLE TARGETS", targets)
         predicate = 'subsystem BEGINSWITH "vip.jstar.codexfold" AND NOT eventMessage BEGINSWITH "lookup failed"'
-        commands = (["/usr/bin/sample", "CodexFoldFSKitModule", "3", "-file", str(sample)],
-                    ["/sbin/mount"],
-                    ["/usr/bin/log", "show", "--last", "3m", "--style", "compact", "--predicate", predicate])
+        commands = [["/usr/bin/sample", pid, "3", "-file", str(self.home / f"module-{pid}.sample")]
+                    for pid in (targets or ["CodexFoldFSKitModule"])]
+        commands += [["/sbin/mount"],
+                     ["/usr/bin/log", "show", "--last", "3m", "--style", "compact", "--predicate", predicate]]
         for args in commands:
             print("DIAGNOSTIC", *args)
             try:
                 result = subprocess.run(args, timeout=60, capture_output=True, text=True, errors="replace")
                 print("exit", result.returncode, result.stdout, result.stderr, sep="\n")
-                if args[0] == "/usr/bin/sample" and sample.is_file():
-                    print(sample.read_text(errors="replace"))
+                if args[0] == "/usr/bin/sample" and Path(args[-1]).is_file():
+                    print(Path(args[-1]).read_text(errors="replace"))
             except (OSError, subprocess.TimeoutExpired) as error:
                 print("DIAGNOSTIC ERROR", repr(error))
+
+        # Only on an already failed run. Use a fresh name, unrelated to every worker.
+        try:
+            subprocess.run([sys.executable, "-u", str(Path(__file__).with_name("witness.py")),
+                            self.home, str(self.process.pid)], timeout=30, check=True)
+        except (OSError, subprocess.SubprocessError) as err:
+            print("WITNESS FAILURE", repr(err))
 
     def show_errors(self, process):
         with process.stderr as stream:
