@@ -35,7 +35,7 @@ type FoldOptions struct {
 	MaxJSONLineBytes     int64
 	CDC                  cdc.Options
 	Budget               storage.Checker
-	ExistingReader       ObjectReader
+	ExistingReader       ReuseReader
 	RecordIndex          DuplicateRecordIndex
 	RecordThreshold      int64
 	// Content, when set, is folded instead of session.RolloutPath and must be
@@ -208,6 +208,28 @@ func Fold(ctx context.Context, session Session, options FoldOptions) (FoldResult
 			return FoldResult{}, err
 		}
 		defer lock.Close()
+		if options.ExistingReader != nil {
+			reuse, err := options.ExistingReader.CanReuse(options.StoreDir)
+			if err != nil {
+				return FoldResult{}, fmt.Errorf("check pack before folding: %w", err)
+			}
+			if !reuse {
+				// A build may have dropped the last reference to these bytes
+				// since the caller opened the pack. Keep them loose instead.
+				options.ExistingReader = nil
+				if options.NewBytesEstimate > 0 {
+					projection.AdditionalPersistentBytes, err = estimateFoldStorageBytes(contentBytes)
+					if err != nil {
+						return FoldResult{}, err
+					}
+					projection.TemporaryPersistentOverlapBytes = min(temporaryBytes, projection.AdditionalPersistentBytes)
+					storageAssessment, err = budget.Check(ctx, projection)
+					if err != nil {
+						return FoldResult{}, err
+					}
+				}
+			}
+		}
 	}
 
 	manifestVersion, manifestKind := ManifestVersion, ManifestKind

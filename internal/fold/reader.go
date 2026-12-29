@@ -11,6 +11,13 @@ type ObjectReader interface {
 	HasObject(ObjectRef) bool
 }
 
+// ReuseReader checks once under the objects lock whether a new manifest
+// may rely on this reader's objects after the reader closes.
+type ReuseReader interface {
+	ObjectReader
+	CanReuse(storeDir string) (bool, error)
+}
+
 type fallbackObjectReader struct {
 	primary  ObjectReader
 	fallback ObjectReader
