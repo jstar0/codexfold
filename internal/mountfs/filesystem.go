@@ -1816,7 +1816,6 @@ func (f *Filesystem) Mkdir(name string, _ uint32) syscall.Errno {
 }
 
 func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
-	f.waitUntilClosed(newName)
 	f.renameMu.Lock()
 	defer f.renameMu.Unlock()
 	endIO := f.beginIO()
@@ -1951,7 +1950,6 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 // Unlink deletes a file. If CodexFold is turning it back into an ordinary one
 // at this moment, that is waited for.
 func (f *Filesystem) Unlink(name string) syscall.Errno {
-	f.waitUntilClosed(name)
 	for deadline := time.Now().Add(unlinkPatience); ; time.Sleep(10 * time.Millisecond) {
 		errno := f.unlink(name)
 		if errno != syscall.EAGAIN {
@@ -2122,21 +2120,6 @@ const openFilesOutliveNames = runtime.GOOS != "darwin"
 
 func (f *Filesystem) nameInUseLocked(name string) bool {
 	return !openFilesOutliveNames && f.nativePathBusyLocked(name)
-}
-
-// waitUntilClosed gives the closing of a file a moment to arrive. macOS lets a
-// program go on before it has told the mount that the file was closed, so the
-// program can already be deleting or replacing that file.
-func (f *Filesystem) waitUntilClosed(name string) {
-	cleaned := cleanPath(name)
-	for deadline := time.Now().Add(unlinkPatience); ; time.Sleep(time.Millisecond) {
-		f.mu.RLock()
-		open := f.nameInUseLocked(cleaned)
-		f.mu.RUnlock()
-		if !open || time.Now().After(deadline) {
-			return
-		}
-	}
 }
 
 // detachHandlesLocked takes the name from the open handles of an ordinary file
