@@ -3,7 +3,9 @@
 package service
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -23,6 +25,25 @@ func TestValidDarwinMountProviderAcceptsNativeFSKitAndFallbackOnly(t *testing.T)
 		if got := validDarwinMountProvider(test.filesystem, test.mountedFrom); got != test.want {
 			t.Errorf("provider filesystem=%q mountedFrom=%q = %t, want %t", test.filesystem, test.mountedFrom, got, test.want)
 		}
+	}
+}
+
+func TestMountedAtFindsMountRootsOnly(t *testing.T) {
+	folder := t.TempDir()
+	link := filepath.Join(folder, "link")
+	if err := os.Symlink("/", link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/", "/dev", link} {
+		if mount, err := mountedAt(path); err != nil || mount.Mntonname[0] != '/' {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if _, err := mountedAt(folder); err == nil {
+		t.Error("an ordinary folder was taken for a mount root")
+	}
+	if _, err := mountedAt(filepath.Join(folder, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing path: %v", err)
 	}
 }
 

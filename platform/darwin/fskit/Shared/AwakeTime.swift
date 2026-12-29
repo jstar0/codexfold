@@ -21,6 +21,10 @@ struct AwakeDeadline: Comparable {
         AwakeDeadline(uptime: AwakeTime.uptime + interval)
     }
 
+    func later(by interval: TimeInterval) -> AwakeDeadline {
+        AwakeDeadline(uptime: uptime + interval)
+    }
+
     var remaining: TimeInterval { uptime - AwakeTime.uptime }
     var hasPassed: Bool { remaining <= 0 }
 

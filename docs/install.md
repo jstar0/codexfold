@@ -43,7 +43,7 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 ## macOS
 
-It needs macOS 27, Xcode 27 and Go 1.26. Apple lets only paid developers sign a filesystem extension, so Xcode must also be signed in to a paid developer account. Without one you cannot install it yet: there is no signed and notarized download.
+It needs macOS 26 or later, Xcode 26 or later and Go 1.26. Apple lets only paid developers sign a filesystem extension, so Xcode must also be signed in to a paid developer account. Without one you cannot install it yet: there is no signed and notarized download.
 
 1. Download and build it.
 

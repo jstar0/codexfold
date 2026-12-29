@@ -8,14 +8,14 @@ What a maintainer needs beyond [CONTRIBUTING.md](../../CONTRIBUTING.md): what a 
 |---|---|---|
 | Unit tests and fixtures | The code path they run | That a mount works |
 | `scripts/test-install.sh` | A release archive installs, folds, writes, recovers from `SIGKILL` and uninstalls, with the real Codex CLI | Power loss, a full disk, the desktop app |
-| Mounted tests on macOS | The FSKit extension built from this source | An older or a newer build |
+| Mounted tests on macOS | The FSKit extension built from this source. CI runs them on macOS 26 and 27 | An older or a newer build, and the signature that everybody else needs |
 | A run on the maintainer's Mac | That build on that Mac | A first installation somewhere else |
 
 [Platform status](../platform-status.md) says what has been done, with the date and the version. Update it together with the evidence, and take back what no longer holds.
 
 ## Before merging
 
-CI checks formatting, runs `go vet`, the tests on Linux, macOS and Windows, the race detector and the install test on three Ubuntu versions and on Windows, the tray program with its real window on Ubuntu and Windows, and builds every release target. For changes under `platform/darwin/fskit`, also:
+CI checks formatting, runs `go vet`, the tests on Linux, macOS and Windows, the race detector and the install test on three Ubuntu versions and on Windows, the mounted tests on macOS 26 and 27, the tray program with its real window on Ubuntu and Windows, and builds every release target. For changes under `platform/darwin/fskit`, also:
 
 - change `project.yml`, run XcodeGen and commit both;
 - run `scripts/test-native-fskit-cache.sh`;

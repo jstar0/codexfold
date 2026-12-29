@@ -60,6 +60,27 @@ jobs:
         if: runner.os == 'macOS'
         run: ./scripts/test-native-fskit-cache.sh
 
+  # The only place where the App is mounted without a paid signature.
+  mount-macos:
+    name: mount (${{ matrix.macos }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - macos: macOS 26
+            os: macos-26
+          - macos: macOS 27
+            os: xcode-27
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: ./scripts/test-macos-mount.sh
+
   release-config:
     name: release-config
     runs-on: ubuntu-latest
