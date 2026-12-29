@@ -97,11 +97,11 @@ func packGenerationsWaiting(store string) bool {
 }
 
 // runGatedMaintenance is the service's reclaiming pass.
-func runGatedMaintenance(ctx context.Context, home, store string, newlyApplied int, retireNative bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
+func runGatedMaintenance(ctx context.Context, home, store string, newlyApplied int, retireNative, needsPacking bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
 	gate := maintenanceGateFor(store)
 	startedAt := gate.now()
 	fingerprint, err := maintenanceFingerprintOf(store)
-	if err == nil && newlyApplied == 0 && retireNative && gate.skip(fingerprint) &&
+	if err == nil && newlyApplied == 0 && !needsPacking && retireNative && gate.skip(fingerprint) &&
 		!packGenerationsWaiting(store) && !packWasteWorthCompacting(store) {
 		retention, retentionErr := storage.LoadRetentionPolicy(store)
 		if retentionErr == nil {
@@ -110,7 +110,7 @@ func runGatedMaintenance(ctx context.Context, home, store string, newlyApplied i
 		}
 	}
 	managed := 0
-	result, maintenanceErr := runEnrollmentMaintenanceWithProgress(ctx, home, store, newlyApplied, retireNative, func(done, total, count int) {
+	result, maintenanceErr := runEnrollmentMaintenanceWithProgress(ctx, home, store, newlyApplied, retireNative, needsPacking, func(done, total, count int) {
 		managed = count
 		progress(done, total, count)
 	})

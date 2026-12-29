@@ -13,6 +13,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- Folding a replaced file just after a pack was built no longer stops cleanup
+  or shows a verification warning when the whole file still reads back correctly.
+  The pack alone must still give back every byte before a copy is removed.
 - A file folded just as a pack was replaced could become unreadable after
   a restart. The old pack still held bytes the new one had dropped. Folding
   now keeps those bytes separately until the next pack includes them.
