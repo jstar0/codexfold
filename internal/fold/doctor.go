@@ -33,6 +33,18 @@ type DoctorResult struct {
 	AvailableBytes        int64             `json:"available_bytes"`
 }
 
+// Err names the first fault when a check stops a command or a folding cycle.
+func (r DoctorResult) Err() error {
+	if r.IssueCount == 0 {
+		return nil
+	}
+	if len(r.Issues) == 0 {
+		return fmt.Errorf("fold doctor reported %d issue(s) without details", r.IssueCount)
+	}
+	issue := r.Issues[0]
+	return fmt.Errorf("fold doctor reported %d issue(s): %s: %s", r.IssueCount, issue.Path, issue.Error)
+}
+
 type loadedManifest struct {
 	Path     string
 	Manifest Manifest

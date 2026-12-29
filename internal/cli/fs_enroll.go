@@ -84,15 +84,24 @@ var discoverEnrollmentSessionStates = vfs.DiscoverSessionStates
 var discoverEnrollmentSessionDeletions = vfs.DiscoverSessionDeletions
 
 var verifyEnrollmentPack = func(ctx context.Context, home, store string) error {
-	return runEnrollmentCommand(ctx, []string{"pack", "doctor", "--new-only", "--reread-bytes", packRereadBytesPerCycle, "--codex-home", home, "--store", store})
+	return runEnrollmentCommand(ctx, []string{"pack", "doctor", "--new-only", "--after-folding", "--reread-bytes", packRereadBytesPerCycle, "--codex-home", home, "--store", store})
 }
 
 // packRereadBytesPerCycle lets a cycle that folded something also reread one
 // pack file that was last checked weeks ago, to notice disk decay.
 const packRereadBytesPerCycle = "268435456"
 
-var verifyEnrollmentFold = func(ctx context.Context, home, store string) error {
-	return enrollmentStorageHealthProbe(ctx, store)
+// The child just verified the pack. A replacement may have been folded even
+// since then. If it needed loose objects, let maintenance pack them first.
+var verifyEnrollmentFold = func(ctx context.Context, store string) (bool, error) {
+	if err := checkEnrollmentInventory(ctx, store); err != nil {
+		return false, err
+	}
+	report, err := pack.CheckAfterFolding(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	return report.VerifiedManifestCount < report.ManifestCount, report.Err()
 }
 
 var runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.StorageGCResult, error) {
@@ -402,8 +411,10 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	if err := hooks.stopIfRequested(); err != nil {
 		return result, err
 	}
+	var needsPacking bool
 	if len(selected) != 0 {
-		if err := verifyEnrollmentFold(ctx, home, store); err != nil {
+		needsPacking, err = verifyEnrollmentFold(ctx, store)
+		if err != nil {
 			return result, fmt.Errorf("verify enrollment after migration: %w", err)
 		}
 		operationDone++
@@ -418,7 +429,7 @@ func applyEnrollmentCycle(ctx context.Context, flags enrollmentFlags, hooks enro
 	if isBackgroundWork(ctx) {
 		maintain = runGatedMaintenance
 	}
-	maintenance, maintenanceErr := maintain(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, func(done, total, managed int) {
+	maintenance, maintenanceErr := maintain(ctx, home, store, result.Apply.Applied, len(migrationErrors) == 0, needsPacking, func(done, total, managed int) {
 		operationDone, operationTotal = baseDone+done, baseDone+total
 		if hooks.onManagedCount != nil {
 			hooks.onManagedCount(managed)
@@ -631,7 +642,8 @@ func enrollmentFailureKind(err error) string {
 	if errors.Is(err, storage.ErrBudgetExceeded) || strings.Contains(message, "temporary-budget") || strings.Contains(message, "physical-budget") || strings.Contains(message, "free-space-reserve") {
 		return "budget"
 	}
-	if strings.Contains(message, "pack doctor reported") || strings.Contains(message, "object is not packed") || strings.Contains(message, "failed stream verification") {
+	if strings.Contains(message, "pack doctor reported") || strings.Contains(message, "fold doctor reported") ||
+		strings.Contains(message, "object is not packed") || strings.Contains(message, "failed stream verification") {
 		return "storage"
 	}
 	return "operation"
@@ -985,17 +997,16 @@ func buildEnrollmentPlan(ctx context.Context, flags enrollmentFlags) (enroll.Pla
 	return plan, store, err
 }
 
-// requireEnrollmentStorageHealth checks everything folding builds on. It reads
-// back only what no earlier step proved; `pack doctor` and `doctor` reread all.
-func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
+// Both checks need the store's metadata, even when a pack has just been built.
+func checkEnrollmentInventory(ctx context.Context, store string) error {
 	if !packPublished(store) {
 		// Nothing is packed yet, so there is no proof to build on.
 		foldReport, err := doctorFoldStore(ctx, store)
 		if err != nil {
 			return err
 		}
-		if foldReport.IssueCount != 0 {
-			return fmt.Errorf("fold doctor reported %d issues", foldReport.IssueCount)
+		if err := foldReport.Err(); err != nil {
+			return err
 		}
 	}
 	inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)})
@@ -1003,9 +1014,15 @@ func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
 		return err
 	}
 	if inventory.IssueCount != 0 {
-		return fmt.Errorf("fold doctor reported %d issues", inventory.IssueCount)
+		return fmt.Errorf("fold doctor reported %d issue(s): %s", inventory.IssueCount, inventory.Issues[0])
 	}
-	if _, err := storage.LoadLimits(store); err != nil {
+	_, err = storage.LoadLimits(store)
+	return err
+}
+
+// Before a batch or a deletion, the pack alone must still suffice.
+func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
+	if err := checkEnrollmentInventory(ctx, store); err != nil {
 		return err
 	}
 	packReport, err := pack.ProveCurrent(ctx, store)
@@ -1024,7 +1041,7 @@ func requireEnrollmentStorageHealth(ctx context.Context, store string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
+	return packReport.Err()
 }
 
 func automaticEnrollmentAllowed(capability fsctl.Capability) bool {
@@ -1045,10 +1062,10 @@ func enrollmentObservationPath(store string) string {
 // something to start doing while part of the cycle is failing. Those sessions
 // defer to the next clean cycle.
 func runEnrollmentMaintenance(ctx context.Context, home string, store string, newlyApplied int, retireNative bool) (FSEnrollmentMaintenanceResult, error) {
-	return runEnrollmentMaintenanceWithProgress(ctx, home, store, newlyApplied, retireNative, nil)
+	return runEnrollmentMaintenanceWithProgress(ctx, home, store, newlyApplied, retireNative, false, nil)
 }
 
-func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, store string, newlyApplied int, retireNative bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
+func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, store string, newlyApplied int, retireNative, needsPacking bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
 	// The inventories before and after are taken only to report how much the
 	// pass reclaimed. They decide nothing, so they share what other scans read
 	// from unchanged manifests.
@@ -1074,9 +1091,12 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		return result, fmt.Errorf("discover managed session deletions: %w", err)
 	}
 	states, _ = filterDeletedSessionMetadata(states, nil, deletedSessionIDs(deletions))
-	packPending, err := enrollmentHasManifestsNewerThanPack(store)
-	if err != nil {
-		return result, fmt.Errorf("inspect pending enrollment pack: %w", err)
+	packPending := needsPacking
+	if !packPending {
+		packPending, err = enrollmentHasManifestsNewerThanPack(store)
+		if err != nil {
+			return result, fmt.Errorf("inspect pending enrollment pack: %w", err)
+		}
 	}
 	var maintenanceErrors []error
 	packUnverified := false
@@ -1173,22 +1193,21 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 			args = append(args, "--workers", "1", "--paced")
 		}
 		retireErr := runEnrollmentCommand(ctx, args)
-		if retireErr != nil {
-			// Timestamps are only a quick trigger. If an older/restored manifest
-			// escaped that trigger, the pack-only proof is authoritative: rebuild
-			// it once, verify it, and only then retry retirement.
-			if !packPending && strings.Contains(retireErr.Error(), "pack doctor reported") {
-				total++
+		// A restored manifest may predate CURRENT. Another replacement may
+		// even arrive after the catch-up build. Allow one retry of the full
+		// pack-only proof, always after a new verified build.
+		if retireErr != nil && strings.Contains(retireErr.Error(), "pack doctor reported") &&
+			(!packPending || strings.Contains(retireErr.Error(), pack.ErrObjectNotPacked.Error())) {
+			total++
+			report()
+			if resumeErr := resumeEnrollmentPack(ctx, home, store); resumeErr != nil {
+				packUnverified = true
+				maintenanceErrors = append(maintenanceErrors, resumeErr)
+			} else {
+				done++
 				report()
-				if resumeErr := resumeEnrollmentPack(ctx, home, store); resumeErr != nil {
-					packUnverified = true
-					maintenanceErrors = append(maintenanceErrors, resumeErr)
-				} else {
-					done++
-					report()
-					result.PackRecovered = true
-					retireErr = runEnrollmentCommand(ctx, args)
-				}
+				result.PackRecovered = true
+				retireErr = runEnrollmentCommand(ctx, args)
 			}
 		}
 		if retireErr != nil {
