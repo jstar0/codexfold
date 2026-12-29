@@ -1,0 +1,68 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jstar0/codexfold/internal/storage"
+	"github.com/jstar0/codexfold/internal/vfs"
+)
+
+// Disposable hosted-runner probe. Hold a real managed reader lease only
+// while the first one or two retire-loose children inspect the store.
+func init() {
+	n, _ := strconv.Atoi(os.Getenv("HELD_READERS"))
+	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || n < 1 || n > 2 {
+		return
+	}
+	begin := time.Now()
+	var attempted atomic.Int32
+	child := runEnrollmentCommand
+	runEnrollmentCommand = func(ctx context.Context, args []string) error {
+		if len(args) < 2 || args[0] != "pack" || args[1] != "retire-loose" {
+			return child(ctx, args)
+		}
+		i := int(attempted.Add(1))
+		store := enrollmentStoreArgument(args)
+		states, issues, err := vfs.DiscoverSessionStatesDetailedReadOnly(store)
+		if err != nil || len(states) == 0 || len(issues) > 0 {
+			return fmt.Errorf("probe cannot get managed generation: states=%d issues=%v err=%v", len(states), issues, err)
+		}
+		s := states[0]
+		root := filepath.Join(store, "fs", "sessions", s.SessionID, "leases")
+		fmt.Fprintf(os.Stderr, "RECLAIM i=%d managed=%d with_reader=%t t=%.2f\n", i, len(states), i <= n, time.Since(begin).Seconds())
+		if i > n {
+			err := child(ctx, args)
+			fmt.Fprintf(os.Stderr, "UNHELD i=%d err=%v t=%.2f\n", i, err, time.Since(begin).Seconds())
+			return err
+		}
+		if err := os.Mkdir(root, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		lease, err := storage.AcquireReadLease(filepath.Join(root, fmt.Sprintf("generation-%020d", s.Generation)))
+		if err != nil {
+			return err
+		}
+		err = child(ctx, args)
+		closed := lease.Close()
+		if closed != nil || !isManagedSessionBusy(err) || !strings.Contains(err.Error(), "active reader") {
+			return fmt.Errorf("did not see reader guard: err=%v close=%v", err, closed)
+		}
+		fmt.Fprintf(os.Stderr, "HELD i=%d active reader confirmed, lease released t=%.2f: %v\n", i, time.Since(begin).Seconds(), err)
+		return err
+	}
+	cycle := runServiceEnrollmentCycle
+	runServiceEnrollmentCycle = func(ctx context.Context, flags enrollmentFlags, hooks enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+		r, err := cycle(ctx, flags, hooks)
+		fmt.Fprintf(os.Stderr, "FOLD applied=%d retired=%d deferred_native=%d deferred_maintenance=%t waiting=%d err=%v t=%.2f\n",
+			r.Apply.Applied, r.Maintenance.NativeRetired, r.Maintenance.NativeDeferred, r.Maintenance.ReclaimDeferred, enrollmentRemainingWaiting(r), err, time.Since(begin).Seconds())
+		return r, err
+	}
+}
