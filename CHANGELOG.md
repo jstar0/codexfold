@@ -13,6 +13,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- If the service stopped just after a write and the disk is full, the last
+  file can be read while its checkpoint waits for space. It stays read-only
+  until the service can record the change. Uncertain files stay untouched.
+- Folding a replaced file just after a pack was built no longer stops cleanup
+  or shows a verification warning when the whole file still reads back correctly.
+  The pack alone must still give back every byte before a copy is removed.
 - A file folded just as a pack was replaced could become unreadable after
   a restart. The old pack still held bytes the new one had dropped. Folding
   now keeps those bytes separately until the next pack includes them.
@@ -39,6 +45,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On macOS, CodexFold starts again at once after it was killed while it looked into
   its own mount. Before, it could not end until macOS gave up waiting for it, and
   programs that used sessions waited too or got errors.
+- On macOS, CodexFold notices at once that the service was started again or updated.
+  Before, macOS could keep showing it the identity of the old one for minutes.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
@@ -960,3 +968,5 @@ pre-1.0, so a minor version may contain compatibility changes.
 [0.2.1]: https://github.com/jstar0/codexfold/releases/tag/v0.2.1
 [0.2.0]: https://github.com/jstar0/codexfold/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jstar0/codexfold/releases/tag/v0.1.0
+
+

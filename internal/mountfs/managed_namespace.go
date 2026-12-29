@@ -900,6 +900,11 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 		return syscall.EBUSY
 	}
 	displaced := f.paths[newPath]
+	if session := f.sessions[displaced]; session != nil {
+		if err := session.DeferredRecovery(); err != nil {
+			return errnoFor(err)
+		}
+	}
 	n := f.cloneManagedNamespaceLocked()
 	n.Move = &nativeRenameIntent{Source: oldPath, Target: newPath, ObjectID: fileObjectIdentity(info), Displaced: displaced}
 	if n.Move.ObjectID == "" {

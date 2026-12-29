@@ -1353,6 +1353,9 @@ func newFSServeCommand() *cobra.Command {
 						}
 						stepStarted = time.Now()
 						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, written, stateOpen, &upsertProfile); err != nil {
+							if errors.Is(err, vfs.ErrSessionRecoveryDeferred) {
+								pendingRecovery[state.SessionID] = true
+							}
 							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 							continue
 						}
@@ -1369,6 +1372,11 @@ func newFSServeCommand() *cobra.Command {
 						continue
 					}
 					if err := filesystem.UpsertSessionOwned(state.SessionID, managed, resolver); err != nil {
+						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+						continue
+					}
+					if err := managed.DeferredRecovery(); err != nil {
+						pendingRecovery[state.SessionID] = true
 						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 						continue
 					}
@@ -3479,7 +3487,10 @@ func openManagedSessionWith(ctx context.Context, store string, state vfs.Session
 	if namespace {
 		reader, closer = managedObjectReader(store, state.SessionID, resolver)
 	}
-	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader, NativeSnapshot: state.NativeSnapshot})
+	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{
+		Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader,
+		NativeSnapshot: state.NativeSnapshot, ReadOnFullDisk: namespace,
+	})
 	if err != nil {
 		_ = closer.Close()
 		return nil, nil, err
@@ -3584,6 +3595,11 @@ func upsertCanonicalManagedState(
 	if profile != nil {
 		profile.Attach += time.Since(started)
 	}
+	// The file is readable. Leave the reload pending and withhold the
+	// acknowledgement until the checkpoint can be written.
+	if err := managed.DeferredRecovery(); err != nil {
+		return err
+	}
 	recovered := managed.State()
 	if recovered.SessionID != state.SessionID || recovered.Generation == 0 {
 		return errors.New("opened managed session returned an invalid recovered state")
@@ -3624,17 +3640,14 @@ func requireStorageHealth(ctx context.Context, store string) error {
 	if err != nil {
 		return err
 	}
-	if packReport.IssueCount != 0 {
-		return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
+	if err := packReport.Err(); err != nil {
+		return err
 	}
 	foldReport, err := doctorFoldStoreAfter(ctx, store, packReport)
 	if err != nil {
 		return err
 	}
-	if foldReport.IssueCount != 0 {
-		return fmt.Errorf("fold doctor reported %d issues", foldReport.IssueCount)
-	}
-	return nil
+	return foldReport.Err()
 }
 
 func assessStoreMutation(ctx context.Context, store string, projection storage.Projection) (storage.Assessment, error) {
@@ -3902,20 +3915,14 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 			if err != nil {
 				return err
 			}
-			if packReport.IssueCount != 0 {
-				return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
-			}
-			return nil
+			return packReport.Err()
 		}},
 		{Component: fsctl.ComponentManifest, Run: func(ctx context.Context) error {
 			report, err := doctorFoldStoreAfter(ctx, store, packReport)
 			if err != nil {
 				return err
 			}
-			if report.IssueCount != 0 {
-				return fmt.Errorf("fold doctor reported %d issues", report.IssueCount)
-			}
-			return nil
+			return report.Err()
 		}},
 		{Component: fsctl.ComponentStorage, Run: func(ctx context.Context) error {
 			var err error

@@ -48,7 +48,7 @@ func Read(mountPoint string) ([]byte, error) {
 			return mount.Identity()
 		}
 	}
-	return os.ReadFile(filepath.Join(mountPoint, Path))
+	return readFresh(filepath.Join(mountPoint, Path))
 }
 
 // Lookup returns what describes the paths below directory. directory may be in
