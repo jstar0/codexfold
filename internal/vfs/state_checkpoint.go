@@ -173,8 +173,13 @@ func publishSessionStateAtLocked(path string, temporaryPath string, state Sessio
 	if err := writeStateCatalog(metadataDirectory, catalog); err != nil {
 		return err
 	}
+	if benchAfterCatalog != nil {
+		benchAfterCatalog(path, state)
+	}
 	return commitPublishedSessionState(path, temporaryPath, state)
 }
+
+var benchAfterCatalog func(string, SessionState)
 
 func commitPublishedSessionState(path string, temporaryPath string, state SessionState) error {
 	if temporaryPath != "" {
