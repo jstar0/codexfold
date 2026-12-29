@@ -37,6 +37,9 @@ func (r DoctorResult) Err() error {
 	if r.IssueCount == 0 {
 		return nil
 	}
+	if len(r.Issues) == 0 {
+		return fmt.Errorf("pack doctor reported %d issue(s) without details", r.IssueCount)
+	}
 	issue := r.Issues[0]
 	if issue.ObjectSHA256 != "" {
 		return fmt.Errorf("pack doctor reported %d issue(s): object %s: %s", r.IssueCount, issue.ObjectSHA256, issue.Message)

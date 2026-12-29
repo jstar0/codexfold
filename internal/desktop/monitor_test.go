@@ -92,7 +92,9 @@ func TestVerificationWarningClearsWhenTheFileIsReadable(t *testing.T) {
 			progress.LastError, progress.ErrorKind = "retry", "storage"
 			want = language.text("autoFoldStorageNeedsReview")
 		}
-		b.write("enrollment/status.json", progress)
+		if err := enroll.SaveProgress(enroll.ProgressPath(b.monitor.store), progress); err != nil {
+			t.Fatal(err)
+		}
 		state := b.pass(time.Second, nil)
 		if got := language.foldProblem(state); state.Progress == nil || got != want || needsReview(state.Progress) != broken {
 			t.Fatalf("broken=%t: problem=%q, progress=%+v", broken, got, state.Progress)
