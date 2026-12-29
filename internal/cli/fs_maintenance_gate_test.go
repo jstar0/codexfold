@@ -74,7 +74,7 @@ func (g *gatedMaintenance) age() {
 func (g *gatedMaintenance) run(wantPass bool) error {
 	g.t.Helper()
 	before := g.passes
-	_, err := runGatedMaintenance(context.Background(), g.home, g.store, 0, true, func(_, _, managed int) { g.managed = managed })
+	_, err := runGatedMaintenance(context.Background(), g.home, g.store, 0, true, false, func(_, _, managed int) { g.managed = managed })
 	if ran := g.passes != before; ran != wantPass {
 		g.t.Fatalf("a full pass ran: %t, want %t (error %v)", ran, wantPass, err)
 	}
