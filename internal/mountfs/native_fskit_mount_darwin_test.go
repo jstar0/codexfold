@@ -324,6 +324,34 @@ func TestNativeFSKitMountedArchiveRoundTripAndMmap(t *testing.T) {
 	assertMountedTestContent(t, active, content)
 }
 
+func TestNativeFSKitMountedLookAgain(t *testing.T) {
+	nativeRoot := os.Getenv(nativeFSKitNativeRootEnv)
+	if nativeRoot == "" {
+		t.Skipf("set %s to make a file behind the mount", nativeFSKitNativeRootEnv)
+	}
+	root := nativeFSKitMountedTestRoot(t)
+	relative, err := filepath.Rel(nativeFSKitMountPoint(t), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, missing := filepath.Join(root, "appears.jsonl"), filepath.Join(root, "missing.jsonl")
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the file is there already: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(nativeRoot, relative, "appears.jsonl"), []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := LookAgain([]string{root, target, missing}); err != nil {
+		t.Fatal(err)
+	}
+	if content, err := os.ReadFile(target); err != nil || string(content) != "content" {
+		t.Fatalf("the file holds %q: %v", content, err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+		t.Fatalf("the folder holds %v: %v", entries, err)
+	}
+}
+
 func TestNativeFSKitMountedOpenUnlink(t *testing.T) {
 	root := nativeFSKitMountedTestRoot(t)
 	target := filepath.Join(root, "open-unlink.jsonl")
