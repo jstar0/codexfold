@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -93,8 +92,9 @@ type manifestRecord struct {
 }
 
 type stateRecord struct {
-	file           os.FileInfo
+	directory      os.FileInfo
 	digest         [sha256.Size]byte
+	stateBytes     int64
 	Version        int    `json:"version"`
 	SessionID      string `json:"session_id"`
 	Generation     uint64 `json:"generation"`
@@ -272,6 +272,10 @@ func (s *scanner) loadStatesAndJournals() error {
 			continue
 		}
 		directory := filepath.Join(root, entry.Name())
+		directoryInfo, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("inspect managed session directory %s: %w", entry.Name(), err)
+		}
 		statePath := filepath.Join(directory, "state.json")
 		stateInfo, err := os.Lstat(statePath)
 		if err != nil {
@@ -280,7 +284,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		if !stateInfo.Mode().IsRegular() {
 			return fmt.Errorf("managed session state %s is not a regular file", entry.Name())
 		}
-		data, opened, err := readInventoryState(statePath)
+		data, err := replacefile.Read(statePath)
 		if err != nil {
 			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
 		}
@@ -288,7 +292,8 @@ func (s *scanner) loadStatesAndJournals() error {
 		if err := json.Unmarshal(data, &state); err != nil {
 			return fmt.Errorf("decode managed session state %s: %w", entry.Name(), err)
 		}
-		state.file, state.digest = opened, sha256.Sum256(data)
+		state.directory = directoryInfo
+		state.digest, state.stateBytes = sha256.Sum256(data), int64(len(data))
 		if (state.Version != 1 && state.Version != 2) || state.SessionID != entry.Name() || state.Generation == 0 || state.ManifestPath == "" || (state.Version == 2 && !validSHA256(state.ManifestSHA256)) || state.BaseBytes < 0 || !validSHA256(state.BaseSHA256) || state.DeltaPath == "" {
 			return fmt.Errorf("invalid managed session state %s", statePath)
 		}
@@ -314,22 +319,6 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 	}
 	return nil
-}
-
-// On Windows, Stat on the open file records its ID even if a later rename
-// makes the old path unusable. Use the same handle that reads the state.
-func readInventoryState(path string) ([]byte, os.FileInfo, error) {
-	file, err := replacefile.Open(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	data, err := io.ReadAll(file)
-	return data, info, err
 }
 
 // WholeLines is data without a last line that has no end. In a journal that is a
@@ -418,13 +407,14 @@ func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
 			continue
 		}
 		dir := filepath.Join(retired, entry.Name())
-		if requirePlainGCDirectory(root, dir) != nil {
+		moved, err := root.Lstat(dir)
+		if err != nil || !moved.IsDir() || moved.Mode()&os.ModeSymlink != 0 || !os.SameFile(state.directory, moved) {
 			continue
 		}
 		record := filepath.Join(dir, "state.json")
 		info, err := root.Lstat(record)
-		if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, state.file) || info.Size() != state.file.Size() {
-			continue
+		if err != nil || !info.Mode().IsRegular() || info.Size() != state.stateBytes {
+			return false
 		}
 		data, err := root.ReadFile(record)
 		if err != nil || sha256.Sum256(data) != state.digest {
