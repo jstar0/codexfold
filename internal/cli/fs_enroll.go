@@ -541,6 +541,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 			}
 		}()
 		cycleStarted := time.Now()
+		fmt.Fprintln(os.Stderr, "COST begin")
 		// Folding Codex .zst files adds manifests; one appearing between this
 		// cycle's pack build and its loose retirement fails the pack-only proof.
 		storeMaintenanceMu.Lock()
@@ -598,6 +599,7 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 				pause = min(pause, max(enrollmentBacklogMinPause, time.Since(cycleStarted)))
 			}
 			nextApply = time.Now().Add(pause)
+			fmt.Fprintf(os.Stderr, "COST cycle ms=%d applied=%d retired=%d deferred=%t waiting=%d backlog=%t pause_ms=%d err=%v\n", time.Since(cycleStarted).Milliseconds(), result.Apply.Applied, result.Maintenance.NativeRetired, result.Maintenance.ReclaimDeferred, progress.WaitingCount, enrollmentHasBacklog(result), pause.Milliseconds(), err)
 			progress.Phase = enroll.PhaseIdle
 			if err == nil && result.Maintenance.ReclaimDeferred {
 				progress.Phase = enroll.PhaseWaitingReclaim
@@ -1049,10 +1051,18 @@ func runEnrollmentMaintenance(ctx context.Context, home string, store string, ne
 }
 
 func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, store string, newlyApplied int, retireNative bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
+	started := time.Now()
+	step := started
+	mark := func(name string) {
+		fmt.Fprintf(os.Stderr, "COST %s ms=%d\n", name, time.Since(step).Milliseconds())
+		step = time.Now()
+	}
+	defer func() { fmt.Fprintf(os.Stderr, "COST maintenance ms=%d\n", time.Since(started).Milliseconds()) }()
 	// The inventories before and after are taken only to report how much the
 	// pass reclaimed. They decide nothing, so they share what other scans read
 	// from unchanged manifests.
 	beforeInventory, beforeInventoryErr := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)})
+	mark("before_inventory")
 	batch := &nativeRetirementBatch{}
 	defer batch.Close()
 	ctx = context.WithValue(ctx, nativeRetirementBatchKey{}, batch)
@@ -1074,6 +1084,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		return result, fmt.Errorf("discover managed session deletions: %w", err)
 	}
 	states, _ = filterDeletedSessionMetadata(states, nil, deletedSessionIDs(deletions))
+	mark("states")
 	packPending, err := enrollmentHasManifestsNewerThanPack(store)
 	if err != nil {
 		return result, fmt.Errorf("inspect pending enrollment pack: %w", err)
@@ -1137,6 +1148,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		}
 		candidates = append(candidates, state)
 	}
+	mark("prepare")
 	runNativeRetirementGroup(ctx, candidates, func(state vfs.SessionState) error {
 		return runEnrollmentCommand(ctx, []string{"fs", "retire-native", state.SessionID, "--codex-home", home, "--store", store, "--apply"})
 	}, func(state vfs.SessionState, err error) {
@@ -1149,6 +1161,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		result.NativeDeferred++
 		result.DeferredSessionIDs = append(result.DeferredSessionIDs, state.SessionID)
 		if strings.Contains(err.Error(), "active writer") || errors.Is(err, storage.ErrManagedSessionBusy) {
+			fmt.Fprintln(os.Stderr, "BUSY native", err)
 			result.ReclaimDeferred = true
 		} else {
 			maintenanceErrors = append(maintenanceErrors, fmt.Errorf("retire native snapshot for %s: %w", state.SessionID, err))
@@ -1160,6 +1173,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		return result, err
 	}
 	result.NativeProofPasses = batch.verifications
+	mark("native")
 	loosePresent, looseErr := enrollmentHasLooseObjects(store)
 	if looseErr != nil {
 		maintenanceErrors = append(maintenanceErrors, looseErr)
@@ -1196,6 +1210,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 				packUnverified = true
 			}
 			if strings.Contains(retireErr.Error(), storage.ErrManagedSessionBusy.Error()) {
+				fmt.Fprintln(os.Stderr, "BUSY loose", retireErr)
 				result.ReclaimDeferred = true
 			} else {
 				maintenanceErrors = append(maintenanceErrors, fmt.Errorf("retire loose objects: %w", retireErr))
@@ -1210,6 +1225,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		return result, errors.Join(maintenanceErrors...)
 	}
 	// Retry collection on later enabled cycles after a reader has released an
+	mark("loose")
 	// old generation, even when every native snapshot was already retired.
 	if result.LooseRetirementRan || result.NativeRetired > 0 || len(states) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -1218,6 +1234,7 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		gc, err := runEnrollmentStorageGC(ctx, store)
 		result.StorageGC = gc
 		if isManagedSessionBusy(err) {
+			fmt.Fprintln(os.Stderr, "BUSY gc", err)
 			result.ReclaimDeferred = true
 		} else if err != nil {
 			maintenanceErrors = append(maintenanceErrors, fmt.Errorf("collect old storage generations: %w", err))
@@ -1228,10 +1245,12 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 		report()
 	}
 	if beforeInventoryErr == nil {
+		mark("gc")
 		if after, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: storage.SharedManifestCache(store)}); err == nil && beforeInventory.TotalPhysicalBytes > after.TotalPhysicalBytes {
 			result.ActualReclaimedBytes = beforeInventory.TotalPhysicalBytes - after.TotalPhysicalBytes
 		}
 	}
+	mark("after_inventory")
 	return result, errors.Join(maintenanceErrors...)
 }
 
