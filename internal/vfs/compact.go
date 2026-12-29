@@ -74,6 +74,10 @@ func (s *Session) Compact(ctx context.Context, options CompactOptions) (result C
 		s.mu.Unlock()
 	}()
 	s.mu.Lock()
+	if err := s.refuseWhileWrittenBackLocked(); err != nil {
+		s.mu.Unlock()
+		return CompactResult{}, err
+	}
 	if err := s.refreshNativeRetirementLocked(); err != nil {
 		s.mu.Unlock()
 		return CompactResult{}, err

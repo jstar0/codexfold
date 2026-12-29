@@ -33,6 +33,24 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On macOS, CodexFold starts again at once after it was killed while it looked into
   its own mount. Before, it could not end until macOS gave up waiting for it, and
   programs that used sessions waited too or got errors.
+- Old packed data goes away again while many deleted sessions are being cleared.
+  Each cleared session stopped the removal of old data, so with hundreds of them
+  waiting the store kept growing. The two now take turns.
+- Turning CodexFold off no longer gets stuck when the original of a file is
+  dropped at the same moment. The file itself was right, but its session could
+  never be finished, so CodexFold could not be turned off.
+- Sessions that got stuck that way with an earlier version are finished on their own.
+  This happens only if the dropped original is all that changed and the ordinary file,
+  archived or not, still begins with the bytes it was given. Otherwise nothing is
+  touched. The log says so once, and `codexfold fs restore-all` names the session.
+- Deleting many sessions slows the service down much less on Windows. Clearing one
+  is faster, and the notes of all sessions deleted before are read ten times as
+  fast. The service does that several times whenever something changes.
+- Turning CodexFold off takes less time. Several files at once now wait for the
+  service instead of one after another. They are still written one at a time, so
+  each is checked against the free space that is really there.
+- When some files cannot be turned back, for example because the disk is nearly full,
+  `codexfold fs restore-all` lists each one with the reason instead of only how many.
 
 ## [0.6.0-beta.3] - 2026-12-28
 

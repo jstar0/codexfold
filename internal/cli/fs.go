@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -856,6 +858,7 @@ func newFSServeCommand() *cobra.Command {
 			lastReloadError := ""
 			lastDeletionCleanupError := ""
 			lastMissingKnownSignature := ""
+			saidRefused := map[string]string{}
 			var managedReportMu sync.Mutex
 			reportManagedReloadSafe := func(err error) {
 				if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -1031,11 +1034,12 @@ func newFSServeCommand() *cobra.Command {
 					mergeManagedSessionRegistryGenerations(expectedManaged, registry)
 					registryMissing = false
 				}
-				clearingShare := time.Duration(0)
+				clearing := &deletionClearing{store: store}
 				if serving.Load() {
-					clearingShare = deletionClearingShare
+					clearing.share = deletionClearingShare
 				}
-				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearDeletionsFor(clearingShare))
+				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearing.allows)
+				cleanupErr = errors.Join(cleanupErr, clearing.Close())
 				if err != nil {
 					observation.Fatal = err
 					return observation
@@ -1043,10 +1047,11 @@ func newFSServeCommand() *cobra.Command {
 				observation.CleanupError = cleanupErr
 				// A deletion waiting for a reader is retried on the next pass.
 				observation.Pending = deletionReplay.Unfinished != 0
-				if deletionReplay.Postponed != 0 && clearingShare != 0 {
-					select {
-					case recoveryRequested <- struct{}{}:
-					default:
+				if deletionReplay.Postponed != 0 && clearing.share != 0 {
+					if clearing.refused {
+						time.AfterFunc(deletionClearingRetry, startClearing)
+					} else {
+						startClearing()
 					}
 				}
 				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
@@ -1067,6 +1072,7 @@ func newFSServeCommand() *cobra.Command {
 					states, issues = filterDeletedSessionMetadata(states, issues, deleted)
 				}
 				profileStep("registry-deletion-and-rediscovery")
+				var refused map[string]string
 				if canonicalNamespace {
 					retirementResult, retirementErr := recoverCanonicalRetirementsWithOwnerHandoff(
 						ctx, home, store, mount, nativeRoot,
@@ -1077,6 +1083,8 @@ func newFSServeCommand() *cobra.Command {
 					if retirementErr != nil {
 						observation.Fatal = errors.Join(observation.Fatal, retirementErr)
 					}
+					refused = retirementResult.Refused
+					reportRefusedRetirements(command.ErrOrStderr(), refused, saidRefused)
 					if retirementResult.Deferred != 0 {
 						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf(
 							"%d canonical retirement recovery operation(s) are waiting for active leases or locks",
@@ -1255,6 +1263,10 @@ func newFSServeCommand() *cobra.Command {
 				// not keep the others from being served.
 				var notLoaded []error
 				for index, state := range states {
+					if _, stays := refused[state.SessionID]; stays {
+						// Its file is an ordinary one, and this round changes nothing.
+						continue
+					}
 					if canonicalNamespace {
 						stateOpen := openState
 						var written mountAcknowledgement
@@ -1789,14 +1801,53 @@ func reconcileManagedSessionDeletionSetRemembering(
 // session that is not loaded yet waits for the pass.
 const deletionClearingShare = 500 * time.Millisecond
 
-// clearDeletionsFor allows replays until the time is used up, and at least
-// until one session is cleared: one that cannot be cleared must not keep the
-// others waiting. Without a share it allows none.
-func clearDeletionsFor(share time.Duration) func(purged int) bool {
-	started := time.Now()
-	return func(purged int) bool {
-		return share > 0 && (purged == 0 || time.Since(started) < share)
+// deletionClearingRetry is when a pass that found old pack generations being
+// removed is followed by the next one.
+const deletionClearingRetry = time.Second
+
+// deletionClearing allows replays until the share of time is used up, and at
+// least until one session is cleared: one that cannot be cleared must not keep
+// the others waiting. Without a share it allows none.
+//
+// It also allows none while old pack generations are being removed. That needs
+// a proof over every manifest, and each session cleared meanwhile takes one
+// away and voids it, so with many sessions to clear no old generation would
+// ever go.
+//
+// When the lock cannot be made, clearing goes on without it. A voided proof only
+// keeps an old generation for longer, and on a full disk clearing makes room.
+type deletionClearing struct {
+	store   string
+	share   time.Duration
+	started time.Time
+	lock    *storage.OperationLock
+	refused bool
+	err     error
+}
+
+// acquireClearingLock is replaced in tests.
+var acquireClearingLock = storage.AcquireOperationLock
+
+func (c *deletionClearing) allows(purged int) bool {
+	if c.share <= 0 || c.refused {
+		return false
 	}
+	if c.started.IsZero() {
+		lock, err := acquireClearingLock(c.store, generationRemovalLock)
+		if errors.Is(err, storage.ErrOperationLockHeld) {
+			c.refused = true
+			return false
+		}
+		if err != nil {
+			c.err = fmt.Errorf("clear deleted sessions without a lock: %w", err)
+		}
+		c.lock, c.started = lock, time.Now()
+	}
+	return purged == 0 || time.Since(c.started) < c.share
+}
+
+func (c *deletionClearing) Close() error {
+	return errors.Join(c.err, c.lock.Close())
 }
 
 type managedDeletionReplay struct {
@@ -1864,6 +1915,17 @@ func reportMissingKnownSessions(writer io.Writer, known map[string]uint64, seen 
 		_, _ = fmt.Fprintf(writer, "managed sessions retained without current metadata sessions=%s\n", signature)
 	}
 	*previous = signature
+}
+
+// reportRefusedRetirements says once why a session stays, not in every round.
+func reportRefusedRetirements(writer io.Writer, refused, said map[string]string) {
+	for _, id := range slices.Sorted(maps.Keys(refused)) {
+		if said[id] != refused[id] {
+			_, _ = fmt.Fprintf(writer, "session %s was turned back into a file, but its record stays in the store: %s\n", id, refused[id])
+		}
+	}
+	clear(said)
+	maps.Copy(said, refused)
 }
 
 func reportManagedReload(writer io.Writer, err error, previous *string) {
@@ -2455,6 +2517,21 @@ func rollbackCanonicalMigration(sourcePath string, retainedPath string, cause er
 	return cause
 }
 
+// waitToWriteBack waits until no other file is being written back. Each one is
+// checked against the free space of the disk, which holds only as long as no
+// other file takes that space at the same time.
+func waitToWriteBack(ctx context.Context, store string) (*storage.OperationLock, error) {
+	for {
+		turn, err := storage.AcquireOperationLockWithin(store, "write-back", time.Second)
+		if !errors.Is(err, storage.ErrOperationLockHeld) {
+			return turn, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+}
+
 func newFSRollbackCommand() *cobra.Command {
 	var codexHome string
 	var storeDir string
@@ -2474,6 +2551,15 @@ func newFSRollbackCommand() *cobra.Command {
 				return err
 			}
 			store := resolveFoldStore(home, storeDir)
+			var turn *storage.OperationLock
+			if apply {
+				// Before anything of the session is read or held: others may be
+				// written first, and Codex can go on with this one until then.
+				if turn, err = waitToWriteBack(command.Context(), store); err != nil {
+					return err
+				}
+				defer func() { _ = turn.Close() }()
+			}
 			state, err := managedState(store, args[0])
 			if err != nil {
 				return err
@@ -2604,6 +2690,10 @@ func newFSRollbackCommand() *cobra.Command {
 				}
 				target, err := managed.MaterializeCurrent(command.Context(), filepath.Clean(targetPath), true)
 				if err != nil {
+					return err
+				}
+				// The file takes its space now, so the next one can be checked.
+				if err := turn.Close(); err != nil {
 					return err
 				}
 				if canonicalNamespace {
@@ -4097,31 +4187,29 @@ func waitForCanonicalRetirementCompletion(ctx context.Context, store string, ses
 		timeout = 15 * time.Second
 	}
 	deadline := time.Now().Add(timeout)
+	activePath := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID)
 	for {
-		pending, err := discoverPendingCanonicalRetirements(store)
-		if err != nil {
-			return "", err
-		}
-		stillPending := false
-		for _, transaction := range pending {
-			if transaction.SessionID == sessionID {
-				stillPending = true
-				break
-			}
-		}
-		activePath := filepath.Join(filepath.Clean(store), "fs", "sessions", sessionID)
 		_, activeErr := os.Lstat(activePath)
-		if !stillPending && errors.Is(activeErr, os.ErrNotExist) {
-			retired, globErr := filepath.Glob(filepath.Join(filepath.Clean(store), "fs", "retired", sessionID+"-*"))
-			if globErr != nil {
-				return "", globErr
-			}
-			if len(retired) != 0 {
-				sort.Strings(retired)
-				return retired[len(retired)-1], nil
-			}
-		} else if activeErr != nil && !errors.Is(activeErr, os.ErrNotExist) {
+		if activeErr != nil && !errors.Is(activeErr, os.ErrNotExist) {
 			return "", activeErr
+		}
+		// Looking for what is unfinished reads the folders of all sessions, so
+		// it waits until the service has moved this one.
+		if activeErr != nil {
+			pending, err := discoverPendingCanonicalRetirements(store)
+			if err != nil {
+				return "", err
+			}
+			if !slices.ContainsFunc(pending, func(transaction pendingCanonicalRetirement) bool { return transaction.SessionID == sessionID }) {
+				retired, globErr := filepath.Glob(filepath.Join(filepath.Clean(store), "fs", "retired", sessionID+"-*"))
+				if globErr != nil {
+					return "", globErr
+				}
+				if len(retired) != 0 {
+					sort.Strings(retired)
+					return retired[len(retired)-1], nil
+				}
+			}
 		}
 		if time.Now().After(deadline) {
 			return "", errors.New("timed out waiting for request-last retirement completion")

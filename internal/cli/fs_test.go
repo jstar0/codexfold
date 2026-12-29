@@ -571,7 +571,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 		t.Fatalf("release managed reader: %v", errno)
 	}
 	// A service hides a deleted session at once and clears it once it serves.
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, clearDeletionsFor(0)); cleanupErr != nil || replay != (managedDeletionReplay{Unfinished: 1, Postponed: 1}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, (&deletionClearing{}).allows); cleanupErr != nil || replay != (managedDeletionReplay{Unfinished: 1, Postponed: 1}) {
 		t.Fatalf("postpone a deletion: replay=%+v %v", replay, cleanupErr)
 	}
 	if _, errno := filesystem.Getattr(route); errno != syscall.ENOENT {
@@ -5481,18 +5481,83 @@ func TestServiceClearsNoDeletionBeforeItServes(t *testing.T) {
 }
 
 func TestClearingDeletionsStopsWhenItsTimeIsUsedUp(t *testing.T) {
-	if clearDeletionsFor(0)(0) {
+	store := t.TempDir()
+	begin := func(share time.Duration) *deletionClearing {
+		clearing := &deletionClearing{store: store, share: share}
+		t.Cleanup(func() { _ = clearing.Close() })
+		return clearing
+	}
+	if begin(0).allows(0) {
 		t.Fatal("a pass without a share cleared a deletion")
 	}
-	used := clearDeletionsFor(time.Nanosecond)
-	time.Sleep(time.Millisecond)
-	if !used(0) {
+	used := begin(time.Nanosecond)
+	if !used.allows(0) {
 		t.Fatal("a pass stopped before it cleared a deletion")
 	}
-	if used(1) {
-		t.Fatal("a pass went on after its share")
+	time.Sleep(time.Millisecond)
+	if !used.allows(0) || used.allows(1) {
+		t.Fatal("a pass did not stop after one deletion when its share was used up")
 	}
-	if !clearDeletionsFor(time.Hour)(1) {
+	if err := used.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !begin(time.Hour).allows(1) {
 		t.Fatal("a pass stopped before its share was used up")
+	}
+}
+
+// Each session cleared takes a manifest away and voids the proof that lets an
+// old pack generation go. Both at once would keep every old generation.
+func TestClearingDeletionsAndRemovingOldGenerationsTakeTurns(t *testing.T) {
+	store := t.TempDir()
+	removal, err := storage.AcquireOperationLock(store, generationRemovalLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := &deletionClearing{store: store, share: time.Hour}
+	if refused.allows(0) || !refused.refused {
+		t.Fatal("a deletion was cleared while old generations were being removed")
+	}
+	if err := errors.Join(refused.Close(), removal.Close()); err != nil {
+		t.Fatal(err)
+	}
+	clearing := &deletionClearing{store: store, share: time.Hour}
+	if !clearing.allows(0) {
+		t.Fatal("no deletion was cleared after old generations were removed")
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := collectOldGenerations(t.Context(), store)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("old generations were removed while a deletion was being cleared: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := errors.Join(clearing.Close(), <-done); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// On a full disk the lock file may not be created, and clearing deleted
+// sessions is what makes room there.
+func TestClearingDeletionsGoesOnWhenTheLockCannotBeMade(t *testing.T) {
+	previous := acquireClearingLock
+	t.Cleanup(func() { acquireClearingLock = previous })
+	calls := 0
+	acquireClearingLock = func(string, string) (*storage.OperationLock, error) {
+		calls++
+		return nil, syscall.ENOSPC
+	}
+	clearing := &deletionClearing{store: t.TempDir(), share: time.Hour}
+	if !clearing.allows(0) || !clearing.allows(1) || clearing.refused {
+		t.Fatal("nothing is cleared without the lock")
+	}
+	if calls != 1 {
+		t.Fatalf("the lock was tried %d times in one pass", calls)
+	}
+	if err := clearing.Close(); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("the failure was not reported: %v", err)
 	}
 }

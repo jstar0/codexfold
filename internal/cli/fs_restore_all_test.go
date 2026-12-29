@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -220,6 +221,7 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusals := map[string]int{"busy": 2, "slow": 5, "stuck": 1 << 30}
+	var mu sync.Mutex // Several files are written back at a time.
 	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
 	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
 	restorePatience, restorePause = 100*time.Millisecond, 20*time.Millisecond
@@ -227,6 +229,8 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 		if args[1] != "rollback" {
 			return nil
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		if refusals[args[2]]--; refusals[args[2]] >= 0 {
 			return errors.New("busy")
 		}
@@ -236,21 +240,91 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 	if err == nil || len(result.Failed) != 1 || result.Ready {
 		t.Fatalf("restore = %+v, %v", result, err)
 	}
+	if want := filepath.Join(home, "sessions", "stuck") + ": busy"; !slices.Equal(result.failedFiles, []string{want}) {
+		t.Fatalf("failed files = %q, want %q", result.failedFiles, want)
+	}
 	if slices.Sort(result.Restored); !slices.Equal(result.Restored, []string{"busy", "slow"}) {
 		t.Fatalf("restored = %v", result.Restored)
+	}
+}
+
+// The service answers all files that wait for it in one round, so a round must
+// not go by for each of them.
+func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
+	home := t.TempDir()
+	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
+	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{"one": "/sessions/one", "two": "/sessions/two", "three": "/sessions/three"}
+	if err := filesystem.PublishRouteBackfill(names, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	oldRunner := runEnrollmentCommand
+	t.Cleanup(func() { runEnrollmentCommand = oldRunner })
+	var waiting sync.WaitGroup
+	waiting.Add(len(names))
+	runEnrollmentCommand = func(_ context.Context, args []string) error {
+		if args[1] != "rollback" {
+			return nil
+		}
+		waiting.Done()
+		together := make(chan struct{})
+		go func() { waiting.Wait(); close(together) }()
+		select {
+		case <-together:
+			return filesystem.ForgetManagedName(args[2])
+		case <-time.After(10 * time.Second):
+			return errors.New("the others did not start")
+		}
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
+	if err != nil || len(result.Restored) != len(names) || !result.Ready {
+		t.Fatalf("restore = %+v, %v", result, err)
+	}
+}
+
+// Files take their space one after another: while one is being written, a second
+// one is not checked against space that will be gone.
+func TestOneFileIsWrittenBackAtATime(t *testing.T) {
+	store := t.TempDir()
+	first, err := waitToWriteBack(t.Context(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan error, 1)
+	go func() {
+		turn, err := waitToWriteBack(t.Context(), store)
+		second <- errors.Join(err, turn.Close())
+	}()
+	select {
+	case err := <-second:
+		t.Fatalf("a second file was written at the same time: %v", err)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
 	}
 }
 
 // Many deletions may be waiting, one after another. Turning off goes on as long
 // as they become fewer.
 func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
-	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
-	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
+	oldRunner, oldPause, oldClock := runEnrollmentCommand, restorePause, deletionClock
+	t.Cleanup(func() { runEnrollmentCommand, restorePause, deletionClock = oldRunner, oldPause, oldClock })
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
-	restorePatience, restorePause = 500*time.Millisecond, 10*time.Millisecond
+	restorePause = time.Millisecond
 	home := t.TempDir()
 	store := filepath.Join(home, "fold-store")
-	var names []string
+	var names, waiting []string
 	for i := range 4 {
 		id := fmt.Sprintf("deleted-%d", i)
 		deleted := filepath.Join(store, "fs", "sessions", id)
@@ -258,14 +332,31 @@ func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
 			t.Fatal(err)
 		}
 		names = append(names, fmt.Sprintf(`"%s":{"path":"","origin":"/sessions/%s.jsonl","last":"/sessions/%s.jsonl"}`, id, id, id))
-		time.AfterFunc(time.Duration(i+1)*500*time.Millisecond, func() { _ = os.Remove(deleted) })
+		waiting = append(waiting, deleted)
 	}
 	if err := os.WriteFile(filepath.Join(store, "fs", "namespace.json"), []byte(`{"version":2,"names":{`+strings.Join(names, ",")+`},"complete":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Each look at the clock finds that most of the time is over, and that one
+	// more deletion has ended. All of them take longer than the time for one.
+	now := time.Now()
+	started := now
+	deletionClock = func() time.Time {
+		now = now.Add(restorePatience * 9 / 10)
+		if len(waiting) != 0 {
+			if err := os.Remove(waiting[0]); err != nil {
+				t.Error(err)
+			}
+			waiting = waiting[1:]
+		}
+		return now
+	}
 	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
 	if err != nil || !result.Ready {
 		t.Fatalf("%+v, %v", result, err)
+	}
+	if took := now.Sub(started); took <= 2*restorePatience {
+		t.Fatalf("it took only %s, which proves nothing", took)
 	}
 }
 
@@ -293,6 +384,18 @@ func TestRestoreAllWaitsForADeletionUnderWay(t *testing.T) {
 		result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), filepath.Join(home, "fold-native"), true)
 		if result.Ready != finishes || (err == nil) != finishes {
 			t.Fatalf("finishes %t: %+v, %v", finishes, result, err)
+		}
+	}
+}
+
+func TestPlainReason(t *testing.T) {
+	for reason, want := range map[string]string{
+		"busy": "busy",
+		"fs rollback one --apply: exit status 1: error: the file is open":                                              "the file is open",
+		"fs rollback one: exit status 1: error: storage budget exceeded: fs-rollback rejected by [free-space-reserve]": "there is not enough room on the disk beyond the space that CodexFold always leaves free",
+	} {
+		if got := plainReason(reason); got != want {
+			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)
 		}
 	}
 }
