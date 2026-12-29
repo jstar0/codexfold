@@ -19,7 +19,7 @@ func TestHostedOriginalRestore(t *testing.T) {
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" || os.Getenv("GITHUB_ACTIONS") != "true" || os.Getenv("PROBE") == "" {
 		t.Skip("throwaway hosted runner only")
 	}
-	for _, damage := range []string{"original", "appended", "cutover", "different", "missing"} {
+	for _, damage := range []string{"original", "appended", "cutover", "retry", "different", "short", "missing"} {
 		if !t.Run(damage, func(t *testing.T) { hostedOriginalRestore(t, damage) }) {
 			return
 		}
@@ -142,13 +142,43 @@ func hostedOriginalRestore(t *testing.T, damage string) {
 		must(os.WriteFile(target, want, 0600))
 	case "different":
 		must(os.WriteFile(snapshot, bytes.Repeat([]byte("x"), len(original)), 0600))
+	case "short":
+		must(os.Truncate(snapshot, int64(len(original)-1)))
 	case "missing":
 		must(os.Rename(snapshot, filepath.Join(home, "withheld-original")))
 	}
 	start()
+	if damage == "retry" {
+		// A previous restore stopped after publication but the daemon
+		// never restarted, so it still has the same mounted owner.
+		info, err := os.Stat(mounted)
+		must(err)
+		if info.Size() != int64(len(want)) {
+			t.Fatal("not the expected managed file before retry")
+		}
+		must(os.WriteFile(target, want, 0600))
+	}
 	out, err := cmd("fs", "restore-all", "--apply").CombinedOutput()
 	fmt.Printf("RESTORE %s err=%v\n%s\n", damage, err, out)
-	if damage == "different" || damage == "missing" {
+	if damage == "cutover" {
+		// DemoteIfShadowing must keep a file that appeared before the
+		// first mount separate from the retained state, even if equal.
+		if err == nil || !bytes.Contains(out, []byte("unresolved=1")) || !bytes.Contains(out, []byte("ready_to_deactivate=false")) {
+			t.Fatal("expected an explicit route conflict")
+		}
+		routes, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
+		must(err)
+		if routes.Unresolved[id].Reason != "a native file appeared at the route before it was mounted" {
+			t.Fatalf("unexplained conflict: %+v", routes.Unresolved)
+		}
+		expect(target, want)
+		expect(mounted, want)
+		expect(snapshot, original)
+		expect(state.DeltaPath, want[len(original):])
+		fmt.Println("HOSTED explicit pre-mount conflict preserved both copies and later bytes")
+		return
+	}
+	if damage == "different" || damage == "short" || damage == "missing" {
 		if err == nil || !bytes.Contains(out, []byte("ready_to_deactivate=false")) || bytes.Contains(out, []byte("nothing was lost")) {
 			t.Fatal("invalid original did not stop restoration")
 		}
