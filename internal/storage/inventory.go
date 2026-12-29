@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -272,14 +273,14 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 		directory := filepath.Join(root, entry.Name())
 		statePath := filepath.Join(directory, "state.json")
-		stateInfo, err := Lstat(statePath)
+		stateInfo, err := os.Lstat(statePath)
 		if err != nil {
 			return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
 		}
 		if !stateInfo.Mode().IsRegular() {
 			return fmt.Errorf("managed session state %s is not a regular file", entry.Name())
 		}
-		data, err := replacefile.Read(statePath)
+		data, opened, err := readInventoryState(statePath)
 		if err != nil {
 			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
 		}
@@ -287,7 +288,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		if err := json.Unmarshal(data, &state); err != nil {
 			return fmt.Errorf("decode managed session state %s: %w", entry.Name(), err)
 		}
-		state.file, state.digest = stateInfo, sha256.Sum256(data)
+		state.file, state.digest = opened, sha256.Sum256(data)
 		if (state.Version != 1 && state.Version != 2) || state.SessionID != entry.Name() || state.Generation == 0 || state.ManifestPath == "" || (state.Version == 2 && !validSHA256(state.ManifestSHA256)) || state.BaseBytes < 0 || !validSHA256(state.BaseSHA256) || state.DeltaPath == "" {
 			return fmt.Errorf("invalid managed session state %s", statePath)
 		}
@@ -306,7 +307,6 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 		if state.Native.Path != "" {
 			state.Native.Path = cleanAbsolutePath(state.Native.Path)
-			s.snapshots[state.Native.Path] = struct{}{}
 		}
 		s.managedStates[state.SessionID] = state
 		if err := s.loadJournal(directory); err != nil {
@@ -314,6 +314,22 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 	}
 	return nil
+}
+
+// On Windows, Stat on the open file records its ID even if a later rename
+// makes the old path unusable. Use the same handle that reads the state.
+func readInventoryState(path string) ([]byte, os.FileInfo, error) {
+	file, err := replacefile.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(file)
+	return data, info, err
 }
 
 // WholeLines is data without a last line that has no end. In a journal that is a
@@ -367,9 +383,8 @@ func (s *scanner) loadJournal(directory string) error {
 	return nil
 }
 
-// Rollback moves the whole session directory to fs/retired. Only the
-// inventory may discount a move, never a deletion proof. Match the very
-// state file we read, not a previous retirement of the same session.
+// Rollback moves the whole session directory to fs/retired. For inventory
+// only, check that the exact state we read and its data file moved together.
 func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
 	active := filepath.Join("fs", "sessions", state.SessionID)
 	if filepath.Dir(path) != filepath.Join(s.store, active) {
@@ -389,7 +404,7 @@ func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
 	if _, err := root.Lstat(active); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	entries, err := fs.ReadDir(root.FS(), retired)
+	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(retired))
 	if err != nil {
 		return false
 	}
@@ -407,8 +422,8 @@ func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
 			continue
 		}
 		record := filepath.Join(dir, "state.json")
-		info, err := Lstat(filepath.Join(s.store, record))
-		if err != nil || !sameFile(info, state.file) || !info.Mode().IsRegular() {
+		info, err := root.Lstat(record)
+		if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, state.file) || info.Size() != state.file.Size() {
 			continue
 		}
 		data, err := root.ReadFile(record)
@@ -444,6 +459,9 @@ func (s *scanner) calculateLogicalBytes() error {
 			return fmt.Errorf("stat %s for %s: %w", kind, sessionID, err)
 		}
 		bytes := info.Size()
+		if state.Native.Path != "" {
+			s.snapshots[state.Native.Path] = struct{}{}
+		}
 		if state.BackingPath == "" {
 			var overflow bool
 			bytes, overflow = addInt64(state.BaseBytes, bytes)

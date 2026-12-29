@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -145,7 +146,8 @@ func TestScanConcurrentRetirement(t *testing.T) {
 					backing = writeSizedFile(t, filepath.Join(active, "backing-00000000000000000002.jsonl"), 44)
 					path = backing
 				}
-				state := stateFixture(t, id, manifest, 64, delta, backing, "")
+				original := writeSizedFile(t, filepath.Join(t.TempDir(), "original"), 64)
+				state := stateFixture(t, id, manifest, 64, delta, backing, original)
 				writeJSONFile(t, filepath.Join(active, "state.json"), state)
 				options := Options{StoreDir: store}
 				s, ok, err := prepareScanner(t.Context(), options)
@@ -210,9 +212,15 @@ func TestScanConcurrentRetirement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if err := s.walkStore(); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.addExternalReferences(); err != nil {
+					t.Fatal(err)
+				}
 				fresh, err := Scan(t.Context(), options)
-				if err != nil || s.result.LogicalSessionBytes != fresh.LogicalSessionBytes {
-					t.Fatalf("logical bytes %d, fresh %d, err %v", s.result.LogicalSessionBytes, fresh.LogicalSessionBytes, err)
+				if err != nil || !reflect.DeepEqual(s.result, fresh) {
+					t.Fatalf("inventory after move %+v, fresh %+v, err %v", s.result, fresh, err)
 				}
 			})
 		}
