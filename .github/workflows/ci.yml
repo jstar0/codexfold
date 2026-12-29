@@ -1,4 +1,4 @@
-name: macOS unlink with the service down
+name: macOS file number across a fold
 on:
   workflow_dispatch:
 
@@ -11,10 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - build: before
-            revision: c28d860cc6b35582aaf27c95b86e748972afc76e
-          - build: proposed
-            revision: eb1852ba05bd596c908f44442f3f6b69111b2e4d
+          - build: main
+            revision: 136186d21ed4f79a53d4bfc54ef1ae97357de7d4
+          - build: numbers-kept-only-on-26
+            revision: 266df9243e564b9f31a99b552a3fc760ca1f28e5
+          - build: numbers-kept-on-27
+            revision: 682daeeef55950ef3153c243104936cda862d045
     name: ${{ matrix.build }}
     runs-on: xcode-27
     timeout-minutes: 12
@@ -35,5 +37,5 @@ jobs:
         run: |
           (cd candidate && go build -o ../codexfold ./cmd/codexfold)
           bash scripts/release-tests/macos.sh
-      - name: Unlink live, then while the service is away, then restore and unmount
+      - name: Unlink just after a fold, check again in ordinary folders
         run: python3 -u scripts/release-tests/unlink.py ./codexfold

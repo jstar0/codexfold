@@ -1,12 +1,11 @@
-"""One live deletion and one request known to begin after SIGKILL."""
-from concurrent.futures import ThreadPoolExecutor
+"""Record a single unlink through deactivation. The service is never killed."""
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
-from time import monotonic, sleep, time_ns
+from time import monotonic, time_ns
 
 from pressure import Service, run, read, wait_for
 
@@ -30,7 +29,6 @@ for p, data in files.items():
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 service = Service(binary, home)
-descriptor = service.resource / "descriptor.bin"
 trace = home / "calls.log"
 service.command += ["--operation-trace", trace]
 faults = []
@@ -82,34 +80,19 @@ try:
     service.start()
     event("started", service.process.pid)
     run(binary, "fs", "namespace", "activate", "--apply")
+    event("initial", live.stat().st_ino, "counts", service.counts())
     wait_for("all folded", lambda: service.counts()[:2] == (3, 0))
     note("before")
     inspect("before", set())
-    assert not faults and unlink(live)
-    inspect("live", {live})
+    assert not faults
+    event("folded", live.stat().st_ino)
+    success = unlink(live)
+    if not success:
+        faults.append("refused")
+    absent = {live} if success else set()
+    inspect("live", absent)
     note("live")
-    cut = calls("live", 0)
-    if faults:
-        raise AssertionError(faults)
-    old = descriptor.stat().st_mtime_ns
-    assert victim.read_bytes() == files[victim]
-    event("killing", service.process.pid)
-    service.stop(crash=True)
-    event("dead")
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        request = pool.submit(unlink, victim)
-        sleep(13)
-        event("before restart", "request finished", request.done())
-        note("while down")
-        event("launching")
-        service.start()
-        wait_for("new descriptor", lambda: descriptor.stat().st_mtime_ns != old)
-        event("ready", service.process.pid)
-        success = request.result(timeout=80)
-    absent = {live, victim} if success else {live}
-    inspect("mounted", absent)
-    note("mounted")
-    calls("after restart", cut)
+    calls("live", 0)
     if faults:
         event("DISCREPANCY, no further writes by client", faults)
     event("restored", run(binary, "fs", "restore-all", "--apply", timeout=90)[-400:])
