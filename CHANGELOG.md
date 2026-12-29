@@ -8,6 +8,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On a store made by an older version, a pack may lack part of a folded file.
+  When turning CodexFold off, it can now use the retained original if its size
+  and SHA-256 still match the folded base. It writes back later appends too.
+  If restoration fails, the message no longer promises the file is readable.
 - If the service stopped just after a write and the disk is full, the last
   file can be read while its checkpoint waits for space. It stays read-only
   until the service can record the change. Uncertain files stay untouched.

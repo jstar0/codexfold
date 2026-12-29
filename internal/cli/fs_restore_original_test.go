@@ -18,7 +18,7 @@ import (
 // available to the old reader but absent from the current pack and loose
 // storage. Make that state after a real enrollment and a later append.
 func TestRestoreAllAfterAnObjectWentMissing(t *testing.T) {
-	for _, damage := range []string{"intact", "short", "different", "missing"} {
+	for _, damage := range []string{"intact", "retry", "occupied", "short", "different", "missing"} {
 		t.Run(damage, func(t *testing.T) {
 			original := []byte("one original\x00file with opaque bytes\n")
 			tail := []byte("and a later append\n")
@@ -64,6 +64,12 @@ func TestRestoreAllAfterAnObjectWentMissing(t *testing.T) {
 				t.Fatalf("retained original: %q, %v", got, err)
 			}
 			switch damage {
+			case "retry":
+				// A copy was written before the interruption. The managed
+				// session has since grown and must keep the rest of the tail.
+				err = os.WriteFile(native, want[:len(want)-1], 0600)
+			case "occupied":
+				err = os.WriteFile(native, bytes.Repeat([]byte("x"), len(want)), 0600)
 			case "short":
 				err = os.Truncate(path, int64(len(original)-1))
 			case "different":
@@ -95,7 +101,7 @@ func TestRestoreAllAfterAnObjectWentMissing(t *testing.T) {
 				return nil
 			}
 			var done <-chan error
-			if damage == "intact" {
+			if damage == "intact" || damage == "retry" {
 				mounted := filepath.Join(home, "fold-fs", filepath.FromSlash(route[1:]))
 				if err := os.MkdirAll(filepath.Dir(mounted), 0700); err != nil {
 					t.Fatal(err)
@@ -118,11 +124,18 @@ func TestRestoreAllAfterAnObjectWentMissing(t *testing.T) {
 				return
 			}
 			if err == nil || !strings.Contains(out.String(), "ready_to_deactivate=false") ||
-				strings.Contains(out.String()+err.Error(), "nothing was lost") {
+				!strings.Contains(out.String(), "failed=1") || strings.Contains(out.String()+err.Error(), "nothing was lost") {
 				t.Fatalf("unverified restore: %v, output: %s", err, out)
 			}
-			if _, err := os.Lstat(native); !errors.Is(err, os.ErrNotExist) {
+			if damage == "occupied" {
+				if data, err := os.ReadFile(native); err != nil || !bytes.Equal(data, bytes.Repeat([]byte("x"), len(want))) {
+					t.Fatalf("overwrote another file: %q, %v", data, err)
+				}
+			} else if _, err := os.Lstat(native); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("published an unverified copy: %v", err)
+			}
+			if data, err := os.ReadFile(state.DeltaPath); err != nil || !bytes.Equal(data, tail) {
+				t.Fatalf("lost the append: %q, %v", data, err)
 			}
 			if _, err := managedState(store, id); err != nil {
 				t.Fatalf("lost the managed record: %v", err)

@@ -32,10 +32,7 @@ func (h *ReadHandle) WriteRetainedBase(ctx context.Context, dst io.Writer) (int6
 	if !exists {
 		return 0, os.ErrNotExist
 	}
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	got, err := copyNativeRetirementFile(root, name, snapshot.Path, dst, h.baseBytes)
+	got, err := copyNativeRetirementFile(ctx, root, name, snapshot, dst)
 	if err != nil {
 		return 0, err
 	}

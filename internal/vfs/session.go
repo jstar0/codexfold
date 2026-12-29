@@ -738,6 +738,10 @@ func (s *Session) materializeCurrent(ctx context.Context, target string, overwri
 			_ = temporary.Close()
 			return NativeFile{}, readErr
 		}
+		if n == 0 {
+			_ = temporary.Close()
+			return NativeFile{}, io.ErrUnexpectedEOF
+		}
 	}
 	if err := temporary.Sync(); err != nil {
 		_ = temporary.Close()

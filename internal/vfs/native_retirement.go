@@ -1,6 +1,7 @@
 package vfs
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -592,12 +593,12 @@ func readStableNativeRetirementDirectory(root *os.Root, relative string) ([]stri
 }
 
 func captureNativeRetirementFile(root *os.Root, relative string, proofPath string) (NativeFile, error) {
-	return copyNativeRetirementFile(root, relative, proofPath, nil, 0)
+	return copyNativeRetirementFile(context.Background(), root, relative, NativeFile{Path: proofPath}, nil)
 }
 
 // When restoring, hash the very bytes sent to the temporary file. Never
 // copy more than the length reserved by the space check.
-func copyNativeRetirementFile(root *os.Root, relative, proofPath string, dst io.Writer, size int64) (NativeFile, error) {
+func copyNativeRetirementFile(ctx context.Context, root *os.Root, relative string, snapshot NativeFile, dst io.Writer) (NativeFile, error) {
 	before, err := root.Lstat(relative)
 	if err != nil {
 		return NativeFile{}, err
@@ -605,7 +606,7 @@ func copyNativeRetirementFile(root *os.Root, relative, proofPath string, dst io.
 	if !before.Mode().IsRegular() {
 		return NativeFile{}, errors.New("native retirement entry is not a regular file")
 	}
-	if dst != nil && before.Size() != size {
+	if dst != nil && before.Size() != snapshot.Bytes {
 		return NativeFile{}, errors.New("retained original has the wrong size")
 	}
 	file, err := root.Open(relative)
@@ -621,13 +622,13 @@ func copyNativeRetirementFile(root *os.Root, relative, proofPath string, dst io.
 		return NativeFile{}, err
 	}
 	hasher := sha256.New()
-	var writer io.Writer = hasher
-	var reader io.Reader = file
-	if dst != nil {
-		writer = io.MultiWriter(dst, hasher)
-		reader = io.LimitReader(file, size)
+	var bytesRead int64
+	var copyErr error
+	if dst == nil {
+		bytesRead, copyErr = io.Copy(hasher, file)
+	} else {
+		bytesRead, copyErr = storage.CopyContext(ctx, io.MultiWriter(dst, hasher), io.LimitReader(file, snapshot.Bytes))
 	}
-	bytesRead, copyErr := io.Copy(writer, reader)
 	openedAfter, statErr := file.Stat()
 	closeErr := file.Close()
 	after, lstatErr := root.Lstat(relative)
@@ -637,7 +638,7 @@ func copyNativeRetirementFile(root *os.Root, relative, proofPath string, dst io.
 	if !sameNativeRetirementFileInfo(before, openedBefore) || !sameNativeRetirementFileInfo(openedBefore, openedAfter) || !sameNativeRetirementFileInfo(openedAfter, after) || bytesRead != after.Size() {
 		return NativeFile{}, errors.New("native retirement entry changed while hashing")
 	}
-	return NativeFile{Path: filepath.Clean(proofPath), Bytes: bytesRead, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
+	return NativeFile{Path: filepath.Clean(snapshot.Path), Bytes: bytesRead, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
 }
 
 func sameNativeRetirementFileInfo(left os.FileInfo, right os.FileInfo) bool {
