@@ -25,7 +25,73 @@ private enum BackendRecoveryTests {
         try testNobodyWaitsForAsLongAsOthersHaveWaited()
         try testChangeOutlastsShorterAttemptsOfOthers()
         try testOpeningOutlastsShorterAttemptsOfOthers()
+        try observeUnansweredRequests()
+        try observeWriteBindingDuringAnotherRecovery()
         print("BackendRecoveryTests: PASS")
+    }
+
+    // The test service reads, then drops the first request without applying it.
+    // The second answer describes a state which existed before either request.
+    private static func observeUnansweredRequests() throws {
+        func observe(_ name: String, _ answers: [Int32?], _ body: (DaemonClient) throws -> Void) throws {
+            let service = try MadeUpService(answers: answers)
+            defer { service.stop() }
+            let client = try DaemonClient(
+                descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+            var code: POSIXErrorCode?
+            do { try body(client) } catch let error as POSIXError { code = error.code }
+            try require(service.changes == answers.count, "unexpected request count for \(name)")
+            let expected = name.hasPrefix("delete") ? nil : POSIXErrorCode(rawValue: answers.last!!)
+            try require(code == expected, "wrong result for \(name): \(String(describing: code))")
+            let answer = code.map { String(describing: $0) } ?? "success"
+            print("OBSERVED \(name), requests=\(service.changes), result=\(answer)")
+        }
+        let replace = { (client: DaemonClient) in
+            try client.setXattr("/a", name: "com.example.test", value: Data([7]), policy: 2)
+        }
+        let add = { (client: DaemonClient) in
+            try client.setXattr("/a", name: "com.example.test", value: Data([7]), policy: 1)
+        }
+        let create = { (client: DaemonClient) in try client.create("/a") }
+        try observe("replace absent attribute", [ENOATTR], replace)
+        try observe("replace absent attribute after disconnect", [nil, ENOATTR], replace)
+        try observe("create existing attribute", [EEXIST], add)
+        try observe("create existing attribute after disconnect", [nil, EEXIST], add)
+        try observe("create existing file", [EEXIST], create)
+        try observe("create existing file after disconnect", [nil, EEXIST], create)
+        try observe("create existing file after rejected generation", [ESTALE, EEXIST], create)
+        try observe("replace absent attribute after rejected generation", [ESTALE, ENOATTR], replace)
+        try observe("mkdir rejected generation", [ESTALE, EEXIST]) { try $0.mkdir("/a", mode: 0o700) }
+        try observe("mkdir after disconnect", [nil, EEXIST]) { try $0.mkdir("/a", mode: 0o700) }
+        try observe("delete absent attribute after disconnect", [nil, ENOATTR]) { client in
+            try client.setXattr("/a", name: "com.example.test", value: Data(), policy: 3)
+        }
+        try observe("replace after disconnect with no room", [nil, ENOSPC], replace)
+    }
+
+    // Use the initial openBinding call made by ensureIO for a write without
+    // a current handle. A concurrent lookup starts a short recovery first.
+    private static func observeWriteBindingDuringAnotherRecovery() throws {
+        let service = try MadeUpService(answers: [0, 0])
+        defer { service.stop() }
+        let client = try DaemonClient(
+            descriptor: WireDescriptor(resourceURL: service.root), resourceURL: service.root, statusWriter: nil)
+        service.refuseGreetings(.max)
+        service.hangUp()
+        let start = AwakeTime.uptime
+        Thread.detachNewThread { _ = try? client.getattr("/a", waiting: 0.5) }
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1.5)
+            service.refuseGreetings(0)
+        }
+        Thread.sleep(forTimeInterval: 0.1)
+        let binding = try client.openBinding("/a", flags: O_RDWR, noLaterThan: client.patience(changeTimeout))
+        binding.connection.close()
+        print("OBSERVED initial write binding after \(AwakeTime.uptime - start) s, requests=\(service.changes), result=success")
+        try require(service.changes == 1, "opening must issue just one request")
+        try client.truncate("/a", size: 0)
+        try require(service.changes == 2, "the next change should succeed once")
+        print("OBSERVED next change after \(AwakeTime.uptime - start) s, requests=\(service.changes), result=success")
     }
 
     private static func testTransportClassification() throws {
