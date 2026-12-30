@@ -1,4 +1,4 @@
-name: Replaced files
+name: Release kill test of the folding fix
 on:
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-latest]
+        os: [windows-2025, ubuntu-26.04]
         code: [after]
     env: { CGO_ENABLED: "0" }
     defaults: { run: { shell: bash } }
@@ -34,4 +34,4 @@ jobs:
           reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
-      - run: CODEXFOLD_TEST_STOPS="$RUNNER_TEMP/stops" PYTHONPATH=scripts/release-tests python3 -u scripts/release-tests/replaced.py ./codexfold.exe
+      - run: CODEXFOLD_TEST_STOPS="$RUNNER_TEMP/stops" PYTHONPATH=scripts/release-tests python3 -u scripts/release-tests/pressure.py ./codexfold.exe
