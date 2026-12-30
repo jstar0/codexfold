@@ -35,13 +35,16 @@ def outcome(job, row, source):
             return "unexpected update"
     elif not previous or not VERSION.fullmatch(previous) or previous == source:
         return "previous version missing or invalid"
-    if job == "ubuntu-22" and (row.get("stored_zst") is not True or row.get("kills") != 1):
-        return "stored .zst check incomplete"
     if job in ("ubuntu-26", "windows"):
         if not row.get("kills") or not row.get("operations") or not row.get("verified"):
             return "incomplete"
         if len(row.get("cpu", [])) < 5 or len(row.get("counts", [])) != 3:
             return "idle data missing"
+        if "retained" not in row or "deferred" not in row:
+            return "warning counts missing"
+    if job == "ubuntu-22":
+        if row.get("stored_zst") is not True or row.get("kills") != 1:
+            return "stored .zst check incomplete"
         if "retained" not in row or "deferred" not in row:
             return "warning counts missing"
     return status
@@ -75,13 +78,14 @@ def report():
               f"| {delay} | {last} | {cpu} | {counts} | {warnings} | {result} |")
         if row.get("returned"):
             notes.append(f"{label} saw {row['returned']} deletions overlap a kill and leave the old bytes.")
+        if job == "ubuntu-22" and result == "success":
+            notes.append(f"{label} verified a stored .zst file through ordinary folding, a kill and removal.")
         if row.get("cpu") and row.get("last_change", 0) > len(row["cpu"]) * 60 - 120:
             notes.append(f"{label} still had changes in the last two minutes.")
     print("\nLast change is the last observed change in the three counts after writes stopped, "
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
     print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
-    print("Ubuntu 22.04 checks a stored .zst file through ordinary folding, a kill and removal. "
-          "The arm64 row checks installation, update and removal.")
+    print("Ubuntu 22.04 and arm64 run installation, update and removal without the separate pressure test.")
     for note in notes:
         print(f"\n- {note}")
     if failed:

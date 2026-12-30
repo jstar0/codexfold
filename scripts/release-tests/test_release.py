@@ -96,6 +96,8 @@ class Checks(unittest.TestCase):
         for extra in ({}, {"kills": 1}, {"stored_zst": True}, {"stored_zst": False, "kills": 1}):
             self.assertNotEqual(report.outcome("ubuntu-22", row | extra, "123"), "success")
         row.update(stored_zst=True, kills=1)
+        self.assertEqual(report.outcome("ubuntu-22", row, "123"), "warning counts missing")
+        row.update(retained=0, deferred=0)
         self.assertEqual(report.outcome("ubuntu-22", row, "123"), "success")
 
     def test_missing_empty_deleted_and_unexpected_files(self):

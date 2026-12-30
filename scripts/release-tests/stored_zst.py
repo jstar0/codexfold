@@ -55,6 +55,7 @@ def check(service, seed, packed, native, files):
 
     # A matching read without a real conversion would miss the regression.
     began = monotonic()
+
     def stored():
         if service.process.poll() is not None:
             raise RuntimeError("service exited before storing the frame")
