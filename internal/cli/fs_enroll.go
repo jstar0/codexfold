@@ -678,6 +678,20 @@ func enrollmentBacklogPause(result FSEnrollmentApplyResult, cleanupOnly bool, el
 	return pause, m.ReclaimDeferred
 }
 
+// storeWasBusy reports whether nothing but held locks kept a cycle from its
+// work. A child process hands over only text, and joined errors are lines of it.
+func storeWasBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	for line := range strings.Lines(err.Error()) {
+		if !strings.Contains(line, storage.ErrOperationLockHeld.Error()) {
+			return false
+		}
+	}
+	return true
+}
+
 func enrollmentFailureKind(err error) string {
 	if err == nil {
 		return ""
