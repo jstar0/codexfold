@@ -23,6 +23,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/dirsync"
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/storage"
@@ -1107,6 +1108,11 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		}
 		if f.replacementFailedRecently(name, before) {
 			continue
+		}
+		if _, stored, err := nativezst.ReadMarker(source); stored {
+			continue // a .zst file whose content is in the store already
+		} else if err != nil {
+			return err
 		}
 		if err := awaitFileClock(ctx, before.ModTime()); err != nil {
 			return err

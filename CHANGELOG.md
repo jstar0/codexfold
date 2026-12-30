@@ -19,6 +19,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- **A session that Codex had compressed could be lost.** Once CodexFold had stored
+  such a `.zst` file, automatic folding could take the emptied original for an
+  ordinary file and fold it again: the session then read back as zeros, and its
+  content was later removed from the store. This affects macOS and Linux with
+  automatic folding on, from 0.4.0-beta.4 to 0.6.0-beta.3. Stored files are now
+  left alone, and the service refuses to fold one even when asked to.
 - While a file changes or cleanup retires an original, the service can see
   a new checkpoint just before the session state catches up. It now reads
   both again after one second and reports a mismatch if they still disagree.

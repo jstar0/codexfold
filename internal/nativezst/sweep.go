@@ -135,7 +135,8 @@ func ScanNative(ctx context.Context, root string) (Scan, error) {
 }
 
 // IsCompressed reports whether the file at path holds zstd data, under any
-// name. It only chooses how the file is stored; one that turns out not to be
+// name, or did until its content went into the store: what is left there reads
+// as zeros. It only chooses how the file is stored; one that turns out not to be
 // reproducible is left as it is.
 func IsCompressed(path string) bool {
 	file, err := openReadNoFollow(path)
@@ -143,7 +144,17 @@ func IsCompressed(path string) bool {
 		return false
 	}
 	defer file.Close()
+	if stored, err := Stored(file); stored || err != nil {
+		return true
+	}
 	return codexzstd.IsFrame(file)
+}
+
+// Stored reports whether the content of file is in the store. The file itself
+// then reads as zeros, so nobody may take what is in it for its content.
+func Stored(file *os.File) (bool, error) {
+	_, stored, err := readMarkerFile(file)
+	return stored, err
 }
 
 func decodedSize(path string, info os.FileInfo) int64 {
