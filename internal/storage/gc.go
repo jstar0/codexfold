@@ -240,19 +240,7 @@ func Collect(ctx context.Context, options GCOptions) (StorageGCResult, error) {
 		return result, nil
 	}
 	builder := &gcBuilder{ctx: ctx, options: options, scanner: metadata, candidates: make(map[string]CandidateKind)}
-	if err := builder.discoverPackGenerations(); err != nil {
-		return StorageGCResult{}, err
-	}
-	if err := builder.discoverManifestGenerations(); err != nil {
-		return StorageGCResult{}, err
-	}
-	if err := builder.discoverSessionGenerations(); err != nil {
-		return StorageGCResult{}, err
-	}
-	if err := builder.discoverRetiredState(); err != nil {
-		return StorageGCResult{}, err
-	}
-	if err := builder.discoverTemporaryFiles(); err != nil {
+	if err := builder.discoverCandidates(); err != nil {
 		return StorageGCResult{}, err
 	}
 	candidates, projected, err := describeCandidates(builder.candidates)
@@ -1021,6 +1009,42 @@ func (b *gcBuilder) lockCandidate(candidate GCCandidate) (func() error, error) {
 	default:
 		return func() error { return nil }, nil
 	}
+}
+
+// A restore can move a session between reading its state and listing its
+// directory. Stop the entire pass in that case. The move can explain a
+// missing directory, never authorize a removal or change revalidation.
+func (b *gcBuilder) discoverCandidates() error {
+	for _, kind := range []CandidateKind{
+		CandidatePackGeneration, CandidateManifestGeneration,
+		CandidateSessionGeneration, CandidateRetiredState, CandidateTemporary,
+	} {
+		err := b.discoverCandidateKind(kind)
+		if err == nil {
+			continue
+		}
+		if kind != CandidateSessionGeneration && kind != CandidateTemporary {
+			return err
+		}
+		var pathErr *os.PathError
+		if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &pathErr) {
+			return err
+		}
+		id := filepath.Base(pathErr.Path)
+		state, known := b.scanner.managedStates[id]
+		if !known || pathErr.Path != filepath.Join(b.scanner.store, "fs", "sessions", id) {
+			return err
+		}
+		active := state.DeltaPath
+		if state.BackingPath != "" {
+			active = state.BackingPath
+		}
+		if b.scanner.retiredDuringScan(state, active) {
+			return fmt.Errorf("%w: session moved while listing cleanup candidates: %w", ErrManagedSessionBusy, err)
+		}
+		return err
+	}
+	return nil
 }
 
 func (b *gcBuilder) discoverCandidateKind(kind CandidateKind) error {

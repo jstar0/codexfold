@@ -372,8 +372,9 @@ func (s *scanner) loadJournal(directory string) error {
 	return nil
 }
 
-// Rollback moves the whole session directory to fs/retired. For inventory
-// only, check that the exact state we read and its data file moved together.
+// Rollback moves the whole session directory to fs/retired. Check that the
+// exact state we read and its data file moved together. This can explain
+// a change in inventory or stop collection, never permit deletion.
 func (s *scanner) retiredDuringScan(state stateRecord, path string) bool {
 	active := filepath.Join("fs", "sessions", state.SessionID)
 	if filepath.Dir(path) != filepath.Join(s.store, active) {

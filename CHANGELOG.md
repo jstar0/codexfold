@@ -81,6 +81,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - A disk space check during restore could report a missing file just after
   its whole session directory had moved. CodexFold now checks for the
   same directory, record and data file at the new location.
+- When cleanup finds that a restore has just moved a session directory,
+  it stops that pass and tries again later. It still reports a missing
+  directory if it cannot verify the move.
 - When some files cannot be turned back, for example because the disk is nearly full,
   `codexfold fs restore-all` lists each one with the reason instead of only how many.
 
