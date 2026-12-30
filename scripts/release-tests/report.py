@@ -31,6 +31,8 @@ def outcome(job, row):
             return "incomplete"
         if len(row.get("cpu", [])) < 5 or len(row.get("counts", [])) != 3:
             return "idle data missing"
+        if "retained" not in row or "deferred" not in row:
+            return "warning counts missing"
     return status
 
 
@@ -39,8 +41,8 @@ def report():
     revision = os.environ["COMMIT"][:12]
     title = f"for {source} at {revision}" if revision else "without a valid source"
     print(f"### Release tests {title}\n")
-    print("| System | Installation | Operations | Kills | Longest restart | Last change | CPU per idle minute | Folded / originals / loose | Result |")
-    print("|---|---|---:|---:|---:|---:|---|---|---|")
+    print("| System | Installation | Operations | Kills | Longest restart | Last change | CPU per idle minute | Folded / originals / loose | Retained / deferred | Result |")
+    print("|---|---|---:|---:|---:|---:|---|---|---:|---|")
     notes = []
     failed = False
     for job, label in PLATFORMS.items():
@@ -53,14 +55,16 @@ def report():
         counts = " / ".join(map(str, row.get("counts", []))) or "—"
         delay = f"{row['restart']} s" if row.get("kills") and "restart" in row else "—"
         last = f"{row['last_change']} s" if "last_change" in row else "—"
+        warnings = f"{row['retained']} / {row['deferred']}" if "retained" in row and "deferred" in row else "—"
         print(f"| {label} | {install} | {row.get('operations', '—')} | {row.get('kills', '—')} "
-              f"| {delay} | {last} | {cpu} | {counts} | {result} |")
+              f"| {delay} | {last} | {cpu} | {counts} | {warnings} | {result} |")
         if row.get("returned"):
             notes.append(f"{label} saw {row['returned']} deletions overlap a kill and leave the old bytes.")
         if row.get("cpu") and row.get("last_change", 0) > len(row["cpu"]) * 60 - 120:
             notes.append(f"{label} still had changes in the last two minutes.")
     print("\nLast change is the last observed change in the three counts after writes stopped, "
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
+    print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
     print("Ubuntu 22.04 and arm64 run the installation test only.")
     for note in notes:
         print(f"\n- {note}")

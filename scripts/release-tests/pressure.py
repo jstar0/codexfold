@@ -74,6 +74,7 @@ class Service:
         self.mount, self.store = home / "fold-fs", home / "fold-store"
         self.ready = threading.Event()
         self.kills = 0
+        self.retained = self.deferred = 0
         self.kill_times = []
         self.history = defaultdict(lambda: deque(maxlen=6))
         self.process = None
@@ -108,6 +109,10 @@ class Service:
     def show_errors(self, process):
         with process.stderr as stream:
             for line in stream:
+                if "managed session retained " in line:
+                    self.retained += 1
+                if "managed session reload deferred" in line:
+                    self.deferred += 1
                 print(line, end="")
 
     def stop(self, crash=False):
@@ -261,9 +266,12 @@ def change(rng, service, path, old, leftovers):
         detail.update(end_ns=perf_counter_ns(), error=repr(error))
         now = recover_read(service, path)
         detail["found"] = describe(now)
-        # A failed write may have written a prefix. Check both sides of it.
+        # A close can fail after fsync returned. In that case the entire
+        # append must be present. Before sync a prefix is possible.
         allowed = now == old or now == new
-        if now is not None and operation == "append":
+        if "fsync_ns" in detail:
+            allowed = now == new
+        elif now is not None and operation == "append":
             allowed |= now.startswith(old) and new.startswith(now)
         if now is not None and operation == "overwrite" and not allowed:
             allowed = any(now == old[:at] + patch[:n] + old[at+n:] for n in range(len(patch)+1))
@@ -394,10 +402,12 @@ def main():
         print("All generated files match after deactivation.")
         result["verified"] = True
     finally:
-        result["kills"] = service.kills
-        Path("measurements.json").write_text(json.dumps(result))
-        if service.process is not None and service.process.poll() is None:
-            service.stop()
+        try:
+            if service.process is not None and service.process.poll() is None:
+                service.stop()
+        finally:
+            result.update(kills=service.kills, retained=service.retained, deferred=service.deferred)
+            Path("measurements.json").write_text(json.dumps(result))
 
 
 if __name__ == "__main__":
