@@ -14,6 +14,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -67,6 +68,38 @@ func namespaceReplacementFixture(t *testing.T) (*mountfs.Filesystem, string, str
 		t.Fatal(errno)
 	}
 	return filesystem, store, native, want
+}
+
+// Something else that works in the store for a moment must not keep a file
+// from being folded for the ten minutes that a failed file waits.
+func TestAReplacementIsFoldedOnceTheStoreIsFree(t *testing.T) {
+	filesystem, store, native, _ := namespaceReplacementFixture(t)
+	source := filepath.Join(native, "sessions", "rollout.jsonl")
+	foldReplacements := func() error {
+		return filesystem.FoldNativeReplacements(t.Context(), func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+			return prepareNamespaceReplacement(ctx, store, source, id)
+		})
+	}
+	lock, err := storage.AcquireOperationLock(store, "objects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = foldReplacements()
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if !errors.Is(err, storage.ErrOperationLockHeld) {
+		t.Fatalf("fold while the store is busy: %v", err)
+	}
+	if _, err := os.Lstat(source); err != nil {
+		t.Fatal(err)
+	}
+	if err := foldReplacements(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the file was not folded: %v", err)
+	}
 }
 
 func TestNamespaceReplacementUsesRetainedSnapshotAndLooseReader(t *testing.T) {
