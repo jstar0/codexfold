@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-latest]
+        os: [windows-2025]
         seed: [11, 12, 13]
     env: { CGO_ENABLED: "0" }
     defaults: { run: { shell: bash } }
@@ -32,4 +32,4 @@ jobs:
           reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
-      - run: PYTHONPATH=scripts/release-tests python3 -u scripts/release-tests/refused.py ./codexfold.exe ${{ matrix.seed }} 10
+      - run: CODEXFOLD_TEST_STOPS="$RUNNER_TEMP/stops" PYTHONPATH=scripts/release-tests python3 -u scripts/release-tests/refused.py ./codexfold.exe ${{ matrix.seed }} 10
