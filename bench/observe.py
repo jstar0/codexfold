@@ -66,7 +66,7 @@ if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
     raise SystemExit("GitHub hosted Windows runners only.")
 size = 21
 mode = os.environ["MODE"]
-assert mode in ("reference", "released", "busy-again")
+assert mode in ("reference", "released", "busy-again", "change-policy")
 binary = Path(sys.argv[1]).resolve(strict=True)
 home = Path(tempfile.mkdtemp(prefix="pace-"))
 os.environ["CODEX_HOME"] = str(home)
@@ -94,11 +94,11 @@ def prepare():
     assert not trace
     compare()
 
-def enable(enabled):
+def enable(enabled, batch=0):
     policy = home / "fold-store/enrollment/policy.json"
     temporary = policy.with_suffix(".tmp")
     temporary.write_text(json.dumps(dict(version=1, enabled=enabled, interval="5m", stable_for="1s",
-                                         archived_only=False, batch_size=0)), encoding="utf-8")
+                                         archived_only=False, batch_size=batch)), encoding="utf-8")
     temporary.replace(policy)
     if not enabled:
         for _ in range(200):
@@ -146,8 +146,18 @@ def observe():
                 assert 297 < delay <= 301, found
                 break
             assert 4 <= delay < 290, found
+            if mode == "change-policy":
+                print("Changing to a user-selected batch before the retry")
+                enable(True, 2)
         elif len(found) == 2:
             assert counts == (10, size-10), found
+            if mode == "change-policy":
+                assert phase == "idle" and 297 < delay <= 301, found
+                time.sleep(found[0][2] + 1)
+                assert service.poll() is None
+                assert not any(x.startswith("RECLAIM i=2") for x in trace), trace
+                print("No second cleanup or new batch at the old retry time")
+                break
             if mode == "busy-again":
                 assert phase == "waiting-reclaim" and 297 < delay <= 301, found
                 break
