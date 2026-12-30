@@ -17,6 +17,8 @@ import threading
 from time import monotonic, perf_counter_ns, sleep, time_ns
 
 WINDOWS = os.name == "nt"
+if WINDOWS:
+    import windows_stop
 
 
 def run(*args, timeout=180):
@@ -79,6 +81,7 @@ class Service:
         self.history = defaultdict(lambda: deque(maxlen=6))
         self.process = None
         self.identity = None
+        self.volume = None
         self.command = [binary, "fs", "serve", "--apply", "--canonical-namespace",
                         "--mount", self.mount, "--native-root", home / "fold-native"]
 
@@ -94,7 +97,10 @@ class Service:
             if self.process.poll() is not None:
                 raise RuntimeError("service exited during startup")
             try:
-                current = (self.mount / ".codexfold-health").read_bytes()
+                with (self.mount / ".codexfold-health").open("rb") as health:
+                    current = health.read()
+                    if WINDOWS:
+                        self.volume = windows_stop.volume_name(health)
             except OSError:
                 return False
             if not current.startswith(b"codexfold-") or current == self.identity:
@@ -121,6 +127,17 @@ class Service:
             return
         if self.process.poll() is not None:
             raise RuntimeError(f"unexpected service exit {self.process.returncode}")
+        if WINDOWS:
+            try:
+                with windows_stop.stopping(self.process, self.volume):
+                    self.signal_and_wait(crash)
+            finally:
+                # A failed stop must not start another wait during cleanup.
+                self.process = None
+        else:
+            self.signal_and_wait(crash)
+
+    def signal_and_wait(self, crash):
         if crash:
             self.kills += 1
             self.kill_times.append(perf_counter_ns())
@@ -411,4 +428,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if WINDOWS and windows_stop.JOURNAL not in os.environ:
+        sys.exit(windows_stop.supervise([sys.executable, "-u", *sys.argv]))
     main()

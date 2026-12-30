@@ -61,6 +61,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ matrix.package }}
         run: python3 scripts/release-tests/files.py "$PACKAGE"
+      - name: Check the Windows service timeout
+        if: runner.os == 'Windows'
+        run: python3 scripts/release-tests/test_windows_stop.py
       - name: Prepare Linux
         if: runner.os == 'Linux'
         run: |
