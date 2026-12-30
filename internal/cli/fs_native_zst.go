@@ -26,7 +26,7 @@ import (
 )
 
 // storeMaintenanceMu serializes the service enrollment cycle with folding of
-// Codex .zst files: a manifest that appears between the cycle's pack build
+// Codex .zst files and of replaced files: a manifest that appears between the cycle's pack build
 // and its loose retirement would fail the pack-only proof.
 var storeMaintenanceMu sync.Mutex
 

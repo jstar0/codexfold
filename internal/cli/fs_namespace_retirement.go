@@ -22,6 +22,7 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		previous, previousCleanup := "", ""
+		foldingWaits := false
 		for second := 0; ; second++ {
 			if second != 0 {
 				select {
@@ -30,20 +31,28 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				case <-ticker.C:
 				}
 			}
-			if second%10 != 0 && !filesystem.DeletionsWaiting() {
+			var err error
+			if second%10 == 0 || filesystem.DeletionsWaiting() {
+				// A cleanup that cannot run yet (a file that changed and is
+				// preserved) must not hold up the rest.
+				if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
+					fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
+					previousCleanup = cleanupErr.Error()
+				}
+				err = filesystem.RetireReplacedFiles(ctx)
+			} else if !foldingWaits {
 				continue
 			}
-			// A cleanup that cannot run yet (a file that changed and is
-			// preserved) must not hold up the rest.
-			if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
-				fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
-				previousCleanup = cleanupErr.Error()
-			}
-			err := filesystem.RetireReplacedFiles(ctx)
+			foldingWaits = false
 			if err == nil && enabled() && !restoreAllInProgress(store) {
-				err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
-					return prepareNamespaceReplacement(ctx, store, source, id)
-				})
+				// The enrollment cycle works in the same store. Take turns with
+				// it, or each stops the other again and again.
+				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {
+					err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+						return prepareNamespaceReplacement(ctx, store, source, id)
+					})
+					storeMaintenanceMu.Unlock()
+				}
 			}
 			if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, storage.ErrManagedSessionBusy) {
 				err = nil

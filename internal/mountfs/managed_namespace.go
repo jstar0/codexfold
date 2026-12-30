@@ -1045,6 +1045,10 @@ func applyNativeRename(n *managedNamespace) {
 // is left alone while the file stays unchanged.
 const failedReplacementRetry = 10 * time.Minute
 
+// replacementPassBudget is how long one pass may go on to another file. The
+// enrollment cycle waits for its end.
+const replacementPassBudget = 2 * time.Minute
+
 type failedNativeReplacement struct {
 	info os.FileInfo
 	at   time.Time
@@ -1074,9 +1078,13 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 	}
 	root := f.nativeRoot
 	f.mu.RUnlock()
+	deadline := time.Now().Add(replacementPassBudget)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if time.Now().After(deadline) {
+			return nil
 		}
 		f.mu.RLock()
 		busy := f.nativePathBusyLocked(name)
