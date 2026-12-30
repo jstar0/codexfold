@@ -12,15 +12,24 @@ import (
 )
 
 func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
-	for _, test := range []string{"published", "unfinished", "catalog removed", "changed bytes", "other generation"} {
-		t.Run(test, func(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want SessionStateIssueKind
+	}{
+		{"published", ""},
+		{"unfinished", SessionStateIssueInvalidState},
+		{"catalog removed", SessionStateIssueMissingState},
+		{"changed bytes", SessionStateIssueInvalidState},
+		{"other generation", SessionStateIssueInvalidState},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
 			manifest, reader, _ := sessionFixture(t, root)
 			s := openFixtureSession(t, root, manifest, reader, nil)
 			before := s.State()
 			next := before
 			next.Generation++
-			if test != "other generation" {
+			if test.name != "other generation" {
 				next.NativeSnapshot = NativeFile{}
 			}
 			if err := publishSessionState(s.statePath, next); err != nil {
@@ -38,17 +47,17 @@ func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
 					states, issues, err := DiscoverSessionStatesDetailedReadOnly(root)
 					if err != nil {
 						t.Error(err)
-					} else if test == "published" {
+					} else if test.want == "" {
 						if len(states) != 1 || states[0] != next || len(issues) != 0 {
 							t.Errorf("missed completed retirement: states=%v issues=%v", states, issues)
 						}
-					} else if len(states) != 0 || len(issues) != 1 || issues[0].Kind != SessionStateIssueInvalidState {
-						t.Errorf("accepted an inconsistent publication: states=%v issues=%v", states, issues)
+					} else if len(states) != 0 || len(issues) != 1 || issues[0].Kind != test.want {
+						t.Errorf("want %s: states=%v issues=%v", test.want, states, issues)
 					}
 				}()
 				synctest.Wait()
 				wantDelay := time.Second
-				switch test {
+				switch test.name {
 				case "published":
 					if err := writeSessionState(s.statePath, next); err != nil {
 						t.Fatal(err)
