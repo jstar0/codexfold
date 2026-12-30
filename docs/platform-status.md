@@ -126,6 +126,7 @@ On Windows Server, a [test with a missing object](https://github.com/jstar0/code
 
 - In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. From v0.6.0-beta.4 the service can open it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
+- In [one Windows Server test of a development build](https://github.com/jstar0/codexfold/actions/runs/52782236597/job/163373922832), the service had still not exited 60 seconds after Windows was asked to end it forcibly. The test timed out before the final file comparison. We do not yet know why this happened or whether it affects everyday use.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
