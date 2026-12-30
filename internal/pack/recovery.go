@@ -635,7 +635,9 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 		return err
 	}
 	if len(issues) != 0 {
-		return fmt.Errorf("refusing pack recovery with %d unresolved managed session state issue(s)", len(issues))
+		// Only the text: a cause such as a missing file says nothing about
+		// the pack, and callers must not find it in this error.
+		return fmt.Errorf("refusing pack recovery: %v", &vfs.SessionStateIssuesError{Issues: issues})
 	}
 	for _, state := range states {
 		target := filepath.Clean(state.ManifestPath)
@@ -772,7 +774,7 @@ func RepairCurrentManifests(storeDir string) (int, error) {
 	}
 	states, issues = excludeDeletedManifestRepairStates(states, issues, excluded)
 	if len(issues) != 0 {
-		return 0, fmt.Errorf("refusing manifest repair with %d unresolved session state issue(s)", len(issues))
+		return 0, fmt.Errorf("refusing manifest repair: %v", &vfs.SessionStateIssuesError{Issues: issues})
 	}
 	writerGuards := make([]*vfs.WriterLeaseGuard, 0, len(states))
 	defer func() {

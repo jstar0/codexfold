@@ -424,6 +424,28 @@ func TestBuildRejectsRecoveryManifestWithWrongSourceDigest(t *testing.T) {
 	}
 }
 
+// A service that was stopped while it recorded a session leaves such a folder.
+func TestBuildNamesTheSessionThatIsNotReady(t *testing.T) {
+	root := t.TempDir()
+	writeManifest(t, root, "session", putObjects(t, root, []byte("not ready")))
+	if err := os.MkdirAll(filepath.Join(root, "fs", "sessions", ".codexfold-initial-10-unfinished-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, issues, err := vfs.DiscoverSessionStatesDetailed(root)
+	if err != nil || len(issues) != 1 {
+		t.Fatalf("issues=%v err=%v", issues, err)
+	}
+	_, err = Build(t.Context(), root, BuildOptions{})
+	if err == nil {
+		t.Fatal("packed a store with an unfinished session")
+	}
+	for _, part := range []string{"refusing pack recovery", `"unfinished"`, string(issues[0].Kind), issues[0].Err.Error()} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("%q lacks %q", err, part)
+		}
+	}
+}
+
 func TestRecoverCurrentDoesNotPromoteUnpublishedGeneration(t *testing.T) {
 	root := t.TempDir()
 	refs := putObjects(t, root, []byte("published-generation"))
