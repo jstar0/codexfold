@@ -204,6 +204,8 @@ func RecoverStagedPackGenerations(store string) error {
 	return errors.Join(errs...)
 }
 
+var BenchAfterInventory func() error
+
 func Collect(ctx context.Context, options GCOptions) (StorageGCResult, error) {
 	if options.StoreDir == "" {
 		return StorageGCResult{}, errors.New("storage GC store directory is required")
@@ -240,6 +242,11 @@ func Collect(ctx context.Context, options GCOptions) (StorageGCResult, error) {
 		return result, nil
 	}
 	builder := &gcBuilder{ctx: ctx, options: options, scanner: metadata, candidates: make(map[string]CandidateKind)}
+	if BenchAfterInventory != nil {
+		if err := BenchAfterInventory(); err != nil {
+			return StorageGCResult{}, err
+		}
+	}
 	if err := builder.discoverCandidates(); err != nil {
 		return StorageGCResult{}, err
 	}

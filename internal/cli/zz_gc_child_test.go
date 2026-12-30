@@ -1,0 +1,139 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/storage"
+)
+
+// Boot only the real collect subcommand in our hosted test child. Ask the
+// parent to do the move so that no test store paths are selected in the child.
+func runCollectionOverlapChild(args []string) {
+	if len(args) != 4 || args[0] != "pack" || args[1] != "collect" || args[2] != "--store" || args[3] != os.Getenv("BENCH_FIXTURE_STORE") {
+		os.Exit(13)
+	}
+	if rendezvous := os.Getenv("BENCH_RENDEZVOUS"); rendezvous != "" {
+		storage.BenchAfterInventory = func() error {
+			if err := os.WriteFile(filepath.Join(rendezvous, "ready"), nil, 0600); err != nil {
+				return err
+			}
+			for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(rendezvous, "resume")); err == nil {
+					return nil
+				}
+			}
+			return errors.New("parent did not finish moving the synthetic session")
+		}
+	}
+	cmd := NewRootCommand()
+	cmd.SetArgs(args)
+	if err := cmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestEnrollmentDaemonCommitsCollectionOverlapChild(t *testing.T) {
+	for _, destination := range []string{"retired", "unrelated"} {
+		t.Run(destination, func(t *testing.T) {
+			realGC := runEnrollmentStorageGC
+			g := newGatedMaintenance(t)
+			rendezvous := t.TempDir()
+			t.Setenv("CODEX_HOME", g.home)
+			t.Setenv("BENCH_FIXTURE_STORE", g.store)
+			t.Setenv("BENCH_RENDEZVOUS", rendezvous)
+			t.Setenv(childTestEnvironment, "collection-overlap")
+			active := filepath.Dir(g.state)
+			target := filepath.Join(g.store, "fs", destination, filepath.Base(active)+"-123")
+			read := func(path string) []byte {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			before := read(g.state)
+			ctx, cancel := context.WithTimeout(withBackgroundWork(t.Context()), 40*time.Second)
+			defer cancel()
+			runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.StorageGCResult, error) {
+				type response struct {
+					r   storage.StorageGCResult
+					err error
+				}
+				done := make(chan response, 1)
+				go func() { res, err := realGC(ctx, store); done <- response{res, err} }()
+				for {
+					if _, err := os.Stat(filepath.Join(rendezvous, "ready")); err == nil {
+						break
+					}
+					select {
+					case res := <-done:
+						t.Fatalf("child finished before inventory: %v", res.err)
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(active, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(rendezvous, "resume"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				res := <-done
+				if res.err == nil || !strings.Contains(res.err.Error(), active) || errors.Is(res.err, storage.ErrManagedSessionBusy) || isManagedSessionBusy(res.err) != (destination == "retired") {
+					t.Fatalf("wrong result across process boundary: %v", res.err)
+				}
+				t.Logf("child returned original path in text, busy=%v", isManagedSessionBusy(res.err))
+				return res.r, res.err
+			}
+			result, err := runEnrollmentMaintenanceWithProgress(ctx, g.home, g.store, 0, false, false, nil)
+			if destination == "retired" {
+				if err != nil || !result.ReclaimDeferred {
+					t.Fatalf("expected defer, got %v %v", result.ReclaimDeferred, err)
+				}
+				// A full batch only permits the shortcut after all originals retired.
+				full := FSEnrollmentApplyResult{Apply: enroll.ApplyResult{Applied: 1}, Maintenance: result, Plan: enroll.Plan{Decisions: []enroll.Decision{{Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}}}
+				full.Maintenance.NativeRetired = 1
+				pause, cleanup := enrollmentBacklogPause(full, false, time.Second, 5*time.Minute)
+				if !cleanup || pause != 5*time.Second {
+					t.Fatalf("busy batch: %v %v", pause, cleanup)
+				}
+				t.Log("service deferred, full-batch policy selected cleanup only in 5s")
+			} else {
+				if err == nil || result.ReclaimDeferred || !strings.Contains(err.Error(), active) {
+					t.Fatalf("missing session was not reported: %v", err)
+				}
+				t.Log("service surfaced original missing-directory failure")
+			}
+			if !bytes.Equal(before, read(filepath.Join(target, "state.json"))) {
+				t.Fatal("moved session changed")
+			}
+			if destination == "retired" {
+				t.Setenv("BENCH_RENDEZVOUS", "")
+				fresh, err := realGC(ctx, g.store)
+				if err != nil || fresh.RemovedCount != 0 {
+					t.Fatalf("fresh pass %v %v", fresh.RemovedCount, err)
+				}
+				if !bytes.Equal(before, read(filepath.Join(target, "state.json"))) {
+					t.Fatal("fresh pass changed the moved session")
+				}
+				t.Log("fresh collect child succeeded with zero removals and identical state")
+			}
+		})
+	}
+}

@@ -12,6 +12,9 @@ import (
 // that is low on space. Budget behaviour is covered by internal/storage.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv(childTestEnvironment); mode != "" {
+		if mode == "collection-overlap" {
+			runCollectionOverlapChild(os.Args[1:])
+		}
 		runTestChild(mode, os.Args[1:])
 	}
 	storage.DefaultLimits.FreeSpaceReserveBytes = 1 << 20

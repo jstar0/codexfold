@@ -7,7 +7,101 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestDiscoverSessionStatesDuringPublication(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want SessionStateIssueKind
+	}{
+		{"native retirement", ""},
+		{"copy on write", ""},
+		{"unfinished", SessionStateIssueInvalidState},
+		{"catalog removed", SessionStateIssueMissingState},
+		{"changed bytes", SessionStateIssueInvalidState},
+		{"same generation", SessionStateIssueInvalidState},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			manifest, reader, _ := sessionFixture(t, root)
+			s := openFixtureSession(t, root, manifest, reader, nil)
+			before := s.State()
+			next := before
+			next.Generation++
+			if test.name == "copy on write" {
+				next.BackingPath = filepath.Join(s.directory, "backing-00000000000000000002.jsonl")
+				if err := os.WriteFile(next.BackingPath, []byte("edited"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				next.NativeSnapshot = NativeFile{}
+			}
+			if err := publishSessionState(s.statePath, next); err != nil {
+				t.Fatal(err)
+			}
+			// Simulate the gap between writes, plus a conflicting primary
+			// at the same generation that must fail immediately.
+			if test.name == "same generation" {
+				before.Generation = next.Generation
+			}
+			if err := writeSessionState(s.statePath, before); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					states, issues, err := DiscoverSessionStatesDetailedReadOnly(root)
+					if err != nil {
+						t.Error(err)
+					} else if test.want == "" {
+						if len(states) != 1 || states[0] != next || len(issues) != 0 {
+							t.Errorf("missed completed publication: states=%v issues=%v", states, issues)
+						}
+					} else if len(states) != 0 || len(issues) != 1 || issues[0].Kind != test.want {
+						t.Errorf("want %s: states=%v issues=%v", test.want, states, issues)
+					}
+				}()
+				synctest.Wait()
+				wantDelay := time.Second
+				switch test.name {
+				case "native retirement", "copy on write":
+					if err := writeSessionState(s.statePath, next); err != nil {
+						t.Fatal(err)
+					}
+				case "catalog removed":
+					if err := os.Remove(filepath.Join(s.directory, stateCatalogFilename)); err != nil {
+						t.Fatal(err)
+					}
+				case "changed bytes":
+					data, err := encodeSessionState(next)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(s.statePath, append(data, ' '), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				case "same generation":
+					wantDelay = 0
+				}
+				want, err := os.ReadFile(s.statePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if got := time.Since(start); got != wantDelay {
+					t.Errorf("waited %v, want %v", got, wantDelay)
+				}
+				if got, err := os.ReadFile(s.statePath); err != nil || !bytes.Equal(got, want) {
+					t.Errorf("inspection changed the primary: %v", err)
+				}
+			})
+		})
+	}
+}
 
 func TestReadOnlyDiscoveryReportsCheckpointRecoveryWithoutMutation(t *testing.T) {
 	root := t.TempDir()

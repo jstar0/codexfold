@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/enroll"
@@ -157,6 +158,126 @@ func TestPeriodicEnrollmentDeferredReclaimStaysIncompleteWithoutError(t *testing
 	}
 	progress, err := enroll.LoadProgress(enroll.ProgressPath(store))
 	t.Fatalf("deferred cleanup was not published: progress=%#v error=%v", progress, err)
+}
+
+// Once every original in the batch is gone, only a busy cleanup step
+// separates the waiting files from the next round.
+func TestFullBatchRetriesBusyCleanupBeforeFoldingMore(t *testing.T) {
+	g := newGatedMaintenance(t)
+	previous, pause := runServiceEnrollmentCycle, enrollmentBacklogMinPause
+	t.Cleanup(func() { runServiceEnrollmentCycle, enrollmentBacklogMinPause = previous, pause })
+	enrollmentBacklogMinPause = time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var steps []string
+	runServiceEnrollmentCycle = func(context.Context, enrollmentFlags, enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+		steps = append(steps, "fold")
+		if len(steps) > 1 {
+			cancel()
+			return FSEnrollmentApplyResult{}, nil
+		}
+		return FSEnrollmentApplyResult{
+			Plan:        enroll.Plan{Decisions: []enroll.Decision{{Selected: true}, {Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}},
+			Apply:       enroll.ApplyResult{Applied: 1},
+			Maintenance: FSEnrollmentMaintenanceResult{NativeRetired: 1, ReclaimDeferred: true},
+		}, nil
+	}
+	runEnrollmentStorageGC = func(ctx context.Context, _ string) (storage.StorageGCResult, error) {
+		if !isBackgroundWork(ctx) {
+			t.Error("cleanup ran as foreground work")
+		}
+		steps = append(steps, "clean")
+		return storage.StorageGCResult{}, nil
+	}
+	runPeriodicEnrollment(ctx, enrollmentFlags{codexHome: g.home, storeDir: g.store}, 5*time.Minute, func(_ FSEnrollmentApplyResult, err error) {
+		if err != nil {
+			t.Errorf("unexpected cleanup failure: %v", err)
+			cancel()
+		}
+	})
+	if !reflect.DeepEqual(steps, []string{"fold", "clean", "fold"}) {
+		t.Fatalf("got %v, want one cleanup retry before the next round", steps)
+	}
+}
+
+func TestFullBatchRetryRespectsPolicy(t *testing.T) {
+	previous := runServiceEnrollmentCycle
+	t.Cleanup(func() { runServiceEnrollmentCycle = previous })
+	for _, test := range []string{"manual batch", "changed batch", "disabled", "failed round", "nothing waiting"} {
+		t.Run(test, func(t *testing.T) {
+			home := t.TempDir()
+			flags := enrollmentFlags{codexHome: home, storeDir: filepath.Join(home, "fold-store")}
+			if test == "manual batch" {
+				flags.batchSize = 1
+			}
+			runServiceEnrollmentCycle = func(context.Context, enrollmentFlags, enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+				result := FSEnrollmentApplyResult{
+					Apply:       enroll.ApplyResult{Applied: 1},
+					Maintenance: FSEnrollmentMaintenanceResult{NativeRetired: 1, ReclaimDeferred: true},
+				}
+				if test != "nothing waiting" {
+					result.Plan.Decisions = []enroll.Decision{{Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}
+				}
+				if test == "failed round" {
+					return result, errors.New("verification failed")
+				}
+				return result, nil
+			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				if test == "changed batch" || test == "disabled" {
+					time.AfterFunc(time.Second, func() {
+						control := enroll.Control{Enabled: test != "disabled", Interval: 5 * time.Minute, StableFor: time.Hour, BatchSize: 2}
+						if err := enroll.SaveControl(enroll.ControlPath(flags.storeDir), control); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				rounds := 0
+				runPeriodicEnrollment(ctx, flags, 5*time.Minute, func(FSEnrollmentApplyResult, error) { rounds++ })
+				if rounds != 1 {
+					t.Errorf("got %d rounds including cleanup, want one", rounds)
+				}
+			})
+		})
+	}
+}
+
+func TestFullBatchReclaimDelay(t *testing.T) {
+	const step = 8 * time.Second
+	const interval = 5 * time.Minute
+	for _, test := range []struct {
+		name              string
+		retrying, busy    bool
+		retired, deferred int
+		want              time.Duration
+		cleanupOnly       bool
+	}{
+		{"all done", false, false, 20, 0, step, false},
+		{"busy after the last original", false, true, 20, 0, step, true},
+		{"another original still busy", false, true, 20, 1, interval, false},
+		{"retirement incomplete", false, true, 19, 0, interval, false},
+		{"busy twice", true, true, 0, 0, interval, false},
+		{"second try finished", true, false, 0, 0, step, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := FSEnrollmentApplyResult{
+				Maintenance: FSEnrollmentMaintenanceResult{ReclaimDeferred: test.busy, NativeRetired: test.retired, NativeDeferred: test.deferred},
+			}
+			if !test.retrying {
+				result.Apply.Applied = 20
+				result.Plan.Decisions = []enroll.Decision{{Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}
+			}
+			got, only := enrollmentBacklogPause(result, test.retrying, step, interval)
+			if got != test.want || only != test.cleanupOnly {
+				t.Fatalf("wait %s cleanup=%t, want %s cleanup=%t", got, only, test.want, test.cleanupOnly)
+			}
+			if got, only := enrollmentBacklogPause(result, test.retrying, step, time.Second); got != time.Second || only {
+				t.Fatalf("shorter interval changed: wait %s cleanup=%t", got, only)
+			}
+		})
+	}
 }
 
 func TestEnrollmentReclaimProgressWaitsForMaintenance(t *testing.T) {

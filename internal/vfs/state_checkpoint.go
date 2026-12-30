@@ -1178,17 +1178,26 @@ func inspectPublishedSessionState(path string) (SessionState, error) {
 	if !catalogPresent {
 		return state, stateErr
 	}
-	chain, chainErr := loadCatalogStateCheckpoint(metadataDirectory, filepath.Base(metadataDirectory))
-	if chainErr != nil {
-		return SessionState{}, fmt.Errorf("load session state checkpoint metadata: %w", chainErr)
+	for attempt := 0; ; attempt++ {
+		chain, err := loadCatalogStateCheckpoint(metadataDirectory, filepath.Base(metadataDirectory))
+		if err != nil {
+			return SessionState{}, fmt.Errorf("load session state checkpoint metadata: %w", err)
+		}
+		if stateErr != nil {
+			return SessionState{}, fmt.Errorf("primary session state requires checkpoint recovery: %w", stateErr)
+		}
+		if digestStateBytes(data) == chain.catalog.StateSHA256 && state == chain.checkpoint.State {
+			return state, nil
+		}
+		if attempt != 0 || state.SessionID != chain.catalog.SessionID || state.Generation >= chain.catalog.Generation {
+			return SessionState{}, errors.New("primary session state differs from its published checkpoint")
+		}
+		// A writer publishes the new catalog before replacing state.json.
+		// Read both again once if the primary is still on an older generation.
+		// A catalog we already saw must still be present on the second read.
+		time.Sleep(time.Second)
+		state, data, stateErr = readSessionState(path)
 	}
-	if stateErr == nil && digestStateBytes(data) == chain.catalog.StateSHA256 && state == chain.checkpoint.State {
-		return state, nil
-	}
-	if stateErr != nil {
-		return SessionState{}, fmt.Errorf("primary session state requires checkpoint recovery: %w", stateErr)
-	}
-	return SessionState{}, errors.New("primary session state differs from its published checkpoint")
 }
 
 func recoverSessionStateFromCheckpoint(path string) (SessionState, error) {
