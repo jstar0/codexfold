@@ -1,0 +1,15 @@
+diff --git a/internal/mountfs/managed_namespace.go b/internal/mountfs/managed_namespace.go
+index fa3c5f9..2942059 100644
+--- a/internal/mountfs/managed_namespace.go
++++ b/internal/mountfs/managed_namespace.go
+@@ -1145,7 +1145,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
+ 		folded := unchanged && verified != nil && NativeFileIdentity(verified) == NativeFileIdentity(after)
+ 		n = f.cloneManagedNamespaceLocked()
+ 		if prepareErr != nil || session == nil || !folded || !n.Native[name] || f.nativePathBusyLocked(name) {
+-			if prepareErr != nil && unchanged {
++			// A lock that something else held says nothing about the file, and is
++			// found out before the file is read. So the next pass tries again.
++			if prepareErr != nil && unchanged && !errors.Is(prepareErr, storage.ErrOperationLockHeld) {
+ 				if f.failedReplacements == nil {
+ 					f.failedReplacements = make(map[string]failedNativeReplacement)
+ 				}
