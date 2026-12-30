@@ -53,9 +53,13 @@ result fails the report. Open the corresponding job to see the first error.
 Check **Retained / deferred** even on a successful run. These are counts of
 log lines about retained sessions and deferred reloads across all restarts.
 
-- Windows installs an earlier test build, updates it with the selected
-  installer and removes it. Ubuntu 22.04, Ubuntu 24.04 arm64 and Ubuntu
-  26.04 run the installation test with the selected archive.
+- Windows and Linux start with the last release published before the
+  selected CI run or version, including prereleases. The workflow checks
+  its downloads against that release's checksums. Each system folds files,
+  changes some of them, updates to the selected build and compares all the
+  files after updating and after removal. The table names the earlier
+  version. The first Windows setup, `v0.6.0-beta.3`, has no predecessor
+  to update from. Its Windows row says so.
 - Windows and Ubuntu 26.04 also run four writers against 200 generated
   files for ten minutes. The test kills and restarts its own service.
   A Windows deletion that returns during a kill and leaves all the old

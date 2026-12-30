@@ -11,6 +11,10 @@ import tarfile
 import zipfile
 
 
+VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+[.][0-9]+)?")
+FIRST_WINDOWS_SETUP = "v0.6.0-beta.3"
+
+
 def api(path):
     return json.loads(subprocess.check_output(["gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + path]))
 
@@ -21,18 +25,38 @@ def resolve(source):
         if (run["path"] != ".github/workflows/ci.yml" or run["conclusion"] != "success"
                 or (run["head_repository"] or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"]):
             raise ValueError("Choose a successful CI run from this repository.")
-        commit = run["head_sha"]
-    elif re.fullmatch(r"v?[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+[.][0-9]+)?", source):
+        commit, cutoff = run["head_sha"], run["created_at"]
+    elif VERSION.fullmatch(source) or VERSION.fullmatch("v" + source):
         source = "v" + source.lstrip("v")
         release = api("/releases/tags/" + source)
         if release["draft"] or release["tag_name"] != source:
             raise ValueError("Choose a published version.")
         commit = api("/commits/" + source)["sha"]
+        cutoff = release["published_at"]
     else:
         raise ValueError("Enter a version such as v0.6.0-beta.3 or the number in a CI run URL.")
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("Expected a commit SHA.")
-    return source, commit
+    return source, commit, cutoff
+
+
+def previous_release(source, cutoff):
+    # /latest omits prereleases. Use the date of publication, not the
+    # creation date of the commit, and never update from a newer version.
+    older = [r for r in api("/releases?per_page=100")
+             if not r["draft"] and r["published_at"] and r["published_at"] < cutoff]
+    if not older:
+        raise ValueError("No earlier published release found.")
+    previous = max(older, key=lambda r: r["published_at"])
+    tag = previous["tag_name"]
+    if not VERSION.fullmatch(tag):
+        raise ValueError("Unexpected previous release tag.")
+    setup = f"codexfold_{tag[1:]}_windows_x86_64_setup.exe"
+    if any(a["name"] == setup for a in previous["assets"]):
+        return tag, tag
+    if source == FIRST_WINDOWS_SETUP:
+        return tag, ""
+    raise ValueError("The previous release lacks a Windows setup.")
 
 
 def exactly_one(items, description):
@@ -81,8 +105,7 @@ def from_ci(run, suffix, directory):
         return path
 
 
-def fetch(source, platform):
-    directory = Path(".tmp") / "release"
+def fetch(source, platform, directory):
     directory.mkdir(parents=True)
     file = published if source.startswith("v") else from_ci
     if platform == "windows":
@@ -101,11 +124,20 @@ def fetch(source, platform):
 
 
 if __name__ == "__main__":
-    source, commit = resolve(os.environ["SOURCE"])
+    source, commit, cutoff = resolve(os.environ["SOURCE"])
     if len(sys.argv) == 1:
+        linux, windows = previous_release(source, cutoff)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print("source=" + source, "commit=" + commit, sep="\n", file=out)
+            print("linux=" + linux, "windows=" + windows, sep="\n", file=out)
     else:
         if commit != os.environ["COMMIT"]:
             raise ValueError("The requested revision changed during the run.")
-        fetch(source, sys.argv[1])
+        platform, previous = sys.argv[1], os.environ["PREVIOUS"]
+        if previous:
+            if not VERSION.fullmatch(previous) or previous == source:
+                raise ValueError("Expected a separate published version for the update.")
+            fetch(previous, platform, Path(".tmp/previous"))
+        elif platform != "windows" or source != FIRST_WINDOWS_SETUP:
+            raise ValueError("The update needs a previous release.")
+        fetch(source, platform, Path(".tmp/release"))
