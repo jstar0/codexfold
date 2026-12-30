@@ -37,6 +37,12 @@ fi
 # shellcheck source=/dev/null
 source "$(dirname "${BASH_SOURCE[0]}")/test-install/$system.sh"
 refuse_existing_service
+# The release before the first Windows setup predates "setup start".
+# Start that Linux upgrade with compression already off, as beta.2 required.
+compression=true
+if [[ "$system" == linux && -n "${3:-}" && $("$codexfold" --version) == "codexfold version 0.6.0-beta.2" ]]; then
+  compression=false
+fi
 finish() {
   status=$?
   if [[ $status -ne 0 ]]; then
@@ -87,7 +93,7 @@ check_for_update_on_startup = false
 [analytics]
 enabled = false
 [features]
-local_thread_store_compression = true
+local_thread_store_compression = $compression
 [model_providers.local]
 name = "local"
 base_url = "http://$(cat "$work/address")/v1"
@@ -143,11 +149,19 @@ mkdir "$expected"
 cp -a "$CODEX_HOME/sessions" "$CODEX_HOME/archived_sessions" "$expected/"
 touch -d '2 hours ago' "$CODEX_HOME/$day/"* "$CODEX_HOME/archived_sessions/"*
 codex_says "said before CodexFold was installed"
-compresses true
+compresses "$compression"
 
 step "set up"
-"$codexfold" setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s \
-  --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=4
+if [[ "$compression" == false ]]; then
+  program="$work/codexfold"
+  cp "$codexfold" "$program"
+  "$program" fs service install --apply --canonical-namespace \
+    --enrollment-interval 2s --enrollment-stable-for 1s --enrollment-batch-size 4
+  "$program" fs namespace activate --apply
+else
+  "$codexfold" setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s \
+    --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=4
+fi
 [[ -L "$CODEX_HOME/sessions" ]]
 same
 compresses false
@@ -219,7 +233,7 @@ step "uninstall"
 [[ -d "$CODEX_HOME/sessions" && ! -L "$CODEX_HOME/sessions" ]]
 same
 [[ -z "$codex" ]] || cmp "$work/config.toml" "$CODEX_HOME/config.toml"
-compresses true
+compresses "$compression"
 codex_says "said after CodexFold was removed"
 # Codex may have saved paths inside the mount; they have to stay readable.
 cmp "$expected/$one" "$CODEX_HOME/fold-fs/$one"
