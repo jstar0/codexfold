@@ -19,6 +19,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- While a file changes or cleanup retires an original, the service can see
+  a new checkpoint just before the session state catches up. It now reads
+  both again after one second and reports a mismatch if they still disagree.
 - On a store made by an older version, a pack may lack part of a folded file.
   When turning CodexFold off, it can now use the retained original if its size
   and SHA-256 still match the folded base. It writes back later appends too.
