@@ -443,7 +443,14 @@ func (hooks enrollmentApplyHooks) reclaimProgress(alreadyDone int) func(int, int
 }
 
 func retryBusyReclaim(ctx context.Context, flags enrollmentFlags, hooks enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+	if err := ctx.Err(); err != nil {
+		return FSEnrollmentApplyResult{}, err
+	}
 	if err := hooks.stopIfRequested(); err != nil {
+		return FSEnrollmentApplyResult{}, err
+	}
+	// The service already resolved both paths before starting the loop.
+	if err := requireFilesystemActivationAllowed(flags.codexHome); err != nil {
 		return FSEnrollmentApplyResult{}, err
 	}
 	hooks.reportPhase(enroll.PhaseReclaiming)
@@ -592,7 +599,8 @@ func runPeriodicEnrollment(ctx context.Context, flags enrollmentFlags, interval 
 				publishEnrollmentProgress(flags, progress)
 			},
 			stop: func() bool {
-				return !resolveEnrollmentControl(flags, interval).Enabled
+				latest := resolveEnrollmentControl(flags, interval)
+				return !latest.Enabled || cleanupOnly && enrollmentControlChanged(control, latest)
 			},
 		})
 		storeMaintenanceMu.Unlock()

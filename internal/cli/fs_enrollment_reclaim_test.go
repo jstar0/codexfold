@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/enroll"
@@ -196,6 +197,50 @@ func TestFullBatchRetriesBusyCleanupBeforeFoldingMore(t *testing.T) {
 	})
 	if !reflect.DeepEqual(steps, []string{"fold", "clean", "fold"}) {
 		t.Fatalf("got %v, want one cleanup retry before the next round", steps)
+	}
+}
+
+func TestFullBatchRetryRespectsPolicy(t *testing.T) {
+	previous := runServiceEnrollmentCycle
+	t.Cleanup(func() { runServiceEnrollmentCycle = previous })
+	for _, test := range []string{"manual batch", "changed batch", "disabled", "failed round", "nothing waiting"} {
+		t.Run(test, func(t *testing.T) {
+			home := t.TempDir()
+			flags := enrollmentFlags{codexHome: home, storeDir: filepath.Join(home, "fold-store")}
+			if test == "manual batch" {
+				flags.batchSize = 1
+			}
+			runServiceEnrollmentCycle = func(context.Context, enrollmentFlags, enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
+				result := FSEnrollmentApplyResult{
+					Apply:       enroll.ApplyResult{Applied: 1},
+					Maintenance: FSEnrollmentMaintenanceResult{NativeRetired: 1, ReclaimDeferred: true},
+				}
+				if test != "nothing waiting" {
+					result.Plan.Decisions = []enroll.Decision{{Reasons: []enroll.Reason{enroll.ReasonBatchLimit}}}
+				}
+				if test == "failed round" {
+					return result, errors.New("verification failed")
+				}
+				return result, nil
+			}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				if test == "changed batch" || test == "disabled" {
+					time.AfterFunc(time.Second, func() {
+						control := enroll.Control{Enabled: test != "disabled", Interval: 5 * time.Minute, StableFor: time.Hour, BatchSize: 2}
+						if err := enroll.SaveControl(enroll.ControlPath(flags.storeDir), control); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				rounds := 0
+				runPeriodicEnrollment(ctx, flags, 5*time.Minute, func(FSEnrollmentApplyResult, error) { rounds++ })
+				if rounds != 1 {
+					t.Errorf("got %d rounds including cleanup, want one", rounds)
+				}
+			})
+		})
 	}
 }
 
