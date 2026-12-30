@@ -47,7 +47,12 @@ def supervise(command, timeout=60):
                     sleep(0.1)
         finally:
             if worker.poll() is None:
-                worker.kill()  # Do not wait on a process with outstanding mount I/O.
+                worker.kill()
+                try:
+                    worker.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    # The worker can also have outstanding I/O on the mount.
+                    print(f"Windows test worker {worker.pid} is still exiting", flush=True)
 
 
 def record(pid):
@@ -74,16 +79,20 @@ def diagnose(process, volume):
         print(f"Service {process.pid} exited but the log is still open", flush=True)
         return
     print(f"Still waiting for Windows service {process.pid}", flush=True)
-    subprocess.Popen(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                      f"$p = Get-Process -Id {process.pid} -ErrorAction Stop; "
-                      'foreach ($t in $p.Threads) { $state = $t.ThreadState; $why = ""; '
-                      'if ($state -eq "Wait") { $why = $t.WaitReason }; '
-                      'Write-Output "thread $($t.Id) state $state wait reason $why" }'])
+    command = (f"$p = Get-Process -Id {process.pid} -ErrorAction Stop; "
+               'foreach ($t in $p.Threads) { $state = $t.ThreadState; $why = ""; '
+               'if ($state -eq "Wait") { $why = $t.WaitReason }; '
+               'Write-Output "thread $($t.Id) state $state wait reason $why" }')
+    threads = subprocess.Popen(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command])
     if volume:
         try:
             open_paths(process, volume)
         except OSError as err:
             print("Cannot inspect open files on the test mount", err, flush=True)
+    try:
+        threads.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        threads.kill()
 
 
 # processsnapshot.h PSS_HANDLE_ENTRY on the x64 runner. The final union is unused.

@@ -1,5 +1,5 @@
 """Run these on the same disposable Windows runner as the kill workload."""
-from contextlib import chdir
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -7,9 +7,12 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
 
-import windows_stop as guard
+if os.name == "nt":
+    from contextlib import chdir
+    import windows_stop as guard
 
 
+@unittest.skipUnless(os.name == "nt", "Windows service shutdown")
 class Stops(unittest.TestCase):
     def worker(self, source):
         with chdir(Path(__file__).resolve().parent):
@@ -22,10 +25,11 @@ class Stops(unittest.TestCase):
 
     def test_one_deadline_per_stop_and_nonzero_status(self):
         self.assertEqual(self.worker("""
+from types import SimpleNamespace
 for i in range(2):
-    w.record(os.getpid())
-    w.record(0)
-    time.sleep(0.6)
+    with w.stopping(SimpleNamespace(pid=os.getpid()), None):
+        time.sleep(0.1)
+    time.sleep(1.1)
 raise SystemExit(17)
 """), 17)
 

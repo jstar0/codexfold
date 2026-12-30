@@ -17,6 +17,7 @@ import threading
 from time import monotonic, perf_counter_ns, sleep, time_ns
 
 WINDOWS = os.name == "nt"
+
 if WINDOWS:
     import windows_stop
 
