@@ -7,7 +7,82 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
+
+func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
+	for _, test := range []string{"published", "unfinished", "catalog removed", "changed bytes", "other generation"} {
+		t.Run(test, func(t *testing.T) {
+			root := t.TempDir()
+			manifest, reader, _ := sessionFixture(t, root)
+			s := openFixtureSession(t, root, manifest, reader, nil)
+			before := s.State()
+			next := before
+			next.Generation++
+			if test != "other generation" {
+				next.NativeSnapshot = NativeFile{}
+			}
+			if err := publishSessionState(s.statePath, next); err != nil {
+				t.Fatal(err)
+			}
+			// Leave the catalog at the new generation and the primary at the old one.
+			if err := writeSessionState(s.statePath, before); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					states, issues, err := DiscoverSessionStatesDetailedReadOnly(root)
+					if err != nil {
+						t.Error(err)
+					} else if test == "published" {
+						if len(states) != 1 || states[0] != next || len(issues) != 0 {
+							t.Errorf("missed completed retirement: states=%v issues=%v", states, issues)
+						}
+					} else if len(states) != 0 || len(issues) != 1 || issues[0].Kind != SessionStateIssueInvalidState {
+						t.Errorf("accepted an inconsistent publication: states=%v issues=%v", states, issues)
+					}
+				}()
+				synctest.Wait()
+				wantDelay := time.Second
+				switch test {
+				case "published":
+					if err := writeSessionState(s.statePath, next); err != nil {
+						t.Fatal(err)
+					}
+				case "catalog removed":
+					if err := os.Remove(filepath.Join(s.directory, stateCatalogFilename)); err != nil {
+						t.Fatal(err)
+					}
+				case "changed bytes":
+					data, err := encodeSessionState(next)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(s.statePath, append(data, ' '), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				case "other generation":
+					wantDelay = 0
+				}
+				want, err := os.ReadFile(s.statePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if got := time.Since(start); got != wantDelay {
+					t.Errorf("waited %v, want %v", got, wantDelay)
+				}
+				if got, err := os.ReadFile(s.statePath); err != nil || !bytes.Equal(got, want) {
+					t.Errorf("inspection changed the primary: %v", err)
+				}
+			})
+		})
+	}
+}
 
 func TestReadOnlyDiscoveryReportsCheckpointRecoveryWithoutMutation(t *testing.T) {
 	root := t.TempDir()
