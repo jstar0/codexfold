@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/enroll"
 	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/storage"
 )
 
@@ -75,6 +77,35 @@ func TestEnrollmentDaemonCommitsCollectionOverlapChild(t *testing.T) {
 				var before []byte
 				ctx, cancel := context.WithTimeout(withBackgroundWork(t.Context()), 40*time.Second)
 				defer cancel()
+				want := []byte("{\"text\":\"made up\"}\n")
+				id := filepath.Base(active)
+				loose := fold.NewObjectStore(g.store).ObjectPath(fmt.Sprintf("%x", sha256.Sum256(want)))
+				checkPacked := func(when string) {
+					t.Helper()
+					directory := t.TempDir()
+					// The maintenance pass retires loose copies before calling GC.
+					// Exercise the CLI's actual resolver and verify the whole pack.
+					doctor, err := pack.Doctor(ctx, g.store)
+					if err != nil || doctor.Err() != nil || doctor.VerifiedManifestCount != 2 || doctor.VerifiedCount != doctor.ObjectCount || doctor.ObjectCount < 2 {
+						t.Fatalf("%s: unexpected pack result: %v / %v counts %d %d %d", when, err, doctor.Err(), doctor.VerifiedManifestCount, doctor.VerifiedCount, doctor.ObjectCount)
+					}
+					output := filepath.Join(directory, "restored")
+					result, err := unfoldFromStore(ctx, g.store, id, fold.UnfoldOptions{TargetPath: output})
+					if err != nil || !result.Verified || !bytes.Equal(read(output), want) {
+						t.Fatalf("%s: normal materialization verification failed %v", when, err)
+					}
+					t.Logf("%s: pack issues=0 verified manifests=%d objects=%d, CLI verified all %d bytes", when, doctor.VerifiedManifestCount, doctor.VerifiedCount, len(want))
+					// Keep the exact failing loose-only call as a negative control.
+					if _, err := os.Stat(loose); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("%s: unexpected loose stat: %v", when, err)
+					}
+					var pathErr *os.PathError
+					_, err = fold.Unfold(ctx, g.store, id, filepath.Join(directory, "loose-only"), false)
+					if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &pathErr) || pathErr.Path != loose {
+						t.Fatalf("%s: unexpected loose-only reader result %v", when, err)
+					}
+					t.Logf("%s: loose-only call failed on the exact retired object", when)
+				}
 				runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.StorageGCResult, error) {
 					type response struct {
 						r   storage.StorageGCResult
@@ -94,6 +125,7 @@ func TestEnrollmentDaemonCommitsCollectionOverlapChild(t *testing.T) {
 						case <-time.After(10 * time.Millisecond):
 						}
 					}
+					checkPacked("before directory move")
 					before = read(g.state)
 					if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 						t.Fatal(err)
@@ -147,14 +179,7 @@ func TestEnrollmentDaemonCommitsCollectionOverlapChild(t *testing.T) {
 					}
 					t.Logf("fresh collect child succeeded with identical state, removals=%d", fresh.RemovedCount)
 				}
-				output := filepath.Join(t.TempDir(), "restored")
-				if _, err := fold.Unfold(ctx, g.store, filepath.Base(active), output, false); err != nil {
-					t.Fatal(err)
-				}
-				if !bytes.Equal(read(output), []byte("{\"text\":\"made up\"}\n")) {
-					t.Fatal("folded bytes changed")
-				}
-				t.Log("unfolded bytes match the generated input")
+				checkPacked("after child exit")
 			})
 		}
 	}
