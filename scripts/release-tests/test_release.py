@@ -58,15 +58,37 @@ class Checks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 files.verify(package, "sha256:" + "a" * 64)
 
+    def test_old_setup_needs_one_matching_checksum(self):
+        suffix = "windows_x86_64_setup.exe"
+        tag = files.FIRST_WINDOWS_SETUP
+        name = f"codexfold_{tag[1:]}_{suffix}"
+        with TemporaryDirectory() as tmp, patch.dict(files.os.environ, GITHUB_REPOSITORY="owner/project"), \
+                patch("files.subprocess.run"):
+            directory = Path(tmp)
+            (directory / name).write_bytes(b"old setup")
+            line = files.hashlib.sha256(b"old setup").hexdigest() + "  " + name + "\n"
+            checks = directory / "checksums.txt"
+            for text in ("", line * 2, line.replace(name, "other.exe"), "0" * 64 + "  " + name):
+                checks.write_text(text)
+                with self.assertRaises(ValueError):
+                    files.published(tag, suffix, directory)
+            checks.write_text(line)
+            self.assertEqual(files.published(tag, suffix, directory), directory / name)
+
     def test_even_a_successful_job_needs_a_complete_result(self):
-        data = dict(outcome="success", install="success", kills=1, operations=2, verified=True,
+        data = dict(outcome="success", install="success", previous="v0.6.0-beta.3", kills=1, operations=2, verified=True,
                     cpu=[0] * 5, counts=[8, 0, 0], retained=0, deferred=2)
-        self.assertEqual(report.outcome("windows", data), "success")
+        self.assertEqual(report.outcome("windows", data, "123"), "success")
         for field in data:
             partial = data.copy()
             del partial[field]
-            self.assertNotEqual(report.outcome("windows", partial), "success")
-        self.assertNotEqual(report.outcome("windows", data | {"outcome": "cancelled"}), "success")
+            self.assertNotEqual(report.outcome("windows", partial, "123"), "success")
+        self.assertNotEqual(report.outcome("windows", data | {"outcome": "cancelled"}, "123"), "success")
+        first = data | {"previous": ""}
+        self.assertEqual(report.outcome("windows", first, files.FIRST_WINDOWS_SETUP), "success")
+        self.assertNotEqual(report.outcome("windows", first, "123"), "success")
+        self.assertNotEqual(report.outcome("ubuntu-22", first, files.FIRST_WINDOWS_SETUP), "success")
+        self.assertNotEqual(report.outcome("ubuntu-22", data, data["previous"]), "success")
 
     def test_missing_empty_deleted_and_unexpected_files(self):
         with TemporaryDirectory() as tmp:

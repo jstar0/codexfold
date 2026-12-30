@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import sys
 
+from files import FIRST_WINDOWS_SETUP, VERSION
+
 PLATFORMS = {
     "ubuntu-22": "Ubuntu 22.04",
     "ubuntu-arm": "Ubuntu 24.04 arm64",
@@ -21,12 +23,18 @@ def save(job):
     Path(f"row-{job}.json").write_text(json.dumps(data))
 
 
-def outcome(job, row):
+def outcome(job, row, source):
     status = row.get("outcome", "missing")
     if status != "success":
         return status
     if row.get("install") != "success":
         return "install incomplete"
+    previous = row.get("previous")
+    if job == "windows" and source == FIRST_WINDOWS_SETUP:
+        if previous != "":
+            return "unexpected update"
+    elif not previous or not VERSION.fullmatch(previous) or previous == source:
+        return "previous version missing or invalid"
     if job in ("ubuntu-26", "windows"):
         if not row.get("kills") or not row.get("operations") or not row.get("verified"):
             return "incomplete"
@@ -49,11 +57,13 @@ def report():
     for job, label in PLATFORMS.items():
         file = Path(f"row-{job}.json")
         row = json.loads(file.read_text()) if file.exists() else {}
-        result = outcome(job, row)
+        result = outcome(job, row, source)
         failed |= result != "success"
         install = row.get("install", "missing")
-        if "previous" in row:
-            install += " · " + (row["previous"] or "install only, no earlier setup")
+        if row.get("previous"):
+            install += " · " + row["previous"]
+        elif job == "windows" and source == FIRST_WINDOWS_SETUP:
+            install += " · install only, no earlier setup"
         cpu = " → ".join(f"{n}%" for n in row.get("cpu", [])) or "—"
         counts = " / ".join(map(str, row.get("counts", []))) or "—"
         delay = f"{row['restart']} s" if row.get("kills") and "restart" in row else "—"
