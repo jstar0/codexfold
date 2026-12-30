@@ -40,7 +40,7 @@ def resolve(source):
     return source, commit, cutoff
 
 
-def previous_release(cutoff):
+def previous_release(source, cutoff):
     # /latest omits prereleases. Use the date of publication, not the
     # creation date of the commit, and never update from a newer version.
     older = [r for r in api("/releases?per_page=100")
@@ -52,7 +52,11 @@ def previous_release(cutoff):
     if not VERSION.fullmatch(tag):
         raise ValueError("Unexpected previous release tag.")
     setup = f"codexfold_{tag[1:]}_windows_x86_64_setup.exe"
-    return tag, any(a["name"] == setup for a in previous["assets"])
+    if any(a["name"] == setup for a in previous["assets"]):
+        return tag, tag
+    if source == FIRST_WINDOWS_SETUP:
+        return tag, ""
+    raise ValueError("The previous release lacks a Windows setup.")
 
 
 def exactly_one(items, description):
@@ -122,12 +126,10 @@ def fetch(source, platform, directory):
 if __name__ == "__main__":
     source, commit, cutoff = resolve(os.environ["SOURCE"])
     if len(sys.argv) == 1:
-        previous, has_setup = previous_release(cutoff)
-        if not has_setup and source != FIRST_WINDOWS_SETUP:
-            raise ValueError("The previous release lacks a Windows setup.")
+        linux, windows = previous_release(source, cutoff)
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print("source=" + source, "commit=" + commit, sep="\n", file=out)
-            print("linux=" + previous, "windows=" + (previous if has_setup else ""), sep="\n", file=out)
+            print("linux=" + linux, "windows=" + windows, sep="\n", file=out)
     else:
         if commit != os.environ["COMMIT"]:
             raise ValueError("The requested revision changed during the run.")
