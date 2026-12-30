@@ -12,9 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { code: main, ref: 115571d57 }
+          - { code: main, ref: origin/main }
           - { code: beta.3, ref: v0.6.0-beta.3 }
-    env: { CGO_ENABLED: "0" }
+    env: { CGO_ENABLED: "1" }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
