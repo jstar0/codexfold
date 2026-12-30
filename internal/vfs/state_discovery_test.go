@@ -11,16 +11,17 @@ import (
 	"time"
 )
 
-func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
+func TestDiscoverSessionStatesDuringPublication(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		want SessionStateIssueKind
 	}{
-		{"published", ""},
+		{"native retirement", ""},
+		{"copy on write", ""},
 		{"unfinished", SessionStateIssueInvalidState},
 		{"catalog removed", SessionStateIssueMissingState},
 		{"changed bytes", SessionStateIssueInvalidState},
-		{"other generation", SessionStateIssueInvalidState},
+		{"same generation", SessionStateIssueInvalidState},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -29,13 +30,22 @@ func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
 			before := s.State()
 			next := before
 			next.Generation++
-			if test.name != "other generation" {
+			if test.name == "copy on write" {
+				next.BackingPath = filepath.Join(s.directory, "backing-00000000000000000002.jsonl")
+				if err := os.WriteFile(next.BackingPath, []byte("edited"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
 				next.NativeSnapshot = NativeFile{}
 			}
 			if err := publishSessionState(s.statePath, next); err != nil {
 				t.Fatal(err)
 			}
-			// Leave the catalog at the new generation and the primary at the old one.
+			// Simulate the gap between writes, plus a conflicting primary
+			// at the same generation that must fail immediately.
+			if test.name == "same generation" {
+				before.Generation = next.Generation
+			}
 			if err := writeSessionState(s.statePath, before); err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +59,7 @@ func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
 						t.Error(err)
 					} else if test.want == "" {
 						if len(states) != 1 || states[0] != next || len(issues) != 0 {
-							t.Errorf("missed completed retirement: states=%v issues=%v", states, issues)
+							t.Errorf("missed completed publication: states=%v issues=%v", states, issues)
 						}
 					} else if len(states) != 0 || len(issues) != 1 || issues[0].Kind != test.want {
 						t.Errorf("want %s: states=%v issues=%v", test.want, states, issues)
@@ -58,7 +68,7 @@ func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
 				synctest.Wait()
 				wantDelay := time.Second
 				switch test.name {
-				case "published":
+				case "native retirement", "copy on write":
 					if err := writeSessionState(s.statePath, next); err != nil {
 						t.Fatal(err)
 					}
@@ -74,7 +84,7 @@ func TestDiscoverSessionStatesDuringNativeRetirement(t *testing.T) {
 					if err := os.WriteFile(s.statePath, append(data, ' '), 0o600); err != nil {
 						t.Fatal(err)
 					}
-				case "other generation":
+				case "same generation":
 					wantDelay = 0
 				}
 				want, err := os.ReadFile(s.statePath)

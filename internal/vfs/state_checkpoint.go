@@ -1189,11 +1189,12 @@ func inspectPublishedSessionState(path string) (SessionState, error) {
 		if digestStateBytes(data) == chain.catalog.StateSHA256 && state == chain.checkpoint.State {
 			return state, nil
 		}
-		if attempt != 0 || !isNativeRetirement(state, chain.checkpoint.State) {
+		if attempt != 0 || state.SessionID != chain.catalog.SessionID || state.Generation >= chain.catalog.Generation {
 			return SessionState{}, errors.New("primary session state differs from its published checkpoint")
 		}
-		// Retirement publishes the catalog before replacing state.json. Give
-		// that write a chance to finish, then require both files to agree.
+		// A writer publishes the new catalog before replacing state.json.
+		// Read both again once if the primary is still on an older generation.
+		// A catalog we already saw must still be present on the second read.
 		time.Sleep(time.Second)
 		state, data, stateErr = readSessionState(path)
 	}
