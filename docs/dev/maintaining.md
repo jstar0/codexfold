@@ -60,6 +60,13 @@ log lines about retained sessions and deferred reloads across all restarts.
   files after updating and after removal. The table names the earlier
   version. The first Windows setup, `v0.6.0-beta.3`, has no predecessor
   to update from. Its Windows row says so.
+- Ubuntu 22.04 also folds a file, then writes a Codex-format `.zst` with
+  the same content. Only the fixture uses Go from the checkout. The
+  selected binary must actually store the frame after ten minutes of
+  rest. The test checks both files through more rounds of folding, a
+  kill, restart, restore and removal of the mount. Versions with the
+  [second fold bug](https://github.com/jstar0/codexfold/pull/99) can fail
+  this check even if the update itself works.
 - Windows and Ubuntu 26.04 also run four writers against 200 generated
   files for ten minutes. The test kills and restarts its own service.
   A Windows deletion that returns during a kill and leaves all the old

@@ -86,6 +86,13 @@ jobs:
               ./scripts/test-setup.sh "$old" .tmp/release/setup.exe
               ;;
           esac
+      - uses: actions/setup-go@v7.0.0
+        if: matrix.id == 'ubuntu-22'
+        with:
+          go-version-file: go.mod
+      - name: Store a Codex frame, fold again, kill and restore
+        if: matrix.id == 'ubuntu-22'
+        run: python3 -u scripts/release-tests/stored_zst.py .tmp/release/codexfold
       - name: Kill, restart, observe idle CPU, verify and restore
         if: matrix.kills
         run: |

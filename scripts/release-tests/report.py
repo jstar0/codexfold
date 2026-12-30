@@ -35,6 +35,8 @@ def outcome(job, row, source):
             return "unexpected update"
     elif not previous or not VERSION.fullmatch(previous) or previous == source:
         return "previous version missing or invalid"
+    if job == "ubuntu-22" and (row.get("stored_zst") is not True or row.get("kills") != 1):
+        return "stored .zst check incomplete"
     if job in ("ubuntu-26", "windows"):
         if not row.get("kills") or not row.get("operations") or not row.get("verified"):
             return "incomplete"
@@ -78,7 +80,8 @@ def report():
     print("\nLast change is the last observed change in the three counts after writes stopped, "
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
     print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
-    print("Ubuntu 22.04 and arm64 run installation, update and removal without the separate pressure test.")
+    print("Ubuntu 22.04 checks a stored .zst file through ordinary folding, a kill and removal. "
+          "The arm64 row checks installation, update and removal.")
     for note in notes:
         print(f"\n- {note}")
     if failed:
