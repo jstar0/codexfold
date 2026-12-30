@@ -416,7 +416,7 @@ def compressed_session(home):
     return {path: path.read_bytes() for path in (ordinary, compressed)}
 
 
-def wait_until_stored(service, home, files):
+def wait_until_stored(home, files):
     for path, data in files.items():
         if path.suffix == ".zst":
             native = home / "fold-native" / path.relative_to(home)
@@ -455,8 +455,8 @@ def main():
         exercise(service, files, 600, result)
         files.update(untouched)
         service.rest(result)
-        wait_until_stored(service, home, untouched)
         compare(files, service.history)
+        wait_until_stored(home, untouched)
         service.check_store()
         compare(files, service.history)
         restored = run(binary, "fs", "restore-all", "--apply", timeout=600)
