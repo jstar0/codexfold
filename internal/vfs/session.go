@@ -157,7 +157,9 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 			return nil, nil, err
 		}
 	}
-	if state.SessionID != options.Manifest.Session.ID || state.ManifestPath != manifestPath || state.ManifestSHA256 != manifestIdentity.SHA256 || state.BaseBytes != view.Size() || state.BaseSHA256 != options.Manifest.Source.SHA256 || state.NativeSnapshot != options.NativeSnapshot {
+	manifestDiffers := state.SessionID != options.Manifest.Session.ID || state.ManifestPath != manifestPath || state.ManifestSHA256 != manifestIdentity.SHA256 || state.BaseBytes != view.Size() || state.BaseSHA256 != options.Manifest.Source.SHA256
+	if manifestDiffers || state.NativeSnapshot != options.NativeSnapshot {
+		observeOldSnapshotRequest(statePath, state, options.NativeSnapshot, !manifestDiffers)
 		cleanupReservedLease()
 		return nil, nil, openError(errors.New("persisted session state does not match the requested manifest"))
 	}

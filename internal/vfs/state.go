@@ -342,6 +342,11 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 	issues := make([]SessionStateIssue, 0)
 	for index := range entries {
 		if problems[index] != nil {
+			issue := problems[index]
+			var publication *checkedPublication
+			if !errors.As(issue.Err, &publication) {
+				fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=%s missing=%t err=%v\n", issue.SessionID, issue.Kind, errors.Is(issue.Err, os.ErrNotExist), issue.Err)
+			}
 			issues = append(issues, *problems[index])
 		} else if found[index].SessionID != "" {
 			states = append(states, found[index])

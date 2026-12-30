@@ -139,6 +139,10 @@ type scanner struct {
 }
 
 func Scan(ctx context.Context, options Options) (Inventory, error) {
+	if len(os.Args) > 2 && os.Args[1] == "fs" && os.Args[2] == "rollback" {
+		start := time.Now()
+		defer func() { fmt.Fprintf(os.Stderr, "SCAN pid=%d us=%d\n", os.Getpid(), time.Since(start).Microseconds()) }()
+	}
 	s, exists, err := prepareScanner(ctx, options)
 	if err != nil {
 		return Inventory{}, err
@@ -279,6 +283,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		statePath := filepath.Join(directory, "state.json")
 		stateInfo, err := os.Lstat(statePath)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=inspect-state missing=%t err=%v\n", entry.Name(), errors.Is(err, os.ErrNotExist), err)
 			return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
 		}
 		if !stateInfo.Mode().IsRegular() {
@@ -286,6 +291,7 @@ func (s *scanner) loadStatesAndJournals() error {
 		}
 		data, err := replacefile.Read(statePath)
 		if err != nil {
+			fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=read-state missing=%t err=%v\n", entry.Name(), errors.Is(err, os.ErrNotExist), err)
 			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
 		}
 		var state stateRecord
@@ -439,6 +445,7 @@ func (s *scanner) calculateLogicalBytes() error {
 		info, err := os.Stat(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) && s.retiredDuringScan(state, path) {
+				fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=retired-by-91 missing=true file=%q\n", sessionID, kind)
 				// A remaining primary manifest is counted below, just as
 				// it would be by a scan started after the move.
 				delete(s.managedStates, sessionID)
@@ -446,6 +453,7 @@ func (s *scanner) calculateLogicalBytes() error {
 				delete(s.backings, path)
 				continue
 			}
+			fmt.Fprintf(os.Stderr, "RECHECK id=%s kind=scan-error missing=%t file=%q err=%v\n", sessionID, errors.Is(err, os.ErrNotExist), kind, err)
 			return fmt.Errorf("stat %s for %s: %w", kind, sessionID, err)
 		}
 		bytes := info.Size()
