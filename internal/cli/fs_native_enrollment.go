@@ -374,6 +374,9 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 		closeResolver()
 		return nil, nil, err
 	}
+	if traceAfterRetain != nil {
+		traceAfterRetain(source, snapshot.Path)
+	}
 	reader := newRefreshingObjectReader(store, mountfs.NamespaceReader(store, packed), closer)
 	session, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: fold.ManifestPath(store, id), Manifest: manifest, Reader: reader, NativeSnapshot: snapshot})
 	if err != nil {
@@ -382,6 +385,8 @@ func prepareNativeEnrollment(ctx context.Context, home, store, source, known, id
 	}
 	return session, reader, nil
 }
+
+var traceAfterRetain func(source, snapshot string)
 
 // addedByFold is the most a fold can have added to the store: the kept original
 // and every object it names, as if none had been there before.
