@@ -9,9 +9,6 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 version=${1:?version} arch=${2:?amd64 or arm64} output=${3:?output} programs=${4:-}
 
-winfsp=https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi
-winfsp_sha256=36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19
-
 export CGO_ENABLED=0 GOOS=windows GOARCH=$arch
 work=$(mktemp -d)
 payload=cmd/codexfold-setup/payload
@@ -21,8 +18,7 @@ trap clean EXIT
 rm -f "$payload"/*.gz
 
 msi=${WINFSP_MSI:-$work/winfsp.msi}
-[[ -e "$msi" ]] || curl -fsSL --retry 3 -o "$msi" "$winfsp"
-echo "$winfsp_sha256  $msi" | sha256sum --check --quiet
+bash scripts/fetch-winfsp.sh "$msi"
 
 # describe PACKAGE NAME: its icon, name, version and manifest
 describe() { GOOS='' GOARCH='' go run ./scripts/winres -arch "$arch" -version "$version" -name "$2" -out "cmd/$1/$resources"; }
