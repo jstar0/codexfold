@@ -243,7 +243,7 @@ class Service:
                 end = monotonic() + 60
                 continue
             busy = build.stderr.strip() == 'error: operation lock is already held: "objects"'
-            if not WINDOWS or not busy or monotonic() >= end:
+            if not busy or monotonic() >= end:
                 build.check_returncode()
             sleep(1)
         for command in (("pack", "doctor"), ("doctor",)):
