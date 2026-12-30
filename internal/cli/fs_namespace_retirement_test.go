@@ -102,6 +102,32 @@ func TestAReplacementIsFoldedOnceTheStoreIsFree(t *testing.T) {
 	}
 }
 
+// Two that work in the store at once stop each other. So folding waits for the
+// enrollment cycle, and follows soon after it.
+func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
+	filesystem, store, native, _ := namespaceReplacementFixture(t)
+	folded := func() bool {
+		_, err := os.Lstat(filepath.Join(native, "sessions", "rollout.jsonl"))
+		return errors.Is(err, os.ErrNotExist)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	storeMaintenanceMu.Lock()
+	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return true }, io.Discard)
+	defer func() { cancel(); <-done }()
+	time.Sleep(1500 * time.Millisecond)
+	during := folded()
+	storeMaintenanceMu.Unlock()
+	if during {
+		t.Fatal("folded in the middle of a cycle")
+	}
+	// The next regular pass would come only after ten seconds.
+	for end := time.Now().Add(5 * time.Second); !folded(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not folded after the cycle")
+		}
+	}
+}
+
 func TestNamespaceReplacementUsesRetainedSnapshotAndLooseReader(t *testing.T) {
 	filesystem, store, native, want := namespaceReplacementFixture(t)
 	if err := filesystem.FoldNativeReplacements(context.Background(), func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
