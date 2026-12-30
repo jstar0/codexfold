@@ -90,6 +90,14 @@ class Checks(unittest.TestCase):
         self.assertNotEqual(report.outcome("ubuntu-22", first, files.FIRST_WINDOWS_SETUP), "success")
         self.assertNotEqual(report.outcome("ubuntu-22", data, data["previous"]), "success")
 
+    def test_stored_frame_needs_a_kill_and_a_complete_readback(self):
+        row = dict(outcome="success", install="success", previous="v0.6.0-beta.3")
+        self.assertEqual(report.outcome("ubuntu-arm", row, "123"), "success")
+        for extra in ({}, {"kills": 1}, {"stored_zst": True}, {"stored_zst": False, "kills": 1}):
+            self.assertNotEqual(report.outcome("ubuntu-22", row | extra, "123"), "success")
+        row.update(stored_zst=True, kills=1)
+        self.assertEqual(report.outcome("ubuntu-22", row, "123"), "success")
+
     def test_missing_empty_deleted_and_unexpected_files(self):
         with TemporaryDirectory() as tmp:
             empty, gone = Path(tmp) / "empty.bin", Path(tmp) / "gone.bin"
