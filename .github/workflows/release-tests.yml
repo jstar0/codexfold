@@ -18,6 +18,8 @@ jobs:
     outputs:
       source: ${{ steps.files.outputs.source }}
       commit: ${{ steps.files.outputs.commit }}
+      linux: ${{ steps.files.outputs.linux }}
+      windows: ${{ steps.files.outputs.windows }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -36,10 +38,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { id: ubuntu-22, os: ubuntu-22.04, package: linux_x86_64 }
-          - { id: ubuntu-arm, os: ubuntu-24.04-arm, package: linux_arm64 }
-          - { id: ubuntu-26, os: ubuntu-26.04, package: linux_x86_64, kills: true }
-          - { id: windows, os: windows-latest, package: windows, kills: true }
+          - { id: ubuntu-22, os: ubuntu-22.04, system: linux, package: linux_x86_64 }
+          - { id: ubuntu-arm, os: ubuntu-24.04-arm, system: linux, package: linux_arm64 }
+          - { id: ubuntu-26, os: ubuntu-26.04, system: linux, package: linux_x86_64, kills: true }
+          - { id: windows, os: windows-latest, system: windows, package: windows, kills: true }
     name: ${{ matrix.id }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -49,15 +51,11 @@ jobs:
     env:
       SOURCE: ${{ needs.select.outputs.source }}
       COMMIT: ${{ needs.select.outputs.commit }}
+      PREVIOUS: ${{ needs.select.outputs[matrix.system] }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - if: runner.os == 'Windows'
-        uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
       - name: Verify the selected files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,18 +70,20 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
           npm install --global @openai/codex@0.177.3
-      - name: Install, update where supported, and remove
+      - name: Install, change folded files, update and remove
         id: install
         run: |
           case "$RUNNER_OS" in
             Linux)
-              ./scripts/test-install.sh "$PWD/.tmp/release/codexfold" codex | tee install.log
+              ./scripts/test-install.sh "$PWD/.tmp/previous/codexfold" codex "$PWD/.tmp/release/codexfold" | tee install.log
               grep -q 'install: PASS' install.log
               ;;
             Windows)
               export WINFSP_MSI="$PWD/.tmp/winfsp.msi"
-              ./scripts/build-windows-setup.sh 0.0.1 amd64 .tmp/old-setup.exe
-              ./scripts/test-setup.sh .tmp/old-setup.exe .tmp/release/setup.exe
+              bash scripts/fetch-winfsp.sh "$WINFSP_MSI"
+              old=.tmp/previous/setup.exe
+              if [[ -z "$PREVIOUS" ]]; then old=--install-only; fi
+              ./scripts/test-setup.sh "$old" .tmp/release/setup.exe
               ;;
           esac
       - name: Kill, restart, observe idle CPU, verify and restore

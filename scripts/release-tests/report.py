@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import sys
 
+from files import FIRST_WINDOWS_SETUP, VERSION
+
 PLATFORMS = {
     "ubuntu-22": "Ubuntu 22.04",
     "ubuntu-arm": "Ubuntu 24.04 arm64",
@@ -17,15 +19,22 @@ def save(job):
     data = json.loads(values.read_text()) if values.exists() else {}
     data["outcome"] = os.environ["OUTCOME"]
     data["install"] = os.environ["INSTALL"]
+    data["previous"] = os.environ["PREVIOUS"]
     Path(f"row-{job}.json").write_text(json.dumps(data))
 
 
-def outcome(job, row):
+def outcome(job, row, source):
     status = row.get("outcome", "missing")
     if status != "success":
         return status
     if row.get("install") != "success":
         return "install incomplete"
+    previous = row.get("previous")
+    if job == "windows" and source == FIRST_WINDOWS_SETUP:
+        if previous != "":
+            return "unexpected update"
+    elif not previous or not VERSION.fullmatch(previous) or previous == source:
+        return "previous version missing or invalid"
     if job in ("ubuntu-26", "windows"):
         if not row.get("kills") or not row.get("operations") or not row.get("verified"):
             return "incomplete"
@@ -41,16 +50,20 @@ def report():
     revision = os.environ["COMMIT"][:12]
     title = f"for {source} at {revision}" if revision else "without a valid source"
     print(f"### Release tests {title}\n")
-    print("| System | Installation | Operations | Kills | Longest restart | Last change | CPU per idle minute | Folded / originals / loose | Retained / deferred | Result |")
+    print("| System | Install and update from | Operations | Kills | Longest restart | Last change | CPU per idle minute | Folded / originals / loose | Retained / deferred | Result |")
     print("|---|---|---:|---:|---:|---:|---|---|---:|---|")
     notes = []
     failed = False
     for job, label in PLATFORMS.items():
         file = Path(f"row-{job}.json")
         row = json.loads(file.read_text()) if file.exists() else {}
-        result = outcome(job, row)
+        result = outcome(job, row, source)
         failed |= result != "success"
         install = row.get("install", "missing")
+        if row.get("previous"):
+            install += " · " + row["previous"]
+        elif job == "windows" and source == FIRST_WINDOWS_SETUP:
+            install += " · install only, no earlier setup"
         cpu = " → ".join(f"{n}%" for n in row.get("cpu", [])) or "—"
         counts = " / ".join(map(str, row.get("counts", []))) or "—"
         delay = f"{row['restart']} s" if row.get("kills") and "restart" in row else "—"
@@ -65,7 +78,7 @@ def report():
     print("\nLast change is the last observed change in the three counts after writes stopped, "
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
     print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
-    print("Ubuntu 22.04 and arm64 run the installation test only.")
+    print("Ubuntu 22.04 and arm64 run installation, update and removal without the separate pressure test.")
     for note in notes:
         print(f"\n- {note}")
     if failed:
