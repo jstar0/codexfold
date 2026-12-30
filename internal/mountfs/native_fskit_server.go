@@ -488,7 +488,7 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				server.waitForConnections(5 * time.Second)
-				return ctx.Err()
+				return nil // being told to stop is no error
 			}
 			return fmt.Errorf("accept FSKit connection: %w", err)
 		}
