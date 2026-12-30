@@ -20,6 +20,8 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Updates from the previous release.** On December 30, 2026, the [upgrade test](https://github.com/jstar0/codexfold/actions/runs/52691437295) installed the published v0.6.0-beta.3 archive on Ubuntu 22.04, 24.04 arm64 and 26.04. It changed folded files, updated the service to a development build, restarted it after a kill and removed it. The ordinary files matched. This run did not cover a stored Codex-compressed file.
 
+**The release tests, on December 30, 2026**, with the code of v0.6.0-beta.4: [on Ubuntu 26.04](https://github.com/jstar0/codexfold/actions/runs/52791928254), four programs changed 200 generated files for ten minutes while the service was killed 30 times, 23,291 operations in all. Every file was right before and after CodexFold was turned off, and all 154 files that were folded at the end came back. On Ubuntu 22.04, 24.04 (arm64) and 26.04 the same tests updated from the published v0.6.0-beta.3.
+
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
 **A whole machine, on December 28, 2026**: v0.6.0-beta.3 with generated files in virtual machines with Ubuntu 26.04 (x86-64), once each on ext4, Btrfs and XFS. Whole files were compared after every step, and the real Codex CLI continued its session, with a local program standing in for the model. v0.6.0-beta.2 went through most of the same steps on arm64.
@@ -73,6 +75,8 @@ Every platform is still a preview. This page says what has been tested on each s
 ## Windows
 
 **Updates and restoration during development of v0.6.0-beta.4.** On Windows Server, [an upgrade test](https://github.com/jstar0/codexfold/actions/runs/52789376501/job/163398339194) installed the published v0.6.0-beta.3 setup, folded four files, appended to one and overwrote part of an archive. The files matched after updating to a v0.6.0-beta.4 candidate and again after removal. In a separate [1,000-file test](https://github.com/jstar0/codexfold/actions/runs/52685683245/job/163050114472), one restore took about 45 minutes. All 1,000 ordinary files and their directory listings matched. Seven temporary differences between a file record and its checkpoint were observed between the two writes. All seven agreed on a second read.
+
+**The release tests, on December 30, 2026**, with the code of v0.6.0-beta.4: [on Windows Server](https://github.com/jstar0/codexfold/actions/runs/52791928254), four programs changed 200 generated files for ten minutes while the service was killed 30 times, 16,276 operations in all. Every file was right before and after CodexFold was turned off, and all 172 files that were folded at the end came back. The same tests updated from the published v0.6.0-beta.3.
 
 **Tested by hand from December 25 to 28, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
 
@@ -130,7 +134,7 @@ On Windows Server, a [test with a missing object](https://github.com/jstar0/code
 
 - In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. From v0.6.0-beta.4 the service can open it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
-- In [one Windows Server test of a development build](https://github.com/jstar0/codexfold/actions/runs/52782236597/job/163373922832), the service had still not exited 60 seconds after Windows was asked to end it forcibly. The test timed out before the final file comparison. We do not yet know why this happened or whether it affects everyday use.
+- In [one Windows Server test of a development build](https://github.com/jstar0/codexfold/actions/runs/52782236597/job/163373922832), the service had still not exited 60 seconds after Windows was asked to end it forcibly. The test timed out before the final file comparison. This was seen once. It did not come back in [175 more forced stops](https://github.com/jstar0/codexfold/actions/runs/52793474485) or in the 30 of the [release tests](https://github.com/jstar0/codexfold/actions/runs/52791928254). We do not yet know why this happened or whether it affects everyday use.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
