@@ -40,7 +40,7 @@ macOS keeps some state of its own that is easy to break:
 - **Look at the module's path after a restart**, with `pluginkit -mAvvv -p com.apple.fskit.fsmodule`. Every copy of the App that macOS has ever seen is a candidate, also one in a backup folder.
 - **A slow answer is not an outage.** On a busy Mac, the check for the mount runs out of time while everything works. The supervisor then asks the daemon, and reports a problem only when the daemon does not answer either.
 
-## Running the Windows and Linux release tests
+## Running the release tests
 
 Open **Actions → Release tests → Run workflow**. Enter a published version
 such as `v0.6.0-beta.3` or the ID after `/actions/runs/` in the URL of a
@@ -65,6 +65,11 @@ log lines about retained sessions and deferred reloads across all restarts.
   A Windows deletion that returns during a kill and leaves all the old
   bytes is counted separately. A successful truncate must give exactly
   the requested bytes.
+- macOS 26 and 27 run the same writers and kills. There is no App to
+  download, so they build the App and the command from the selected
+  revision and mount it without a signature. GitHub's machines allow
+  that. Installing, updating and removing the App has to be tried on a
+  Mac with a signed one.
 - After writes stop, the test samples the numbers of folded files,
   retained originals and loose objects every ten seconds for five to
   fifteen minutes. Check the CPU reading for each minute too. A service

@@ -89,6 +89,11 @@ class Checks(unittest.TestCase):
         self.assertNotEqual(report.outcome("windows", first, "123"), "success")
         self.assertNotEqual(report.outcome("ubuntu-22", first, files.FIRST_WINDOWS_SETUP), "success")
         self.assertNotEqual(report.outcome("ubuntu-22", data, data["previous"]), "success")
+        for job in report.PRESSURE:
+            complete = data | {"previous": ""} if job.startswith("macos-") else data
+            self.assertEqual(report.outcome(job, complete, "123"), "success")
+            self.assertNotEqual(report.outcome(job, dict(outcome="success", install="success", previous=complete["previous"]), "123"), "success")
+        self.assertNotEqual(report.outcome("macos-26", data, "123"), "success")
 
     def test_missing_empty_deleted_and_unexpected_files(self):
         with TemporaryDirectory() as tmp:
@@ -134,6 +139,19 @@ class Checks(unittest.TestCase):
             service.show_errors(Mock(stderr=StringIO(line + "\nmanaged session reload recovered\n"
                                                     "native_deferred=9\n")))
         self.assertEqual((service.retained, service.deferred), (1, 2))
+
+    def test_macos_waits_until_the_new_service_answers(self):
+        service = pressure.Service("unused", Path("mount"))
+        service.mounted = True
+        process = Mock(stderr=StringIO(), pid=1)
+        process.poll.return_value = None
+        away, there = OSError(35, "away"), FileNotFoundError()
+        with patch("pressure.MACOS", True), patch("pressure.subprocess.Popen", return_value=process), \
+                patch("pressure.sleep"), patch("pressure.os.stat", side_effect=[away, away, there]) as stat, \
+                redirect_stdout(StringIO()):
+            service.start()
+        self.assertEqual(len({call.args[0] for call in stat.call_args_list}), 3)
+        self.assertTrue(service.ready.is_set())
 
     def test_interrupted_truncate(self):
         with TemporaryDirectory() as tmp:

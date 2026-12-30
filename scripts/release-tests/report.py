@@ -11,7 +11,10 @@ PLATFORMS = {
     "ubuntu-arm": "Ubuntu 24.04 arm64",
     "ubuntu-26": "Ubuntu 26.04",
     "windows": "Windows Server",
+    "macos-26": "macOS 26",
+    "macos-27": "macOS 27",
 }
+PRESSURE = ("ubuntu-26", "windows", "macos-26", "macos-27")
 
 
 def save(job):
@@ -30,12 +33,15 @@ def outcome(job, row, source):
     if row.get("install") != "success":
         return "install incomplete"
     previous = row.get("previous")
-    if job == "windows" and source == FIRST_WINDOWS_SETUP:
+    if job.startswith("macos-"):
+        if previous != "":
+            return "unexpected update"
+    elif job == "windows" and source == FIRST_WINDOWS_SETUP:
         if previous != "":
             return "unexpected update"
     elif not previous or not VERSION.fullmatch(previous) or previous == source:
         return "previous version missing or invalid"
-    if job in ("ubuntu-26", "windows"):
+    if job in PRESSURE:
         if not row.get("kills") or not row.get("operations") or not row.get("verified"):
             return "incomplete"
         if len(row.get("cpu", [])) < 5 or len(row.get("counts", [])) != 3:
@@ -60,7 +66,9 @@ def report():
         result = outcome(job, row, source)
         failed |= result != "success"
         install = row.get("install", "missing")
-        if row.get("previous"):
+        if job.startswith("macos-") and install == "success":
+            install = "built from source"
+        elif row.get("previous"):
             install += " · " + row["previous"]
         elif job == "windows" and source == FIRST_WINDOWS_SETUP:
             install += " · install only, no earlier setup"
@@ -79,6 +87,7 @@ def report():
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
     print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
     print("Ubuntu 22.04 and arm64 run installation, update and removal without the separate pressure test.")
+    print("macOS mounts the App of this revision without a signature. Installing it is not part of this table.")
     for note in notes:
         print(f"\n- {note}")
     if failed:
