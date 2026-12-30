@@ -41,13 +41,15 @@ class Checks(unittest.TestCase):
         with patch("files.api") as api:
             api.return_value = [old, dict(old, draft=True, published_at="2026-12-29"), current,
                                 dict(old, tag_name="v1.0.0", published_at="2026-12-31")]
-            self.assertEqual(files.previous_release("2026-12-30"), (current["tag_name"], True))
-            self.assertEqual(files.previous_release("2026-12-28"), (old["tag_name"], False))
+            self.assertEqual(files.previous_release("123", "2026-12-30"), (current["tag_name"], current["tag_name"]))
+            self.assertEqual(files.previous_release(current["tag_name"], "2026-12-28"), (old["tag_name"], ""))
             with self.assertRaises(ValueError):
-                files.previous_release("2026-12-26")
+                files.previous_release("123", "2026-12-26")
+            with self.assertRaisesRegex(ValueError, "lacks a Windows setup"):
+                files.previous_release("123", "2026-12-28")
             api.return_value = [dict(old, tag_name="bad\nsource=tag")]
             with self.assertRaises(ValueError):
-                files.previous_release("2026-12-30")
+                files.previous_release("123", "2026-12-30")
 
     def test_changed_archive(self):
         with TemporaryDirectory() as tmp:
