@@ -15,15 +15,6 @@ import time
 def run(*args, timeout=600):
     return subprocess.check_output(args, timeout=timeout, text=True).strip()
 
-def wait_until(check, timeout=90):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        if check():
-            return
-        time.sleep(.1)
-    raise TimeoutError("condition not met")
-
-
 def log(process):
     for raw in process.stdout:
         line = raw.strip()
@@ -91,11 +82,17 @@ for i in range(size):
                            for _ in range(rng.randint(5, 90)))
     path.write_bytes(files[path])
     os.utime(path, (time.time() - 9000,) * 2)
-first = serve("1s")
+first = serve("0s")
 try:
     print(run(binary, "fs", "namespace", "activate", "--apply")[-240:])
-    wait_until(lambda: len(list((home / "fold-store/fs/sessions").glob("*/state.json"))) >= 10)
-    print("initial managed", len(list((home / "fold-store/fs/sessions").glob("*/state.json"))))
+    plan = (binary, "fs", "enroll", "plan", "--canonical-namespace", "--stable-for", "1s", "--batch-size", "10")
+    print("first observation", run(*plan, "--record-observations"))
+    time.sleep(2)
+    ready = run(*plan)
+    print("before service start", ready)
+    assert "selected=10 " in ready and "observations=21" in ready, ready
+    assert not list((home / "fold-store/fs/sessions").glob("*/state.json"))
+    assert not trace
     compare()
 finally:
     stop(first)
@@ -117,7 +114,7 @@ def observe():
         if data.get("last_error") or any(x.startswith("enrollment cycle failed:") for x in trace):
             raise AssertionError("service reported a failure")
         next_at = data.get("next_check_at")
-        if phase not in ("waiting-reclaim", "idle") or not next_at or not data["waiting_known"]:
+        if phase not in ("waiting-reclaim", "idle") or not next_at or not data["waiting_known"] or not data.get("managed_count"):
             continue
         delay = (datetime.fromisoformat(next_at.replace("Z", "+00:00")) -
                  datetime.fromisoformat(data["updated_at"].replace("Z", "+00:00"))).total_seconds()

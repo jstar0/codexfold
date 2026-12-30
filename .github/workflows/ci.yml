@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - mode: reference
-            ref: 136186d21ed4f79a53d4bfc54ef1ae97357de7d4
+            ref: 9b9ea07000fe8f4367e17aa9439e3073720d0a87
             readers: 1
           - mode: released
             ref: ${{ inputs.source }}
