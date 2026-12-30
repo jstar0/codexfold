@@ -1,70 +1,75 @@
-"""Inspect only the generated fixture or the service started by this test."""
+"""Look for generated mount paths held open by this test's own child."""
 import ctypes as c
+from ctypes import wintypes as w
 import re
+
+
+# Prefix of processsnapshot.h PSS_HANDLE_ENTRY through TypeName.
+class HandleEntry(c.Structure):
+    _fields_ = [("handle", w.HANDLE), ("flags", w.DWORD), ("kind", w.DWORD),
+                ("at", w.FILETIME), ("attributes", w.DWORD), ("access", w.DWORD),
+                ("counts", w.DWORD * 4), ("created", w.FILETIME),
+                ("length", w.WORD), ("type_name", w.LPCWSTR),
+                ("name_length", w.WORD), ("name", w.LPCWSTR),
+                ("type_specific", c.c_ulonglong * 6)]
+
+
+def open_paths(child):
+    k = c.WinDLL("kernel32", use_last_error=True)
+    service = w.HANDLE(int(child._handle))
+    current = w.HANDLE(-1)
+    snapshot, marker = w.HANDLE(), w.HANDLE()
+    paths = []
+    skipped = 0
+
+    def check(status):
+        if status:
+            raise c.WinError(status)
+
+    # This is the handle retained by Popen, not a PID lookup.
+    check(k.PssCaptureSnapshot(service, 4 | 8, 0, c.byref(snapshot)))
+    try:
+        check(k.PssWalkMarkerCreate(None, c.byref(marker)))
+        entry = HandleEntry()
+        path = c.create_unicode_buffer(32768)
+        while True:
+            result = k.PssWalkSnapshot(snapshot, 2, marker, c.byref(entry), c.sizeof(entry))
+            if result == 259:  # ERROR_NO_MORE_ITEMS
+                break
+            check(result)
+            if not (entry.flags & 1) or entry.type_name != "File":
+                continue
+            # Ask for no access to the data. PSS gives the type but no file name.
+            file = w.HANDLE()
+            if not k.DuplicateHandle(service, w.HANDLE(entry.handle), current, c.byref(file), 0, 0, 0):
+                skipped += 1
+                continue
+            try:
+                if k.GetFileType(file) != 1:  # FILE_TYPE_DISK
+                    continue
+                # FILE_NAME_OPENED | VOLUME_NAME_NT. Do not resolve links via the mount.
+                length = k.GetFinalPathNameByHandleW(file, path, len(path), 8 | 2)
+                if not 0 < length < len(path):
+                    skipped += 1
+                    continue
+                name = re.search(r"(?i)\\(?:fold-fs|(?:archived_)?sessions)(?:\\\d\d)?(?:\\file-\d{5}\.(?:bin|tmp))?$", path.value)
+                if name:
+                    print("test path held open", name.group(), flush=True)
+                    paths.append(name.group())
+            finally:
+                k.CloseHandle(file)
+    finally:
+        if marker:
+            k.PssWalkMarkerFree(marker)
+        k.PssFreeSnapshot(current, snapshot)
+    print(f"pid {child.pid}: {len(paths)} test paths, {skipped} handles unavailable", flush=True)
+    return paths
+
+
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
-
-# processsnapshot.h. All the comparison jobs run on Windows x64.
-class Entry(c.Structure):
-    _fields_ = [
-        ("handle", c.c_void_p), ("flags", c.c_ulong), ("object_type", c.c_ulong),
-        ("capture_attributes_counts_creation", c.c_ulong * 10),
-        ("type_bytes", c.c_ushort), ("type_name", c.c_void_p),
-        ("name_bytes", c.c_ushort), ("name", c.c_void_p),
-        ("details", c.c_uint64 * 6),
-    ]
-
-
-def handles(pid, extra=0):
-    kernel = c.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.restype = c.c_void_p
-    query = c.c_void_p(kernel.OpenProcess(0x0400 | 0x0040 | 0x0010, 0, pid))
-    if not query:
-        raise c.WinError(c.get_last_error())
-    snapshot, cursor = c.c_void_p(), c.c_void_p()
-    try:
-        # PSS_CAPTURE_HANDLES and PSS_CAPTURE_HANDLE_NAME_INFORMATION
-        status = kernel.PssCaptureSnapshot(query, 4 | 8 | extra, 0, c.byref(snapshot))
-        if status:
-            raise c.WinError(status)
-        status = kernel.PssWalkMarkerCreate(None, c.byref(cursor))
-        if status:
-            raise c.WinError(status)
-        from collections import Counter
-        groups = Counter()
-        examined, files, matched = 0, 0, 0
-        while True:
-            item = Entry()
-            status = kernel.PssWalkSnapshot(snapshot, 2, cursor, c.byref(item), c.sizeof(item))
-            if status == 259:
-                break
-            if status:
-                raise c.WinError(status)
-            examined += 1
-            kind = c.wstring_at(item.type_name, item.type_bytes // 2) if item.type_name else "unnamed"
-            groups[kind, item.object_type, hex(item.flags), bool(item.name_bytes)] += 1
-            if kind == "File" or item.object_type == 0:
-                files += 1
-                if item.name:
-                    path = c.wstring_at(item.name, item.name_bytes // 2)
-                    match = re.search(r"(?i)\\(?:fold-fs|(?:archived_)?sessions)(?:\\\d\d)?(?:\\file-\d{5}\.(?:bin|tmp))?$", path)
-                    if match:
-                        print("test mount path", match.group())
-                        matched += 1
-        print(f"pid {pid}: handles={examined}, files={files}, synthetic paths={matched}")
-        print(groups)
-        return matched
-    finally:
-        if cursor:
-            kernel.PssWalkMarkerFree(cursor)
-        if snapshot:
-            kernel.PssFreeSnapshot(c.c_void_p(-1), snapshot)
-        kernel.CloseHandle(query)
-
-
 
 if __name__ == "__main__":
     base = Path(tempfile.mkdtemp()) / "fold-fs" / "sessions" / "01"
@@ -74,7 +79,6 @@ if __name__ == "__main__":
                               str(base / "file-00001.bin")], stdout=subprocess.PIPE)
     try:
         assert child.stdout.readline().strip() == b"ready"
-        for flags in (0, 16, 48):
-            handles(child.pid, flags)
+        assert open_paths(child) == [r"\sessions\01\file-00001.bin"]
     finally:
         child.kill()
