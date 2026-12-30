@@ -68,7 +68,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## Windows
 
-**Updates and restoration during development of v0.6.0-beta.4.** On Windows Server, [the published v0.6.0-beta.3 setup](https://github.com/jstar0/codexfold/actions/runs/52691437295/job/163069020596) folded four generated files. An append and an overwrite in an archive survived the update and removal. In a separate [1,000-file test](https://github.com/jstar0/codexfold/actions/runs/52685683245/job/163050114472), one restore took about 45 minutes. All 1,000 ordinary files and their directory listings matched. Seven temporary differences between a file record and its checkpoint were observed between the two writes. All seven agreed on a second read.
+**Updates and restoration during development of v0.6.0-beta.4.** On Windows Server, [an upgrade test](https://github.com/jstar0/codexfold/actions/runs/52789376501/job/163398339194) installed the published v0.6.0-beta.3 setup, folded four files, appended to one and overwrote part of an archive. The files matched after updating to a v0.6.0-beta.4 candidate and again after removal. In a separate [1,000-file test](https://github.com/jstar0/codexfold/actions/runs/52685683245/job/163050114472), one restore took about 45 minutes. All 1,000 ordinary files and their directory listings matched. Seven temporary differences between a file record and its checkpoint were observed between the two writes. All seven agreed on a second read.
 
 **Tested by hand from December 25 to 28, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
 
