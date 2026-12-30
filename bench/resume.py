@@ -143,11 +143,20 @@ for marker in home.rglob("rollout-compression.lock"): marker.unlink() # it packs
 codex(home, "-c", "features.local_thread_store_compression=true", words="something else again")
 print("packed size", Path(f"{second[0]}.zst").stat().st_size)
 native = work / "native" / second[0].relative_to(home).with_name(second[0].name + ".zst")
-for n in range(90):
-    if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", n * 10, "s"); break
-    time.sleep(10)
-else: print("RESULT the packed file was not stored in 15 minutes"); bad.append("not stored")
 packed = Path(f"{second[0]}.zst")
+def service_log():
+    print("--- the service"); print((work.parent / "serve.log").read_text(errors="replace")[-6000:], flush=True)
+began, state = time.time(), None
+while time.time() < began + 900:
+    now = dict(native=native.exists(), packed=packed.exists(), plain=second[0].exists(), plain_native=(work / "native" / second[0].relative_to(home)).exists())
+    if now != state: print(f"{time.strftime('%H:%M:%S', time.gmtime())} {time.time() - began:.0f} s: {now}", flush=True); state = now
+    if not now["native"]:
+        print("RESULT the packed file left the ordinary folder", flush=True)
+        for root, _, files in os.walk(work / "native"): print("  ", root[-40:], files)
+        print("   on the mount", names(home)); time.sleep(5); service_log(); sys.exit(1)
+    if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", round(time.time() - began), "s"); break
+    time.sleep(2)
+else: print("RESULT the packed file was not stored in 15 minutes"); bad.append("not stored"); service_log()
 print("RESULT the stored file: allocated", native.stat().st_blocks * 512, "of", packed.stat().st_size, "bytes, unpacks to the same:",
       subprocess.run(["zstd", "-dqc", str(packed)], capture_output=True).stdout == second[1])
 go_on("on the mount, packed file stored by CodexFold", home, *second, "said on the mount")
