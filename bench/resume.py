@@ -148,12 +148,18 @@ def service_log():
     print("--- the service"); print((work.parent / "serve.log").read_text(errors="replace")[-6000:], flush=True)
 began, state = time.time(), None
 while time.time() < began + 900:
-    now = dict(native=native.exists(), packed=packed.exists(), plain=second[0].exists(), plain_native=(work / "native" / second[0].relative_to(home)).exists())
+    # Only behind the mount: a look through it is work that the service gives way to.
+    now = dict(native=native.exists(), plain_native=(work / "native" / second[0].relative_to(home)).exists(),
+               sessions=len(list((work / "store").glob("fs/sessions/*/state.json"))), originals=len(list((work / "store").glob("fs/snapshots/*/native.jsonl"))),
+               deletions=len(list((work / "store").glob("fs/deletions/*.json"))), manifests=len(list((work / "store").glob("manifests/**/*.json"))))
     if now != state: print(f"{time.strftime('%H:%M:%S', time.gmtime())} {time.time() - began:.0f} s: {now}", flush=True); state = now
     if not now["native"]:
         print("RESULT the packed file left the ordinary folder", flush=True)
         for root, _, files in os.walk(work / "native"): print("  ", root[-40:], files)
-        print("   on the mount", names(home)); time.sleep(5); service_log(); sys.exit(1)
+        service_log(); print("   on the mount", names(home), "packed", packed.exists(), "plain", second[0].exists())
+        for file in sorted((work / "store/fs").rglob("*.json"))[:60]: print("  ", str(file)[-110:], file.stat().st_size)
+        for file in sorted((work / "store").glob("fs/**/namespace*.json"))[:2]: print(file.read_text()[-3000:])
+        time.sleep(5); service_log(); sys.exit(1)
     if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", round(time.time() - began), "s"); break
     time.sleep(2)
 else: print("RESULT the packed file was not stored in 15 minutes"); bad.append("not stored"); service_log()
