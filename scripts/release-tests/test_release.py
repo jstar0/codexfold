@@ -1,4 +1,6 @@
 """Fast tests of the checks that decide whether a release run can pass."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -41,7 +43,7 @@ class Checks(unittest.TestCase):
 
     def test_even_a_successful_job_needs_a_complete_result(self):
         data = dict(outcome="success", install="success", kills=1, operations=2, verified=True,
-                    cpu=[0] * 5, counts=[8, 0, 0])
+                    cpu=[0] * 5, counts=[8, 0, 0], retained=0, deferred=2)
         self.assertEqual(report.outcome("windows", data), "success")
         for field in data:
             partial = data.copy()
@@ -62,6 +64,37 @@ class Checks(unittest.TestCase):
                 pressure.compare(expected)
             with self.assertRaises(AssertionError):
                 pressure.compare({empty: b""})
+
+    def test_synced_append_survives_a_failed_close(self):
+        path, old, extra = Path("file"), b"abcd", b"x" * 80
+        service = pressure.Service("unused", Path("."))
+
+        def interrupted(data, sync_error=None):
+            rng = Mock()
+            rng.choice.side_effect = ["append", len(extra)]
+            rng.randbytes.return_value = extra
+            rng.random.return_value = 0.1
+            with patch.object(Path, "open") as stream, patch("pressure.os.fsync", side_effect=sync_error), \
+                    patch("pressure.recover_read", return_value=data):
+                stream.return_value.__exit__.side_effect = OSError("close failed")
+                return pressure.change(rng, service, path, old, {})
+
+        for found in (old, old + extra[:1], old + extra[:-1], None):
+            with self.subTest(found=found), self.assertRaisesRegex(AssertionError, "fsync_ns"):
+                interrupted(found)
+        self.assertEqual(interrupted(old + extra), (old + extra, 1, 0))
+        partial = old + extra[:1]
+        self.assertEqual(interrupted(partial, OSError("sync failed")), (partial, 1, 0))
+
+    def test_service_warnings_survive_restarts(self):
+        service = pressure.Service("unused", Path("."))
+        line = "managed session reload deferred; last-known-good sessions remain mounted"
+        with redirect_stdout(StringIO()):
+            service.show_errors(Mock(stderr=StringIO("10:11:12 managed session retained session=a issue=invalid-state\n"
+                                                    + line + "\n")))
+            service.show_errors(Mock(stderr=StringIO(line + "\nmanaged session reload recovered\n"
+                                                    "native_deferred=9\n")))
+        self.assertEqual((service.retained, service.deferred), (1, 2))
 
     def test_interrupted_truncate(self):
         with TemporaryDirectory() as tmp:
