@@ -41,6 +41,7 @@ type GCCandidate struct {
 }
 
 type GCOptions struct {
+	benchObserve            func(stage, path string)
 	StoreDir                string
 	Apply                   bool
 	TemporaryGrace          time.Duration
@@ -240,6 +241,9 @@ func Collect(ctx context.Context, options GCOptions) (StorageGCResult, error) {
 		return result, nil
 	}
 	builder := &gcBuilder{ctx: ctx, options: options, scanner: metadata, candidates: make(map[string]CandidateKind)}
+	if options.benchObserve != nil {
+		options.benchObserve("before-list", store)
+	}
 	if err := builder.discoverCandidates(); err != nil {
 		return StorageGCResult{}, err
 	}
@@ -868,6 +872,9 @@ func (b *gcBuilder) discoverTemporaryFiles() error {
 		}
 		if path == b.scanner.store {
 			return nil
+		}
+		if b.options.benchObserve != nil && entry.IsDir() {
+			b.options.benchObserve("before-walk", path)
 		}
 		if b.covered(path) {
 			if entry.IsDir() {
