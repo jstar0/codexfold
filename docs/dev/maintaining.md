@@ -75,8 +75,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   fifteen minutes. Check the CPU reading for each minute too. A service
   can stay busy even when the counts stop changing.
 - The test compares the files, stops the service, rebuilds the pack and
-  runs both doctors. It checks the bytes and directory listings again
-  after restart, restore and deactivation.
+  runs both doctors. If the pack is refused because the service was
+  stopped while it recorded a session, the service runs once more until
+  it is quiet, and a second refusal fails the test. It checks the bytes
+  and directory listings again after restart, restore and deactivation.
 
 Use disposable GitHub runners only. A passing run does not cover a power
 cut or everyday use on a personal computer. Keep the job link and any
