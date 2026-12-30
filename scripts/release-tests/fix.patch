@@ -1,8 +1,99 @@
+diff --git a/internal/cli/fs_namespace_retirement.go b/internal/cli/fs_namespace_retirement.go
+index 369dde6..7cec9c6 100644
+--- a/internal/cli/fs_namespace_retirement.go
++++ b/internal/cli/fs_namespace_retirement.go
+@@ -22,6 +22,7 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
+ 		ticker := time.NewTicker(time.Second)
+ 		defer ticker.Stop()
+ 		previous, previousCleanup := "", ""
++		foldingWaits := false
+ 		for second := 0; ; second++ {
+ 			if second != 0 {
+ 				select {
+@@ -30,20 +31,28 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
+ 				case <-ticker.C:
+ 				}
+ 			}
+-			if second%10 != 0 && !filesystem.DeletionsWaiting() {
++			var err error
++			if second%10 == 0 || filesystem.DeletionsWaiting() {
++				// A cleanup that cannot run yet (a file that changed and is
++				// preserved) must not hold up the rest.
++				if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
++					fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
++					previousCleanup = cleanupErr.Error()
++				}
++				err = filesystem.RetireReplacedFiles(ctx)
++			} else if !foldingWaits {
+ 				continue
+ 			}
+-			// A cleanup that cannot run yet (a file that changed and is
+-			// preserved) must not hold up the rest.
+-			if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
+-				fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
+-				previousCleanup = cleanupErr.Error()
+-			}
+-			err := filesystem.RetireReplacedFiles(ctx)
++			foldingWaits = false
+ 			if err == nil && enabled() && !restoreAllInProgress(store) {
+-				err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+-					return prepareNamespaceReplacement(ctx, store, source, id)
+-				})
++				// The enrollment cycle works in the same store. Take turns with
++				// it, or each stops the other again and again.
++				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {
++					err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
++						return prepareNamespaceReplacement(ctx, store, source, id)
++					})
++					storeMaintenanceMu.Unlock()
++				}
+ 			}
+ 			if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, storage.ErrManagedSessionBusy) {
+ 				err = nil
+diff --git a/internal/cli/fs_native_zst.go b/internal/cli/fs_native_zst.go
+index 699fb41..94b89ee 100644
+--- a/internal/cli/fs_native_zst.go
++++ b/internal/cli/fs_native_zst.go
+@@ -26,7 +26,7 @@ import (
+ )
+ 
+ // storeMaintenanceMu serializes the service enrollment cycle with folding of
+-// Codex .zst files: a manifest that appears between the cycle's pack build
++// Codex .zst files and of replaced files: a manifest that appears between the cycle's pack build
+ // and its loose retirement would fail the pack-only proof.
+ var storeMaintenanceMu sync.Mutex
+ 
 diff --git a/internal/mountfs/managed_namespace.go b/internal/mountfs/managed_namespace.go
-index fa3c5f9..2942059 100644
+index fa3c5f9..5c9b996 100644
 --- a/internal/mountfs/managed_namespace.go
 +++ b/internal/mountfs/managed_namespace.go
-@@ -1145,7 +1145,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
+@@ -1045,6 +1045,10 @@ func applyNativeRename(n *managedNamespace) {
+ // is left alone while the file stays unchanged.
+ const failedReplacementRetry = 10 * time.Minute
+ 
++// replacementPassBudget is how long one pass may go on to another file. The
++// enrollment cycle waits for its end.
++const replacementPassBudget = 2 * time.Minute
++
+ type failedNativeReplacement struct {
+ 	info os.FileInfo
+ 	at   time.Time
+@@ -1074,10 +1078,14 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
+ 	}
+ 	root := f.nativeRoot
+ 	f.mu.RUnlock()
++	deadline := time.Now().Add(replacementPassBudget)
+ 	for _, name := range names {
+ 		if err := ctx.Err(); err != nil {
+ 			return err
+ 		}
++		if time.Now().After(deadline) {
++			return nil
++		}
+ 		f.mu.RLock()
+ 		busy := f.nativePathBusyLocked(name)
+ 		f.mu.RUnlock()
+@@ -1145,7 +1153,9 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
  		folded := unchanged && verified != nil && NativeFileIdentity(verified) == NativeFileIdentity(after)
  		n = f.cloneManagedNamespaceLocked()
  		if prepareErr != nil || session == nil || !folded || !n.Native[name] || f.nativePathBusyLocked(name) {
