@@ -146,8 +146,8 @@ native = work / "native" / second[0].relative_to(home).with_name(second[0].name 
 packed = Path(f"{second[0]}.zst")
 def service_log():
     print("--- the service"); print((work.parent / "serve.log").read_text(errors="replace")[-6000:], flush=True)
-began, state = time.time(), None
-while time.time() < began + 900:
+began, state, stored = time.time(), None, 0
+while time.time() < (stored or began) + 900:
     # Only behind the mount: a look through it is work that the service gives way to.
     now = dict(native=native.exists(), plain_native=(work / "native" / second[0].relative_to(home)).exists(),
                sessions=len(list((work / "store").glob("fs/sessions/*/state.json"))), originals=len(list((work / "store").glob("fs/snapshots/*/native.jsonl"))),
@@ -160,7 +160,10 @@ while time.time() < began + 900:
         for file in sorted((work / "store/fs").rglob("*.json"))[:60]: print("  ", str(file)[-110:], file.stat().st_size)
         for file in sorted((work / "store").glob("fs/**/namespace*.json"))[:2]: print(file.read_text()[-3000:])
         time.sleep(5); service_log(); sys.exit(1)
-    if subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0: print("stored after", round(time.time() - began), "s"); break
+    if not stored and subprocess.run(["xattr", "-p", "user.codexfold.native-zst", str(native)], capture_output=True).returncode == 0:
+        stored = time.time(); print("stored after", round(stored - began), "s", flush=True)
+    # Ordinary folding looks every 2 seconds here, and must leave it alone.
+    if stored and time.time() > stored + 90: print("still there 90 seconds later", flush=True); break
     time.sleep(2)
 else: print("RESULT the packed file was not stored in 15 minutes"); bad.append("not stored"); service_log()
 print("RESULT the stored file: allocated", native.stat().st_blocks * 512, "of", packed.stat().st_size, "bytes, unpacks to the same:",
