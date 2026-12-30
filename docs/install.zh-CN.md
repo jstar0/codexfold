@@ -111,7 +111,7 @@ codexfold fs service status
 
 ## 更新
 
-更新前要完全退出 Codex，否则命令会拒绝执行。已经折好的会话照样能读。换上新版后如果起不来，会自动换回旧版。
+更新前要完全退出 Codex，否则命令会拒绝执行。已经折叠的会话不用转换格式。换上新版后如果起不来，会自动换回旧版。如果有会话读出来全是零或已经打不开，先保留所有文件，看看[更新后能恢复哪些内容](releases/v0.6.0-beta.4.md)。
 
 - **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，用新的替换 `~/.local/bin/codexfold-app`，再运行 `codexfold-app install`。
 - **macOS**：在源码文件夹里运行 `git pull && ./scripts/build-macos.sh`，再运行它打印的安装命令。

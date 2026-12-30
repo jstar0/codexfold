@@ -111,7 +111,7 @@ It works when the line starts with `daemon=true` and has `mount=true`. On Linux,
 
 ## Update
 
-Quit Codex completely first, or the command refuses. Everything already folded stays readable. If the new version does not start, the old one is put back.
+Quit Codex completely first, or the command refuses. Existing folds need no conversion. If the new version does not start, the old one is put back. If a session already reads back as zeros or cannot be opened, see [what an update can recover](releases/v0.6.0-beta.4.md) before removing anything.
 
 - **Linux**: unpack the new version in another folder and run `codexfold fs service update-binary ./codexfold --apply` there. For the tray icon and window, run `codexfold-app quit`, replace `~/.local/bin/codexfold-app` with the new one and run `codexfold-app install`.
 - **macOS**: run `git pull && ./scripts/build-macos.sh` in the source folder, then the install command it prints.

@@ -6,6 +6,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.6.0-beta.4] - 2026-12-31
+
 ### Added
 
 - The macOS App runs on macOS 26, and can be built with Xcode 26. It needed macOS 27
@@ -980,7 +982,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.3...HEAD
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.4...HEAD
+[0.6.0-beta.4]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.3...v0.6.0-beta.4
 [0.6.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...v0.6.0-beta.2
 [0.6.0-beta.1]: https://github.com/jstar0/codexfold/compare/v0.5.0-beta.1...v0.6.0-beta.1
