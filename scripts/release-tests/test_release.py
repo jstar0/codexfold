@@ -19,20 +19,35 @@ class Checks(unittest.TestCase):
                     files.resolve(bad)
             api.assert_not_called()
             revision = "a" * 40
-            api.side_effect = [{"draft": False, "tag_name": "v1.0.1"}, {"sha": revision}]
-            self.assertEqual(files.resolve("1.0.1"), ("v1.0.1", revision))
+            api.side_effect = [{"draft": False, "tag_name": "v1.0.1", "published_at": "2026-12-28"}, {"sha": revision}]
+            self.assertEqual(files.resolve("1.0.1"), ("v1.0.1", revision, "2026-12-28"))
 
     def test_require_own_successful_ci(self):
-        run = dict(path=".github/workflows/ci.yml", conclusion="success",
+        run = dict(path=".github/workflows/ci.yml", conclusion="success", created_at="2026-12-30",
                    head_repository={"full_name": "owner/project"}, head_sha="b" * 40)
         with patch.dict(files.os.environ, GITHUB_REPOSITORY="owner/project"), patch("files.api") as api:
             api.return_value = run
-            self.assertEqual(files.resolve("123"), ("123", run["head_sha"]))
+            self.assertEqual(files.resolve("123"), ("123", run["head_sha"], run["created_at"]))
             for change in (dict(conclusion="failure"), dict(path="another"), dict(head_repository=None),
                            dict(head_repository={"full_name": "other/project"})):
                 api.return_value = run | change
                 with self.assertRaises(ValueError):
                     files.resolve("123")
+
+    def test_previous_published_release_including_prereleases(self):
+        setup = {"name": "codexfold_0.6.0-beta.3_windows_x86_64_setup.exe"}
+        old = dict(tag_name="v0.6.0-beta.2", draft=False, published_at="2026-12-26", assets=[])
+        current = dict(old, tag_name="v0.6.0-beta.3", prerelease=True, published_at="2026-12-28", assets=[setup])
+        with patch("files.api") as api:
+            api.return_value = [old, dict(old, draft=True, published_at="2026-12-29"), current,
+                                dict(old, tag_name="v1.0.0", published_at="2026-12-31")]
+            self.assertEqual(files.previous_release("2026-12-30"), (current["tag_name"], True))
+            self.assertEqual(files.previous_release("2026-12-28"), (old["tag_name"], False))
+            with self.assertRaises(ValueError):
+                files.previous_release("2026-12-26")
+            api.return_value = [dict(old, tag_name="bad\nsource=tag")]
+            with self.assertRaises(ValueError):
+                files.previous_release("2026-12-30")
 
     def test_changed_archive(self):
         with TemporaryDirectory() as tmp:
