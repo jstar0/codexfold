@@ -50,6 +50,8 @@ For a published release, it checks the downloads against `checksums.txt`.
 
 The **report** job puts one row per system in the run summary. A missing
 result fails the report. Open the corresponding job to see the first error.
+Check **Retained / deferred** even on a successful run. These are counts of
+log lines about retained sessions and deferred reloads across all restarts.
 
 - Windows installs an earlier test build, updates it with the selected
   installer and removes it. Ubuntu 22.04, Ubuntu 24.04 arm64 and Ubuntu
@@ -74,7 +76,7 @@ warnings from the service with the release evidence.
 ## Release
 
 1. Put the new version in `VERSION`, `CHANGELOG.md`, `docs/releases/v<version>.md` and the App's version and build number, in one pull request.
-2. Run `scripts/check-release.sh` and `scripts/test-cross-platform.sh`, and a complete run on a real machine for every platform that has a mount.
+2. Run `scripts/check-release.sh` and `scripts/test-cross-platform.sh`, and a complete run on a real machine for every platform that has a mount. Before tagging, run **Release tests** with the CI run ID of the release commit and review the summary.
 3. Say in the release notes what is new, what was tested and what was not.
 4. Merge, then tag that commit on `main` as `v<version>`. The workflow builds the archives, `checksums.txt` and the release from the notes.
 5. Check an archive against `checksums.txt`, start the program inside it, and look at the release page before making it public.
