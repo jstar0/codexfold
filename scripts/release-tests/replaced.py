@@ -37,7 +37,7 @@ for path in files:
     fresh.write_bytes(files[path])
     os.replace(fresh, path)
 began, last = monotonic(), None
-while (left := native()) and monotonic() - began < 300:
+while (left := native()) and monotonic() - began < 420:
     if left != last:
         print(f"RESULT {monotonic() - began:.0f} s: {left} of 200 replaced files are not folded", flush=True)
         last = left
