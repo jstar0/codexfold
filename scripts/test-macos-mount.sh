@@ -59,4 +59,5 @@ if [[ $status != 0 ]]; then
 fi
 umount "$work/mount" || status=1
 kill "$service"
+wait "$service" || { echo "the service ended with an error: $(tail -1 "$work/serve.log")" >&2; status=1; }
 exit $status

@@ -60,6 +60,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   programs that used sessions waited too or got errors.
 - On macOS, CodexFold notices at once that the service was started again or updated.
   Before, macOS could keep showing it the identity of the old one for minutes.
+- On macOS, the service ends without an error when it is told to stop. Before, its
+  log said "context canceled" each time.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.

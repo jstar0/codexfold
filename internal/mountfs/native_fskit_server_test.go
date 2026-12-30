@@ -68,7 +68,7 @@ func TestNativeFSKitDaemonStatusHeartbeatAdvancesCausally(t *testing.T) {
 		cancel()
 		select {
 		case err := <-done:
-			if err != nil && !errors.Is(err, context.Canceled) {
+			if err != nil {
 				t.Errorf("server shutdown: %v", err)
 			}
 		case <-time.After(5 * time.Second):
