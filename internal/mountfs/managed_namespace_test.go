@@ -538,6 +538,41 @@ func TestManagedNamespaceFailedFoldWaitsForTheFileToChange(t *testing.T) {
 	}
 }
 
+// Switching folding off, or a restore that starts, ends a pass at the next file.
+func TestAStoppedFoldLeavesTheNextReplacementAlone(t *testing.T) {
+	f, store, native, route, _ := namespaceFixture(t)
+	second := route + ".second"
+	if errno := f.Rename(route, second); errno != 0 {
+		t.Fatal(errno)
+	}
+	namespaceNativeReplacement(t, f, route, []byte("{\"replacement\":1}\n"))
+	namespaceNativeReplacement(t, f, second, []byte("{\"replacement\":2}\n"))
+	folds := 0
+	prepare := func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		folds++
+		return namespacePrepare(t, store)(ctx, source, id)
+	}
+	left := func() (count int) {
+		for _, name := range []string{route, second} {
+			if _, err := os.Lstat(filepath.Join(native, name)); err == nil {
+				count++
+			}
+		}
+		return count
+	}
+	if left() != 2 {
+		t.Fatalf("%d of 2 replacements wait", left())
+	}
+	f.SetReplacementFoldStop(func() bool { return folds == 1 })
+	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 1 || left() != 1 {
+		t.Fatalf("after the stop: folds=%d left=%d err=%v", folds, left(), err)
+	}
+	f.SetReplacementFoldStop(func() bool { return false })
+	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 2 || left() != 0 {
+		t.Fatalf("folding again: folds=%d left=%d err=%v", folds, left(), err)
+	}
+}
+
 // A deletion hides its name for good, but not a file that takes the name later:
 // not when that file is created, folded, unfolded or deleted, and not after a
 // restart.

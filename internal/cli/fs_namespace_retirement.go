@@ -17,6 +17,8 @@ import (
 
 func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, enabled func() bool, diagnostics io.Writer) <-chan struct{} {
 	done := make(chan struct{})
+	stopped := func() bool { return !enabled() || restoreAllInProgress(store) }
+	filesystem.SetReplacementFoldStop(stopped)
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(time.Second)
@@ -44,7 +46,7 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				continue
 			}
 			foldingWaits = false
-			if err == nil && enabled() && !restoreAllInProgress(store) {
+			if err == nil && !stopped() {
 				// The enrollment cycle works in the same store. Take turns with
 				// it, or each stops the other again and again.
 				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {

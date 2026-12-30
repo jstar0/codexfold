@@ -1039,11 +1039,10 @@ func applyNativeRename(n *managedNamespace) {
 	n.Move = nil
 }
 
-// FoldNativeReplacements is background-only. Native open files are left alone;
-// a changed source simply remains native until a later stable attempt.
 // A native replacement whose fold failed is left alone for a while if the file
 // stays unchanged. Most failures only met other work in the store, so the first
-// wait is short. Each further failure doubles it.
+// wait is short. Each further failure doubles it. Giving way to a person who
+// needs the store counts as a failure too, which keeps folding out of their way.
 const (
 	failedReplacementFirstRetry = 10 * time.Second
 	failedReplacementRetry      = 10 * time.Minute
@@ -1072,6 +1071,16 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 	return ok && time.Since(failed.at) < failed.wait && failed.sameFile(info)
 }
 
+// SetReplacementFoldStop installs a check that FoldNativeReplacements asks
+// before each file. Once it returns true, the pass ends.
+func (f *Filesystem) SetReplacementFoldStop(stop func() bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replacementFoldStop = stop
+}
+
+// FoldNativeReplacements is background-only. Native open files are left alone;
+// a changed source simply remains native until a later stable attempt.
 func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(context.Context, string, string) (*vfs.Session, io.Closer, error)) error {
 	f.mu.RLock()
 	folded := make(map[string]bool)
@@ -1084,14 +1093,14 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			names = append(names, name)
 		}
 	}
-	root := f.nativeRoot
+	root, stop := f.nativeRoot, f.replacementFoldStop
 	f.mu.RUnlock()
 	deadline := time.Now().Add(replacementPassBudget)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(deadline) || stop != nil && stop() {
 			return nil
 		}
 		f.mu.RLock()
