@@ -207,6 +207,18 @@ func TestScanConcurrentRetirement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// Collection also lists the active directory after taking
+				// its snapshot. A move must stop this pass before deletion.
+				if change != "missing file" && change != "active again" {
+					builder := &gcBuilder{ctx: t.Context(), scanner: s, candidates: make(map[string]CandidateKind)}
+					listErr := builder.discoverSessionGenerations()
+					if !errors.Is(listErr, os.ErrNotExist) || errors.Is(listErr, ErrManagedSessionBusy) != (change == "retired") {
+						t.Fatalf("collection after %s: %v", change, listErr)
+					}
+					if len(builder.candidates) != 0 || len(s.managedStates) != 1 {
+						t.Fatal("collection used an incomplete session list")
+					}
+				}
 				err = s.calculateLogicalBytes()
 				if change != "retired" {
 					if !errors.Is(err, os.ErrNotExist) {
