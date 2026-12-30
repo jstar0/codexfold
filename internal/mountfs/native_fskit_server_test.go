@@ -355,114 +355,6 @@ func TestNativeFSKitServerShutdownNeverServesNotFoundFromTornDownRoutes(t *testi
 	}
 }
 
-func TestNativeFSKitServerNamespaceRefreshGuardCannotCreateMissingPaths(t *testing.T) {
-	root := t.TempDir()
-	nativeRoot := filepath.Join(root, "native")
-	parent := filepath.Join(nativeRoot, "sessions", "2099", "12", "31")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(nativeRoot, "archived_sessions"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	filesystem := NewCanonical()
-	filesystem.SetNativeRoot(nativeRoot)
-	client, stop := startNativeFSKitTestServer(t, filesystem, root)
-	defer stop()
-	defer client.Close()
-
-	filePath := "/sessions/2099/12/31/raced.jsonl"
-	releaseFile := filesystem.beginNativeNamespaceRefresh(filePath)
-	create := fskitproto.NewEncoder(128)
-	create.String(filePath)
-	create.Uint32(uint32(os.O_RDONLY))
-	if _, err := client.Call(fskitproto.OpCreate, create.Data()); fskitproto.ErrorNumber(err) != syscall.ENOENT {
-		t.Fatalf("guarded missing create error = %v, want ENOENT", err)
-	}
-	releaseFile()
-	if _, err := os.Lstat(filepath.Join(parent, "raced.jsonl")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("guarded refresh created a missing file: %v", err)
-	}
-
-	directoryPath := "/sessions/2099/12/31/raced-directory"
-	releaseDirectory := filesystem.beginNativeNamespaceRefresh(directoryPath)
-	mkdir := fskitproto.NewEncoder(128)
-	mkdir.String(directoryPath)
-	mkdir.Uint32(0o700)
-	if _, err := client.Call(fskitproto.OpMkdir, mkdir.Data()); fskitproto.ErrorNumber(err) != syscall.ENOENT {
-		t.Fatalf("guarded missing mkdir error = %v, want ENOENT", err)
-	}
-	releaseDirectory()
-	if _, err := os.Lstat(filepath.Join(parent, "raced-directory")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("guarded refresh created a missing directory: %v", err)
-	}
-
-	created, err := client.Call(fskitproto.OpCreate, create.Data())
-	if err != nil {
-		t.Fatalf("ordinary create after guard: %v", err)
-	}
-	decoder := fskitproto.NewDecoder(created)
-	handle, err := decoder.Uint64()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := decoder.Entry(); err != nil || decoder.Done() != nil {
-		t.Fatalf("decode ordinary create after guard: %v", err)
-	}
-	callNativeFSKitHandle(t, client, fskitproto.OpRelease, handle)
-	if _, err := client.Call(fskitproto.OpMkdir, mkdir.Data()); err != nil {
-		t.Fatalf("ordinary mkdir after guard: %v", err)
-	}
-}
-
-func TestNativeFSKitServerNamespaceRefreshLeavesExistingFileUnchanged(t *testing.T) {
-	root := t.TempDir()
-	nativeRoot := filepath.Join(root, "native")
-	parent := filepath.Join(nativeRoot, "sessions", "2099", "12", "31")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(nativeRoot, "archived_sessions"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(parent, "external.jsonl")
-	want := []byte("external-content\n")
-	if err := os.WriteFile(target, want, 0o640); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Lstat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	filesystem := NewCanonical()
-	filesystem.SetNativeRoot(nativeRoot)
-	client, stop := startNativeFSKitTestServer(t, filesystem, root)
-	defer stop()
-	defer client.Close()
-
-	filePath := "/sessions/2099/12/31/external.jsonl"
-	release := filesystem.beginNativeNamespaceRefresh(filePath)
-	create := fskitproto.NewEncoder(128)
-	create.String(filePath)
-	create.Uint32(uint32(os.O_RDONLY))
-	if _, err := client.Call(fskitproto.OpCreate, create.Data()); fskitproto.ErrorNumber(err) != syscall.EEXIST {
-		release()
-		t.Fatalf("guarded existing create error = %v, want EEXIST", err)
-	}
-	release()
-	after, err := os.Lstat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) || after.Mode() != before.Mode() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-		t.Fatalf("refresh changed native file: bytes=%q mode=%v size=%d mtime=%s", got, after.Mode(), after.Size(), after.ModTime())
-	}
-}
-
 func TestNativeFSKitServerStreamsLargeVirtualReadAsOneResponse(t *testing.T) {
 	root := t.TempDir()
 	filesystem := NewCanonical()
@@ -989,6 +881,51 @@ func TestNativeFSKitServerWritesAtTheGivenOffset(t *testing.T) {
 	}
 	if !bytes.Equal(got, replacement) {
 		t.Fatalf("random snapshot bytes = %q, want %q", got, replacement)
+	}
+}
+
+// The service never goes through its own mount; see mountid.Own. There is none
+// here, so only the service itself can answer.
+func TestNativeFSKitServerAnswersItsOwnProcessWithoutTheMount(t *testing.T) {
+	root := t.TempDir()
+	mount, native := filepath.Join(root, "mount"), filepath.Join(root, "native")
+	if err := os.MkdirAll(filepath.Join(native, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(native, "sessions", "a.jsonl"), []byte("content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := NewCanonical()
+	filesystem.SetNativeRoot(native)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, done := make(chan struct{}), make(chan error, 1)
+	socket := filepath.Join(shortNativeFSKitTestDir(t, "cfs-"), "daemon.sock")
+	go func() {
+		done <- ServeNativeFSKit(ctx, filesystem, NativeFSKitServerOptions{
+			SocketPath: socket, ResourcePath: filepath.Join(root, "resource.bin"),
+			Token: bytes.Repeat([]byte{0x42}, 32), Generation: 1, BuildSHA256: strings.Repeat("a", 64),
+			MountPoint: mount, OnReady: func() { close(ready) },
+		})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	if identity, err := mountid.Read(mount); err != nil || mountid.Validate(identity) != nil {
+		t.Errorf("identity %q: %v", identity, err)
+	}
+	if info, err := mountid.Lookup(mount)("sessions"); err != nil || !info.IsDir() {
+		t.Errorf("folder: %v", err)
+	}
+	if info, err := mountid.Files()(filepath.Join(mount, "sessions", "a.jsonl")); err != nil || !info.Mode().IsRegular() || info.Size() != 8 {
+		t.Errorf("file: %v", err)
+	}
+	cancel()
+	<-done
+	if _, err := mountid.Read(mount); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a service that ended still answers: %v", err)
 	}
 }
 

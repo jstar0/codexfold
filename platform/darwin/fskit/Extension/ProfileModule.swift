@@ -121,7 +121,7 @@ final class CodexFoldFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations 
             logger.notice("daemon socket connected; sending ping")
             try client.ping()
             logger.notice("daemon ping succeeded")
-            let volume = try CodexFoldVolume(volumeID: volumeID, client: client)
+            let volume = try CodexFoldVolume.make(volumeID: volumeID, client: client)
             lock.lock()
             activeResourceURL = scoped ? url : nil
             activeVolume = volume
@@ -169,7 +169,7 @@ final class CodexFoldFileSystem: FSUnaryFileSystem, FSUnaryFileSystemOperations 
     }
 }
 
-private final class CodexFoldPrefetchChannel {
+final class CodexFoldPrefetchChannel {
     let connection: WireConnection
     let handle: UInt64
     let generation: UInt64
@@ -208,7 +208,7 @@ private final class CodexFoldPrefetchChannel {
     }
 }
 
-private final class CodexFoldIO {
+final class CodexFoldIO {
     // Keep the cache bounded while amortizing the FSKit-to-daemon round trip.
     // A 12 MiB block aligns with the mounted reader's 4 MiB requests and lets
     // eight workers maintain a 96 MiB horizon when the kernel cache is off.
@@ -888,11 +888,13 @@ private final class CodexFoldIO {
     }
 }
 
-private final class CodexFoldItem: FSItem {
+final class CodexFoldItem: FSItem {
     private let lock = NSLock()
     private var storedEntry: WireEntry
     private var storedIO: CodexFoldIO?
     private(set) var deleted = false
+    private(set) var isOpen = false
+    private var isHeld = false
 
     init(entry: WireEntry) {
         storedEntry = entry
@@ -908,7 +910,6 @@ private final class CodexFoldItem: FSItem {
     func update(_ entry: WireEntry) {
         lock.lock()
         storedEntry = entry
-        deleted = false
         let currentIO = storedIO
         lock.unlock()
         currentIO?.updateFileSize(entry.size)
@@ -917,6 +918,13 @@ private final class CodexFoldItem: FSItem {
     func markDeleted() {
         lock.lock()
         deleted = true
+        lock.unlock()
+    }
+
+    func move(to path: String) {
+        lock.lock()
+        storedEntry.path = path
+        storedEntry.name = String(path.split(separator: "/").last ?? "/")
         lock.unlock()
     }
 
@@ -932,6 +940,18 @@ private final class CodexFoldItem: FSItem {
         storedIO = io
         lock.unlock()
         return previous
+    }
+
+    /// Notes who needs the handle: programs that have the file open, and `held`.
+    /// Returns it once nobody does.
+    func needIO(open: Bool? = nil, held: Bool? = nil) -> CodexFoldIO? {
+        lock.lock()
+        defer { lock.unlock() }
+        isOpen = open ?? isOpen
+        isHeld = held ?? isHeld
+        guard !isOpen, !isHeld else { return nil }
+        defer { storedIO = nil }
+        return storedIO
     }
 
     func removeIO(ifSame expected: CodexFoldIO) -> CodexFoldIO? {
@@ -970,15 +990,20 @@ private final class CodexFoldItem: FSItem {
     }
 }
 
-private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWriteHandler, FSVolume.DataCacheHandler, FSVolume.XattrHandler {
-    private let logger = Logger(
+/// Everything the volume does, independent of the macOS version. macOS 27 and
+/// macOS 26 ask for the same work through different interfaces: the subclasses
+/// in VolumeHandlers.swift and VolumeOperations.swift only pass requests on.
+/// What both versions ask for in the same way is marked `@objc` here.
+class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
+    let logger = Logger(
         subsystem: "vip.jstar.codexfold.fskitprofileprobe.module",
         category: "coherency"
     )
     private let client: DaemonClient
     private let itemLock = NSLock()
-    private let directoryEnumerations = DirectoryEnumerationCache<WireEntry>()
+    private let listings = DirectoryListings<WireEntry>()
     private var items: [UInt64: CodexFoldItem] = [:]
+    private let known = KnownFiles<CodexFoldItem>()
     private var rootItem: CodexFoldItem
     private var namespaceVersion: UInt64
     private var namespaceTimer: DispatchSourceTimer?
@@ -992,7 +1017,20 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         super.init(volumeID: volumeID, volumeName: FSFileName(string: "CodexFold"))
     }
 
-    var supportedVolumeCapabilities: FSVolume.SupportedCapabilities {
+    static func make(volumeID: FSVolume.Identifier, client: DaemonClient) throws -> CodexFoldVolume {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            return try CodexFoldHandlerVolume(volumeID: volumeID, client: client)
+        }
+        #endif
+        return try CodexFoldOperationsVolume(volumeID: volumeID, client: client)
+    }
+
+    /// Asks the kernel to forget what it keeps of an item. Only macOS 27 can be
+    /// asked.
+    func dropKernelCache(of item: CodexFoldItem, revoke: Bool, reason: String) {}
+
+    @objc var supportedVolumeCapabilities: FSVolume.SupportedCapabilities {
         let capabilities = FSVolume.SupportedCapabilities()
         capabilities.supportsPersistentObjectIDs = false
         capabilities.supportsSymbolicLinks = false
@@ -1010,7 +1048,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         return capabilities
     }
 
-    var volumeStatistics: FSStatFSResult {
+    @objc var volumeStatistics: FSStatFSResult {
         let result = FSStatFSResult(fileSystemTypeName: "codexfold")
         do {
             let stat = try client.statfs()
@@ -1041,63 +1079,26 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
     var maximumXattrSize: Int { 16 * 1024 * 1024 - 8192 }
     var restrictsOwnershipChanges: Bool { false }
     var truncatesLongNames: Bool { false }
-    var enableOpenUnlinkEmulation: Bool { true }
+    @objc var enableOpenUnlinkEmulation: Bool { true }
 
-    // FSKit on the running macOS dispatches activateWithOptions:replyHandler:
-    // (FSVolume.Operations), while the current SDK's FSVolume.Handler names the
-    // requirement activateVolume(options:replyHandler:). Satisfy the SDK here
-    // and keep the runtime entry point on the legacy alias below.
-    func activateVolume(
-        options: FSTaskOptions,
-        replyHandler: @escaping @Sendable (FSActivateResult?, (any Error)?) -> Void
-    ) {
-        activateVolumeImpl(options: options, replyHandler: replyHandler)
+    func activate() throws -> CodexFoldItem {
+        let entry = try getattr("/")
+        rootItem.update(entry)
+        itemLock.lock()
+        items = [entry.nodeID: rootItem]
+        known.add(rootItem, at: "/")
+        namespaceVersion = entry.namespaceID
+        itemLock.unlock()
+        startNamespaceMonitor()
+        return rootItem
     }
 
-    // Legacy runtime alias: FSKit on the installed OS calls this selector.
-    @objc(activateWithOptions:replyHandler:)
-    func activateLegacy(
-        options: FSTaskOptions,
-        replyHandler: @escaping @Sendable (FSActivateResult?, (any Error)?) -> Void
-    ) {
-        activateVolumeImpl(options: options, replyHandler: replyHandler)
-    }
-
-    private func activateVolumeImpl(
-        options: FSTaskOptions,
-        replyHandler: @escaping @Sendable (FSActivateResult?, (any Error)?) -> Void
-    ) {
-        do {
-            let entry = try client.getattr("/")
-            rootItem.update(entry)
-            itemLock.lock()
-            items = [entry.nodeID: rootItem]
-            namespaceVersion = entry.namespaceID
-            itemLock.unlock()
-            startNamespaceMonitor()
-            replyHandler(FSActivateResult(rootItem: rootItem), nil)
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func deactivateVolume(options: FSDeactivateOptions, replyHandler: @escaping @Sendable ((any Error)?) -> Void) {
-        deactivateVolumeImpl(options: options, replyHandler: replyHandler)
-    }
-
-    // Legacy runtime alias: FSKit on the installed OS calls this selector.
-    @objc(deactivateWithOptions:replyHandler:)
-    func deactivateLegacy(options: FSDeactivateOptions, replyHandler: @escaping @Sendable ((any Error)?) -> Void) {
-        deactivateVolumeImpl(options: options, replyHandler: replyHandler)
-    }
-
-    private func deactivateVolumeImpl(options: FSDeactivateOptions, replyHandler: @escaping @Sendable ((any Error)?) -> Void) {
+    func deactivate() {
         stopNamespaceMonitor()
         closeAllItems()
-        replyHandler(nil)
     }
 
-    func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
+    @objc func mount(options: FSTaskOptions, replyHandler: @escaping ((any Error)?) -> Void) {
         do {
             try client.ping()
             replyHandler(nil)
@@ -1106,14 +1107,14 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         }
     }
 
-    func unmount(replyHandler: @escaping () -> Void) {
+    @objc func unmount(replyHandler: @escaping () -> Void) {
         stopNamespaceMonitor()
         try? synchronizeNow()
         closeAllItems()
         replyHandler()
     }
 
-    func synchronize(flags: FSSyncFlags, replyHandler: @escaping ((any Error)?) -> Void) {
+    @objc func synchronize(flags: FSSyncFlags, replyHandler: @escaping ((any Error)?) -> Void) {
         do {
             try synchronizeNow()
             replyHandler(nil)
@@ -1126,110 +1127,115 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         try client.sync()
     }
 
-    func lookupItem(
-        named name: FSFileName,
-        in directory: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSLookupItemResult?, (any Error)?) -> Void
-    ) {
-        guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
-            replyHandler(nil, POSIXError(.ENOTDIR))
-            return
-        }
-        guard let nameString = name.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
+    func lookup(_ name: FSFileName, in directory: FSItem) throws -> (item: CodexFoldItem, entry: WireEntry) {
+        let path = try path(of: name, in: directory)
         do {
-            let entry = try client.getattr(join(directory.entry.path, nameString))
-            let item = item(for: entry)
-            replyHandler(
-                FSLookupItemResult(foundItem: item, itemName: FSFileName(string: entry.name), itemAttributes: attributes(for: entry)),
-                nil
-            )
+            let entry = try getattr(path)
+            return (item(for: entry), entry)
         } catch {
             // Diagnostic: record every lookup failure so the restart window
             // shows exactly which errno reaches the kernel.
-            logger.notice("lookup failed path=\(self.join(directory.entry.path, nameString), privacy: .public) error=\(String(describing: error), privacy: .public)")
-            // A vanished backend is a transport condition, not a statement
-            // about the name: the daemon restarts under ordinary operation and
-            // the contract forbids showing Codex "file not found" for a path
-            // that exists. Report the backend as busy so FSKit retries the
-            // lookup instead of minting a negative cache entry; recovery
-            // reconnects within the ten-second budget.
-            if isWireTransportError(error) {
-                replyHandler(nil, POSIXError(.EAGAIN))
-                return
-            }
-            replyHandler(nil, error)
+            logger.notice("lookup failed path=\(path, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            guard isWireTransportError(error) else { throw error }
+            // The service is away, which says nothing about the name. After any
+            // error here macOS drops the file: it tells a program that deletes
+            // it that this worked and never asks for the deletion, and answers
+            // "not found" to one that replaces it. So a file that was there is
+            // still there. What happens to it next asks the service again, and
+            // that answer is passed on as it is.
+            if let item = known[path], !item.deleted { return (item, item.entry) }
+            throw POSIXError(.EAGAIN)
         }
     }
 
-    func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
+    private func getattr(_ path: String) throws -> WireEntry {
+        withKnownNumbers(try client.getattr(path))
+    }
+
+    /// What a change has made of a file. The change is made, so this waits for
+    /// the service for as long as the change does.
+    private func getattr(afterChangeOf path: String) throws -> WireEntry {
+        withKnownNumbers(try client.getattr(path, waiting: changeTimeout))
+    }
+
+    private func readDir(_ path: String) throws -> [WireEntry] {
+        try client.readDir(path).map(withKnownNumbers)
+    }
+
+    /// A file keeps its number for as long as the kernel knows it. The service
+    /// gives it another one when it is folded; the kernel would then find the
+    /// same file twice, and refuse to replace it or not delete it.
+    private func withKnownNumbers(_ entry: WireEntry) -> WireEntry {
+        var entry = entry
+        if let item = known[entry.path], item.entry.type == entry.type {
+            entry.nodeID = item.entry.nodeID
+        }
+        let parent = entry.path.lastIndex(of: "/").map { String(entry.path[..<$0]) } ?? ""
+        entry.parentID = known[parent.isEmpty ? "/" : parent]?.entry.nodeID ?? entry.parentID
+        return entry
+    }
+
+    private func path(of name: FSFileName, in directory: FSItem) throws -> String {
+        guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
+            throw POSIXError(.ENOTDIR)
+        }
+        guard let name = name.string else { throw POSIXError(.EINVAL) }
+        return join(directory.entry.path, name)
+    }
+
+    @objc func reclaimItem(_ item: FSItem, replyHandler: @escaping ((any Error)?) -> Void) {
         guard let item = item as? CodexFoldItem else {
             replyHandler(POSIXError(.EINVAL))
             return
         }
         itemLock.lock()
-        let reclaimed = item.tryReclaim { [self] in
+        defer { itemLock.unlock() }
+        let reclaim = { [self] in
             closeIO(item.replaceIO(nil))
             if items[item.entry.nodeID] === item && item !== rootItem {
                 items.removeValue(forKey: item.entry.nodeID)
             }
         }
-        itemLock.unlock()
-        replyHandler(reclaimed ? nil : nil)
+        // macOS 26 cannot say whether a lookup is just returning the item. There
+        // it stays known until FSKit lets go of it as well.
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            _ = item.tryReclaim {
+                reclaim()
+                self.known.forget(item, at: item.entry.path)
+            }
+        } else {
+            reclaim()
+        }
+        #else
+        reclaim()
+        #endif
+        replyHandler(nil)
     }
 
-    func createItem(
-        named name: FSFileName,
+    func create(
+        _ name: FSFileName,
         type: FSItem.ItemType,
         in directory: FSItem,
-        attributes newAttributes: FSItem.SetAttributesRequest,
-        context: FSContext,
-        replyHandler: @escaping (FSCreateItemResult?, (any Error)?) -> Void
-    ) {
-        guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
-            replyHandler(nil, POSIXError(.ENOTDIR))
-            return
-        }
-        guard let nameString = name.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        let itemPath = join(directory.entry.path, nameString)
+        attributes newAttributes: FSItem.SetAttributesRequest
+    ) throws -> (item: CodexFoldItem, entry: WireEntry, directory: WireEntry) {
+        let itemPath = try path(of: name, in: directory)
         var createdType: FSItem.ItemType?
         do {
-            var entry: WireEntry
             switch type {
             case .file:
-                let created = try client.create(itemPath, flags: O_RDWR)
-                try client.handleOperation(.release, handle: created.1, connection: created.0)
-                created.0.close()
+                try client.create(itemPath)
                 createdType = .file
-                entry = created.2
             case .directory:
                 try client.mkdir(itemPath, mode: newAttributes.isValid(.mode) ? newAttributes.mode : 0o700)
                 createdType = .directory
-                entry = try client.getattr(itemPath)
             default:
                 throw POSIXError(.ENOTSUP)
             }
             try applyAttributes(newAttributes, path: itemPath, type: type)
-            entry = try client.getattr(itemPath)
+            let entry = try getattr(afterChangeOf: itemPath)
             let item = item(for: entry)
-            let directoryEntry = try client.getattr(directory.entry.path)
-            directory.update(directoryEntry)
-            replyHandler(
-                FSCreateItemResult(
-                    newItem: item,
-                    newItemName: FSFileName(string: entry.name),
-                    newItemAttributes: attributes(for: entry),
-                    directoryAttributes: attributes(for: directoryEntry),
-                    freeSpace: freeSpaceSnapshot()
-                ),
-                nil
-            )
+            return (item, entry, try refresh(directory))
         } catch {
             // FSKit can retry createItem after a post-create metadata failure. Do
             // not leave a half-created native entry that turns that retry into
@@ -1237,431 +1243,265 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             if let createdType {
                 try? client.remove(itemPath, directory: createdType == .directory)
             }
-            replyHandler(nil, error)
+            throw error
         }
     }
 
-    func createSymbolicLink(
-        named name: FSFileName,
-        in directory: FSItem,
-        attributes: FSItem.SetAttributesRequest,
-        linkContents: FSFileName,
-        context: FSContext,
-        replyHandler: @escaping (FSCreateSymlinkResult?, (any Error)?) -> Void
-    ) {
-        replyHandler(nil, POSIXError(.ENOTSUP))
+    private func refresh(_ directory: FSItem) throws -> WireEntry {
+        guard let directory = directory as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        // What was changed in the folder is done, whether or not this answers.
+        guard let entry = try? getattr(directory.entry.path) else { return directory.entry }
+        directory.update(entry)
+        return entry
     }
 
-    func createLink(
-        to item: FSItem,
-        named name: FSFileName,
-        in directory: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSCreateLinkResult?, (any Error)?) -> Void
-    ) {
-        replyHandler(nil, POSIXError(.ENOTSUP))
-    }
-
-    func renameItem(
+    func rename(
         _ item: FSItem,
-        inDirectory sourceDirectory: FSItem,
         named sourceName: FSFileName,
+        in sourceDirectory: FSItem,
         to destinationName: FSFileName,
-        inDirectory destinationDirectory: FSItem,
-        overItem: FSItem?,
-        context: FSContext,
-        replyHandler: @escaping (FSRenameItemResult?, (any Error)?) -> Void
-    ) {
+        in destinationDirectory: FSItem,
+        over overItem: FSItem?
+    ) throws -> (item: WireEntry, source: WireEntry, destination: WireEntry) {
         guard let item = item as? CodexFoldItem,
               let sourceDirectory = sourceDirectory as? CodexFoldItem,
-              let destinationDirectory = destinationDirectory as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        guard let sourceNameString = sourceName.string, let destinationNameString = destinationName.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
+              let destinationDirectory = destinationDirectory as? CodexFoldItem,
+              let sourceNameString = sourceName.string,
+              let destinationNameString = destinationName.string else {
+            throw POSIXError(.EINVAL)
         }
         let sourcePath = join(sourceDirectory.entry.path, sourceNameString)
         let destinationPath = join(destinationDirectory.entry.path, destinationNameString)
-        do {
-            try client.rename(sourcePath, destinationPath)
-            let renamedEntry = try client.getattr(destinationPath)
-            item.update(renamedEntry)
-            let sourceEntry = try client.getattr(sourceDirectory.entry.path)
-            let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try client.getattr(destinationDirectory.entry.path)
-            sourceDirectory.update(sourceEntry)
-            destinationDirectory.update(destinationEntry)
-            if let overItem = overItem as? CodexFoldItem {
-                overItem.markDeleted()
-                removeCached(overItem)
-            }
-            replyHandler(
-                FSRenameItemResult(
-                    newName: FSFileName(string: renamedEntry.name),
-                    renamedItemAttributes: attributes(for: renamedEntry),
-                    sourceDirectoryAttributes: attributes(for: sourceEntry),
-                    destinationDirectoryAttributes: attributes(for: destinationEntry),
-                    overItemAttributes: nil,
-                    freeSpace: freeSpaceSnapshot()
-                ),
-                nil
-            )
-        } catch {
-            replyHandler(nil, error)
+        let replaced = overItem as? CodexFoldItem
+        if let replaced { hold(replaced) }
+        defer { if let replaced { letGo(replaced) } }
+        try client.rename(sourcePath, destinationPath, nodeID: item.entry.nodeID)
+        for (moved, path) in known.move(from: sourcePath, to: destinationPath) { moved.move(to: path) }
+        item.move(to: destinationPath)
+        known.add(item, at: destinationPath)
+        let renamedEntry = (try? getattr(afterChangeOf: destinationPath)) ?? item.entry
+        item.update(renamedEntry)
+        let sourceEntry = try refresh(sourceDirectory)
+        let destinationEntry = sourceDirectory === destinationDirectory ? sourceEntry : try refresh(destinationDirectory)
+        if let replaced {
+            replaced.markDeleted()
+            removeCached(replaced)
         }
+        return (renamedEntry, sourceEntry, destinationEntry)
     }
 
-    func removeItem(
+    func remove(
         _ item: FSItem,
         named name: FSFileName,
-        from directory: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSRemoveItemResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem, let directory = directory as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        guard let nameString = name.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
+        from directory: FSItem
+    ) throws -> (item: WireEntry, directory: WireEntry) {
+        guard let item = item as? CodexFoldItem, let directory = directory as? CodexFoldItem,
+              let nameString = name.string else {
+            throw POSIXError(.EINVAL)
         }
         let removedEntry = item.entry
-        do {
-            try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
-            item.markDeleted()
-            closeIO(item.replaceIO(nil))
-            removeCached(item)
-            let directoryEntry = try client.getattr(directory.entry.path)
-            directory.update(directoryEntry)
-            replyHandler(
-                FSRemoveItemResult(
-                    itemAttributes: attributes(for: removedEntry),
-                    directoryAttributes: attributes(for: directoryEntry),
-                    freeSpace: freeSpaceSnapshot()
-                ),
-                nil
-            )
-        } catch {
-            replyHandler(nil, error)
+        try client.remove(join(directory.entry.path, nameString), directory: removedEntry.type == .directory)
+        // A program may have opened the file just before. It keeps what it opened
+        // until it closes the file, as on any disk.
+        item.markDeleted()
+        removeCached(item)
+        return (removedEntry, try refresh(directory))
+    }
+
+    /// Opens a file that is about to be replaced. A program may have found it
+    /// just before and opens it next. The name is there all the time, so that
+    /// program must get a file.
+    private func hold(_ item: CodexFoldItem) {
+        guard item.entry.type == .file else { return }
+        _ = item.needIO(held: true)
+        _ = try? ensureIO(item, writable: false)
+    }
+
+    /// FSKit does not say when nobody can open a replaced file any more, and may
+    /// keep it for hours. Finding and opening a file is one step for a program.
+    private func letGo(_ item: CodexFoldItem) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.closeIO(item.needIO(held: false))
         }
     }
 
-    func getAttributes(
-        _ desiredAttributes: FSItem.GetAttributesRequest,
-        of item: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSGetAttributesResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
+    /// The name to ask the service about. A deleted file has none, and the next
+    /// file of that name is another one.
+    private func name(of item: CodexFoldItem) throws -> String {
+        guard !item.deleted else { throw POSIXError(.ENOENT) }
+        return item.entry.path
+    }
+
+    func entry(of item: FSItem) throws -> WireEntry {
+        guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        guard !item.deleted else { return item.entry }
         do {
-            let entry = try client.getattr(item.entry.path)
+            let entry = try getattr(item.entry.path)
             item.update(entry)
-            replyHandler(FSGetAttributesResult(attributes: attributes(for: entry)), nil)
+            return entry
         } catch {
-            // Same contract as lookupItem: a transport failure means the
-            // backend is restarting, not that the item is gone. EAGAIN asks
-            // FSKit to retry rather than surface a phantom ENOENT.
-            if isWireTransportError(error) {
-                logger.notice("getAttributes during backend recovery path=\(item.entry.path, privacy: .public) error=\(String(describing: error), privacy: .public)")
-                replyHandler(nil, POSIXError(.EAGAIN))
-                return
-            }
-            replyHandler(nil, error)
+            guard isWireTransportError(error) else { throw error }
+            logger.notice("getAttributes during backend recovery path=\(item.entry.path, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            // macOS 26 asks for this right after the lookup, and drops the file
+            // after an error here too.
+            return item.entry
         }
     }
 
-    func setAttributes(
-        _ newAttributes: FSItem.SetAttributesRequest,
-        on item: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSSetAttributesResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            item.invalidateReadCache()
-            try applyAttributes(newAttributes, path: item.entry.path, type: itemType(item.entry.type))
-            let entry = try client.getattr(item.entry.path)
-            item.update(entry)
-            replyHandler(FSSetAttributesResult(attributes: attributes(for: entry), freeSpace: freeSpaceSnapshot()), nil)
-        } catch {
-            replyHandler(nil, error)
-        }
+    func change(_ newAttributes: FSItem.SetAttributesRequest, on item: FSItem) throws -> WireEntry {
+        guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        item.invalidateReadCache()
+        let path = try name(of: item)
+        try applyAttributes(newAttributes, path: path, type: itemType(item.entry.type))
+        let entry = try getattr(afterChangeOf: path)
+        item.update(entry)
+        return entry
     }
 
-    func enumerateDirectory(
+    func enumerate(
         _ directory: FSItem,
         startingAt cookie: FSDirectoryCookie,
         verifier: FSDirectoryVerifier,
         attributes desiredAttributes: FSItem.GetAttributesRequest?,
-        packer: FSDirectoryEntryPacker,
-        context: FSContext,
-        replyHandler: @escaping (FSEnumerateDirectoryResult?, (any Error)?) -> Void
-    ) {
+        packer: FSDirectoryEntryPacker
+    ) throws -> FSDirectoryVerifier {
         guard let directory = directory as? CodexFoldItem, directory.entry.type == .directory else {
-            replyHandler(nil, POSIXError(.ENOTDIR))
-            return
+            throw POSIXError(.ENOTDIR)
         }
-        do {
-            let before = try client.getattr(directory.entry.path)
-            if verifier != .initial, verifier.rawValue != before.contentGeneration {
-                throw POSIXError(.ESTALE)
-            }
-            let cached = directoryEnumerations.continuation(
-                node: before.nodeID, generation: before.contentGeneration, start: cookie.rawValue
+        // A program gets the rest of the list it began with, also when files
+        // come and go in the folder meanwhile, as in an ordinary folder.
+        let id: UInt64
+        let entries: [WireEntry]
+        if cookie == .initial {
+            entries = try readDir(directory.entry.path)
+            id = listings.add(entries)
+        } else if let begun = listings[verifier.rawValue] {
+            (id, entries) = (verifier.rawValue, begun)
+        } else {
+            throw POSIXError(.ESTALE)
+        }
+        guard cookie.rawValue <= UInt64(entries.count) else { throw POSIXError(.EINVAL) }
+        for index in Int(cookie.rawValue)..<entries.count {
+            let entry = entries[index]
+            let packed = packer.packEntry(
+                name: FSFileName(string: entry.name),
+                itemType: itemType(entry.type),
+                itemID: FSItem.Identifier(rawValue: entry.nodeID)!,
+                nextCookie: FSDirectoryCookie(rawValue: UInt64(index + 1)),
+                attributes: desiredAttributes == nil ? nil : attributes(for: entry)
             )
-            let entries = try cached ?? client.readDir(directory.entry.path)
-            let after = try client.getattr(directory.entry.path)
-            guard before.contentGeneration == after.contentGeneration else {
-                throw POSIXError(.ESTALE)
-            }
-            if cached == nil {
-                directoryEnumerations.store(node: after.nodeID, generation: after.contentGeneration, entries: entries)
-            }
-            directory.update(after)
-            let currentVersion = after.contentGeneration
-            let start = Int(cookie.rawValue)
-            guard start >= 0, start <= entries.count else {
-                throw POSIXError(.EINVAL)
-            }
-            if verifier != .initial, verifier.rawValue != currentVersion {
-                throw POSIXError(.ESTALE)
-            }
-            for index in start..<entries.count {
-                let entry = entries[index]
-                let packed = packer.packEntry(
-                    name: FSFileName(string: entry.name),
-                    itemType: itemType(entry.type),
-                    itemID: FSItem.Identifier(rawValue: entry.nodeID)!,
-                    nextCookie: FSDirectoryCookie(rawValue: UInt64(index + 1)),
-                    attributes: desiredAttributes == nil ? nil : attributes(for: entry)
-                )
-                if !packed { break }
-            }
-            replyHandler(FSEnumerateDirectoryResult(verifier: currentVersion), nil)
-        } catch {
-            replyHandler(nil, error)
+            if !packed { break }
+        }
+        return FSDirectoryVerifier(rawValue: id)
+    }
+
+    func xattr(_ name: FSFileName, of item: FSItem) throws -> Data {
+        guard let item = item as? CodexFoldItem, let nameString = name.string else { throw POSIXError(.EINVAL) }
+        return try client.getXattr(self.name(of: item), name: nameString)
+    }
+
+    func change(_ name: FSFileName, to value: Data?, of item: FSItem, policy: FSVolume.SetXattrPolicy) throws {
+        guard let item = item as? CodexFoldItem, let nameString = name.string else { throw POSIXError(.EINVAL) }
+        let path = try self.name(of: item)
+        try client.setXattr(path, name: nameString, value: value ?? Data(), policy: UInt32(policy.rawValue))
+        if let entry = try? getattr(path) {
+            item.update(entry)
         }
     }
 
-    func readSymbolicLink(
+    func xattrNames(of item: FSItem) throws -> [FSFileName] {
+        guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        return try client.listXattrs(name(of: item)).map { FSFileName(string: $0) }
+    }
+
+    func readFile(
         _ item: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSReadSymlinkResult?, (any Error)?) -> Void
-    ) {
-        replyHandler(nil, POSIXError(.ENOTSUP))
-    }
-
-    func getXattr(
-        named name: FSFileName,
-        of item: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSGetXattrResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem, let nameString = name.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            let value = try client.getXattr(item.entry.path, name: nameString)
-            guard let result = FSGetXattrResult(xattrValue: value) else {
-                throw POSIXError(.EIO)
-            }
-            replyHandler(result, nil)
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func setXattr(
-        named name: FSFileName,
-        to value: Data?,
-        on item: FSItem,
-        policy: FSVolume.SetXattrPolicy,
-        context: FSContext,
-        replyHandler: @escaping (FSSetXattrResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem, let nameString = name.string else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            try client.setXattr(item.entry.path, name: nameString, value: value ?? Data(), policy: UInt32(policy.rawValue))
-            if let entry = try? client.getattr(item.entry.path) {
-                item.update(entry)
-            }
-            guard let result = FSSetXattrResult(freeSpace: freeSpaceSnapshot()) else {
-                throw POSIXError(.EIO)
-            }
-            replyHandler(result, nil)
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func listXattrs(
-        of item: FSItem,
-        context: FSContext,
-        replyHandler: @escaping (FSListXattrsResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            let names = try client.listXattrs(item.entry.path).map { FSFileName(string: $0) }
-            guard let result = FSListXattrsResult(xattrNames: names) else {
-                throw POSIXError(.EIO)
-            }
-            replyHandler(result, nil)
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func read(
-        from item: FSItem,
         at offset: off_t,
         length: Int,
-        into buffer: FSMutableFileDataBuffer,
-        replyHandler: @escaping (FSReadFileResult?, (any Error)?) -> Void
-    ) {
+        into buffer: FSMutableFileDataBuffer
+    ) throws -> (count: Int, entry: WireEntry) {
         guard let item = item as? CodexFoldItem, item.entry.type == .file, offset >= 0 else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
+            throw POSIXError(.EINVAL)
         }
-        do {
-            let bytesRead = try readWithRecovery(
-                item,
-                offset: Int64(offset),
-                length: length,
-                into: buffer
-            )
-            let entry = item.entry
-            replyHandler(FSReadFileResult(bytesRead: bytesRead, itemAttributes: attributes(for: entry)), nil)
-        } catch {
-            replyHandler(nil, error)
-        }
+        let count = try readWithRecovery(item, offset: Int64(offset), length: length, into: buffer)
+        return (count, item.entry)
     }
 
-    func write(
+    /// `cacheIsStale` says that the file is not what the kernel expects after
+    /// this write.
+    func writeFile(
+        _ item: FSItem,
         contents: Data,
-        to item: FSItem,
-        at offset: off_t,
-        replyHandler: @escaping (FSWriteFileResult?, (any Error)?) -> Void
-    ) {
+        at offset: off_t
+    ) throws -> (count: Int, item: CodexFoldItem, entry: WireEntry, cacheIsStale: Bool) {
         guard let item = item as? CodexFoldItem, item.entry.type == .file, offset >= 0 else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
+            throw POSIXError(.EINVAL)
         }
+        let previousSize = item.entry.size
+        let count = try writeWithRecovery(contents, to: item, offset: Int64(offset))
+        var entry = item.entry
+        if item.deleted {
+            entry.size = max(entry.size, UInt64(offset) + UInt64(count))
+        } else {
+            entry = try getattr(afterChangeOf: entry.path)
+        }
+        let cacheIsStale = writeRequiresKernelCacheInvalidation(
+            previousSize: previousSize,
+            offset: Int64(offset),
+            writtenBytes: count,
+            visibleSize: entry.size
+        )
+        item.update(entry)
+        return (count, item, entry, cacheIsStale)
+    }
+
+    /// Returns whether the kernel may keep what it reads through this opening.
+    func openFile(_ item: FSItem, writable: Bool) throws -> Bool {
+        guard let item = item as? CodexFoldItem else { throw POSIXError(.EINVAL) }
+        guard item.entry.type == .file else { return !writable }
+        let wasOpen = item.isOpen
+        _ = item.needIO(open: true)
         do {
-            let previousSize = item.entry.size
-            let count = try writeWithRecovery(
-                contents,
-                to: item,
-                offset: Int64(offset)
-            )
-            let entry = try client.getattr(item.entry.path)
-            let invalidateKernelCache = writeRequiresKernelCacheInvalidation(
-                previousSize: previousSize,
-                offset: Int64(offset),
-                writtenBytes: count,
-                visibleSize: entry.size
-            )
+            let nativePassthrough = try ensureIO(item, writable: writable).usesNativeReadFD
+            // The health file is another one after every start of the service. The
+            // system keeps what it may cache for as long as a program reads it again
+            // and again, and that program would wait for the new one in vain.
+            return !writable && !nativePassthrough && item.entry.path != "/.codexfold-health"
+        } catch {
+            // Nobody closes what could not be opened.
+            if !wasOpen { closeIO(item.needIO(open: false)) }
+            throw error
+        }
+    }
+
+    /// `last` means that no program has the file open any more. Before that, a
+    /// file without a name stays open: nothing could open it again.
+    func closeFile(_ item: FSItem, last: Bool = true) {
+        guard let item = item as? CodexFoldItem, last || !item.deleted else { return }
+        let closed = last ? item.needIO(open: false) : item.replaceIO(nil)
+        closeIO(closed)
+        if closed?.writable == true, let entry = try? getattr(item.entry.path) {
             item.update(entry)
-            replyHandler(FSWriteFileResult(bytesWritten: count, itemAttributes: attributes(for: entry), freeSpace: freeSpaceSnapshot()), nil)
-            if invalidateKernelCache,
-               let error = setCacheState(
-                   for: item,
-                   cacheMode: .none,
-                   coherencyType: .noCache,
-                   action: .revoke
-               ) {
-                logger.error("normalized write cache revoke failed: \(String(describing: error), privacy: .public)")
-            }
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func open(
-        _ item: FSItem,
-        modes: FSVolume.OpenModes,
-        cacheMode: FSVolume.DataCacheMode,
-        context: FSContext,
-        replyHandler: @escaping (FSOpenItemResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            let writable = modes.contains(.write)
-            var nativePassthrough = false
-            if item.entry.type == .file {
-                let fileIO = try ensureIO(item, writable: writable)
-                nativePassthrough = fileIO.usesNativeReadFD
-            }
-            let coherency: FSVolume.KernelCacheCoherencyType = !writable && !nativePassthrough && cacheMode != .none ? .readCache : .noCache
-            replyHandler(FSOpenItemResult(grantedCoherency: coherency), nil)
-        } catch {
-            replyHandler(nil, error)
-        }
-    }
-
-    func close(_ item: FSItem, context: FSContext, replyHandler: @escaping () -> Void) {
-        if let item = item as? CodexFoldItem {
-            let closed = item.replaceIO(nil)
-            closeIO(closed)
-            if closed?.writable == true {
-                if let entry = try? client.getattr(item.entry.path) {
-                    item.update(entry)
-                }
-            }
-        }
-        replyHandler()
-    }
-
-    func upgrade(
-        _ item: FSItem,
-        cacheMode: FSVolume.DataCacheMode,
-        context: FSContext,
-        replyHandler: @escaping (FSUpgradeItemResult?, (any Error)?) -> Void
-    ) {
-        guard let item = item as? CodexFoldItem else {
-            replyHandler(nil, POSIXError(.EINVAL))
-            return
-        }
-        do {
-            let writable = cacheMode == .readWriteWithCache
-            var nativePassthrough = false
-            if item.entry.type == .file {
-                let fileIO = try ensureIO(item, writable: writable)
-                nativePassthrough = fileIO.usesNativeReadFD
-            }
-            let coherency: FSVolume.KernelCacheCoherencyType = !writable && !nativePassthrough && cacheMode != .none ? .readCache : .noCache
-            replyHandler(FSUpgradeItemResult(grantedCoherency: coherency), nil)
-        } catch {
-            replyHandler(nil, error)
         }
     }
 
     private func item(for entry: WireEntry) -> CodexFoldItem {
         itemLock.lock()
         defer { itemLock.unlock() }
-        if let existing = items[entry.nodeID] {
+        if let existing = known[entry.path], !existing.deleted, existing.entry.type == entry.type {
+            existing.update(entry)
+            items[entry.nodeID] = existing
+            return existing
+        }
+        if let existing = items[entry.nodeID], !existing.deleted {
+            known.forget(existing, at: existing.entry.path)
+            known.add(existing, at: entry.path)
             existing.update(entry)
             return existing
         }
         let item = CodexFoldItem(entry: entry)
         items[entry.nodeID] = item
+        known.add(item, at: entry.path)
         return item
     }
 
@@ -1670,6 +1510,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         if items[item.entry.nodeID] === item {
             items.removeValue(forKey: item.entry.nodeID)
         }
+        known.forget(item, at: item.entry.path)
         itemLock.unlock()
     }
 
@@ -1678,30 +1519,36 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         writable: Bool,
         noLaterThan deadline: AwakeDeadline? = nil
     ) throws -> CodexFoldIO {
-        if let existing = item.io() {
-            if existing.clientEpoch == client.currentEpoch, !writable || existing.writable {
-                return existing
-            }
-            closeIO(item.removeIO(ifSame: existing))
+        let existing = item.io()
+        if let existing, existing.clientEpoch == client.currentEpoch, !writable || existing.writable {
+            return existing
         }
+        let path = try name(of: item)
+        if let existing { closeIO(item.removeIO(ifSame: existing)) }
         // The kernel gives every write its offset, appends included, so no
         // file needs an append mode here.
         let flags: Int32 = writable ? O_RDWR : O_RDONLY
         let binding = try client.openBinding(
-            item.entry.path,
+            path,
             flags: flags,
             noLaterThan: deadline
         )
+        if writable { try binding.connection.setIdleTimeout(changeTimeout) }
         let io = CodexFoldIO(
             client: client,
             connection: binding.connection,
             handle: binding.opened.handle,
-            path: item.entry.path,
+            path: path,
             writable: writable,
             clientEpoch: binding.clientEpoch,
             size: item.entry.size,
             nativeReadFD: binding.opened.nativeReadFD
         )
+        if item.deleted {
+            // Deleted meanwhile. This may be the next file of that name.
+            closeIO(io)
+            throw POSIXError(.ENOENT)
+        }
         let installed = item.installIO(io, requiresWritable: writable)
         closeIO(installed.discarded)
         return installed.selected
@@ -1730,7 +1577,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                 )
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
+                let deadline = recoveryDeadline ?? client.patience(frontendRecoveryTimeout)
                 recoveryDeadline = deadline
                 try client.recover(
                     after: error,
@@ -1745,24 +1592,26 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         throw POSIXError(.ETIMEDOUT)
     }
 
-    /// A write puts the same bytes at the same offset however often it runs, so
-    /// one whose reply was lost is simply sent again.
+    /// Writes, and writes again at the same place when the service goes away
+    /// before it answers.
     private func writeWithRecovery(
         _ contents: Data,
         to item: CodexFoldItem,
         offset: Int64
     ) throws -> Int {
         guard !contents.isEmpty else { return 0 }
-        var recoveryDeadline: AwakeDeadline?
-        var attempts = 0
-
-        while attempts < 8 {
-            let io = try ensureIO(
-                item,
-                writable: true,
-                noLaterThan: recoveryDeadline
-            )
+        let deadline = client.patience(changeTimeout)
+        var requests = 0
+        while requests < 8, !deadline.hasPassed {
+            let io: CodexFoldIO
+            do {
+                io = try ensureIO(item, writable: true, noLaterThan: deadline)
+            } catch {
+                guard isWireTransportError(error) else { throw error }
+                continue
+            }
             io.invalidateReadCache()
+            requests += 1
 
             do {
                 let count = try client.write(
@@ -1777,19 +1626,13 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
                 return count
             } catch {
                 guard isRecoverableBindingError(error) else { throw error }
-                let deadline = recoveryDeadline ?? .after(frontendRecoveryTimeout)
-                recoveryDeadline = deadline
-                try client.recover(
-                    after: error,
-                    observedEpoch: io.clientEpoch,
-                    noLaterThan: deadline
-                )
                 closeIO(item.removeIO(ifSame: io))
-                guard !deadline.hasPassed else { throw POSIXError(.ETIMEDOUT) }
-                attempts += 1
+                // After a timeout the service is still at it, see `withChangeConnection`.
+                if (error as? POSIXError)?.code == .ETIMEDOUT { break }
+                try? client.recover(after: error, observedEpoch: io.clientEpoch, noLaterThan: deadline)
             }
         }
-        throw POSIXError(.ETIMEDOUT)
+        throw POSIXError(.EIO)
     }
 
     private func isRecoverableBindingError(_ error: any Error) -> Bool {
@@ -1885,7 +1728,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         logger.info(
             "namespace refresh previous=\(previousVersion) current=\(current) candidates=\(candidates.count) paths=\(candidatePaths, privacy: .public)"
         )
-        if let rootEntry = try? client.getattr("/") {
+        if let rootEntry = try? getattr("/") {
             rootItem.update(rootEntry)
         }
 
@@ -1902,7 +1745,7 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
             // or an identity mismatch on a successful refresh - retires the item.
             let refreshed: WireEntry
             do {
-                refreshed = try client.getattr(previous.path)
+                refreshed = try getattr(previous.path)
             } catch {
                 if (error as? POSIXError)?.code == .ENOENT {
                     staleItems.append((candidate.nodeID, item))
@@ -1939,45 +1782,24 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         }
         itemLock.unlock()
         for item in changedDirectories {
-            if let error = setCacheState(
-                for: item,
-                cacheMode: .none,
-                coherencyType: .noCache,
-                // The directory still exists. Revoke is reserved for an item
-                // that disappeared; invalidate asks the kernel to discard its
-                // cached directory state without invalidating the live vnode.
-                action: .invalidate
-            ) {
-                logger.error("directory contents cache invalidation failed: \(String(describing: error), privacy: .public)")
-            }
+            // The directory still exists. Revoke is reserved for an item
+            // that disappeared; invalidate asks the kernel to discard its
+            // cached directory state without invalidating the live vnode.
+            dropKernelCache(of: item, revoke: false, reason: "directory contents")
         }
         for item in changedItems {
             item.invalidateReadCache()
-            if let error = setCacheState(
-                for: item,
-                cacheMode: .none,
-                coherencyType: .noCache,
-                // A plain data-cache invalidation does not evict stale vnode
-                // attributes after an external file-size change.
-                action: .revoke
-            ) {
-                logger.error("external change cache revoke failed: \(String(describing: error), privacy: .public)")
-            }
+            // A plain data-cache invalidation does not evict stale vnode
+            // attributes after an external file-size change.
+            dropKernelCache(of: item, revoke: true, reason: "external change")
         }
         for item in removedItems {
             item.invalidateReadCache()
-            if let error = setCacheState(
-                for: item,
-                cacheMode: .none,
-                coherencyType: .noCache,
-                action: .revoke
-            ) {
-                logger.error("external removal cache revoke failed: \(String(describing: error), privacy: .public)")
-            }
+            dropKernelCache(of: item, revoke: true, reason: "external removal")
         }
     }
 
-    private func attributes(for entry: WireEntry) -> FSItem.Attributes {
+    func attributes(for entry: WireEntry) -> FSItem.Attributes {
         let result = FSItem.Attributes()
         result.uid = entry.uid
         result.gid = entry.gid
@@ -1994,13 +1816,8 @@ private final class CodexFoldVolume: FSVolume, FSVolume.Handler, FSVolume.ReadWr
         return result
     }
 
-    private func freeSpaceSnapshot() -> FSFreeSpace {
-        guard let stat = try? client.statfs() else {
-            return FSFreeSpace.noUpdate
-        }
-        let freeSpace = FSFreeSpace()
-        freeSpace.populate(bytes: stat.availableBytes)
-        return freeSpace
+    func availableBytes() -> UInt64? {
+        (try? client.statfs())?.availableBytes
     }
 
     private func itemType(_ type: WireEntryType) -> FSItem.ItemType {

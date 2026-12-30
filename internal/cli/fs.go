@@ -143,6 +143,7 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSRepairRolloutCommand())
 	command.AddCommand(newFSReconcileRolloutCommand())
 	command.AddCommand(newFSNamespaceCommand())
+	command.AddCommand(newFSLookAgainCommand())
 	command.AddCommand(newFSServiceCommand())
 	return command
 }
@@ -768,7 +769,7 @@ func newFSServeCommand() *cobra.Command {
 					}
 				}
 				if frontend == "native-fskit" {
-					filesystem.SetNativeNamespaceRefreshMount(mount)
+					filesystem.SetNameRefresher(func(routes []string) error { return lookAgainInMount(mount, routes) })
 				}
 				if err := filesystem.RecoverNativeAppendTransactions(); err != nil {
 					return fmt.Errorf("recover native append transactions: %w", err)
@@ -1352,6 +1353,9 @@ func newFSServeCommand() *cobra.Command {
 						}
 						stepStarted = time.Now()
 						if err := upsertCanonicalManagedState(store, filesystem, state, route, known, knownRoutes, knownPacks, written, stateOpen, &upsertProfile); err != nil {
+							if errors.Is(err, vfs.ErrSessionRecoveryDeferred) {
+								pendingRecovery[state.SessionID] = true
+							}
 							notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 							continue
 						}
@@ -1368,6 +1372,11 @@ func newFSServeCommand() *cobra.Command {
 						continue
 					}
 					if err := filesystem.UpsertSessionOwned(state.SessionID, managed, resolver); err != nil {
+						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+						continue
+					}
+					if err := managed.DeferredRecovery(); err != nil {
+						pendingRecovery[state.SessionID] = true
 						notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 						continue
 					}
@@ -2278,7 +2287,11 @@ func isRollbackCopy(ctx context.Context, store, nativeRoot, path string, state v
 	if left.Bytes > visible.Size || left.Bytes == 0 && visible.Size != 0 {
 		return false, nil
 	}
-	start, err := hashManagedSessionStart(ctx, managed, left.Bytes)
+	start, err := hashManagedSessionStart(ctx, managed, left.Bytes, false)
+	if errors.Is(err, pack.ErrObjectNotPacked) && state.NativeSnapshot.Path != "" && left.Bytes >= state.BaseBytes {
+		// A previous restore may have stopped just after writing the copy.
+		start, err = hashManagedSessionStart(ctx, managed, left.Bytes, true)
+	}
 	return start.SHA256 == left.SHA256, err
 }
 
@@ -2688,6 +2701,13 @@ func newFSRollbackCommand() *cobra.Command {
 					return err
 				}
 				target, err := managed.MaterializeCurrent(command.Context(), filepath.Clean(targetPath), true)
+				if canonicalNamespace && errors.Is(err, pack.ErrObjectNotPacked) && state.NativeSnapshot.Path != "" {
+					missing := err
+					target, err = managed.MaterializeFromOriginal(command.Context(), filepath.Clean(targetPath))
+					if err != nil {
+						return errors.Join(missing, fmt.Errorf("restore from the retained original: %w", err))
+					}
+				}
 				if err != nil {
 					return err
 				}
@@ -3478,7 +3498,10 @@ func openManagedSessionWith(ctx context.Context, store string, state vfs.Session
 	if namespace {
 		reader, closer = managedObjectReader(store, state.SessionID, resolver)
 	}
-	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader, NativeSnapshot: state.NativeSnapshot})
+	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{
+		Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader,
+		NativeSnapshot: state.NativeSnapshot, ReadOnFullDisk: namespace,
+	})
 	if err != nil {
 		_ = closer.Close()
 		return nil, nil, err
@@ -3583,6 +3606,11 @@ func upsertCanonicalManagedState(
 	if profile != nil {
 		profile.Attach += time.Since(started)
 	}
+	// The file is readable. Leave the reload pending and withhold the
+	// acknowledgement until the checkpoint can be written.
+	if err := managed.DeferredRecovery(); err != nil {
+		return err
+	}
 	recovered := managed.State()
 	if recovered.SessionID != state.SessionID || recovered.Generation == 0 {
 		return errors.New("opened managed session returned an invalid recovered state")
@@ -3623,17 +3651,14 @@ func requireStorageHealth(ctx context.Context, store string) error {
 	if err != nil {
 		return err
 	}
-	if packReport.IssueCount != 0 {
-		return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
+	if err := packReport.Err(); err != nil {
+		return err
 	}
 	foldReport, err := doctorFoldStoreAfter(ctx, store, packReport)
 	if err != nil {
 		return err
 	}
-	if foldReport.IssueCount != 0 {
-		return fmt.Errorf("fold doctor reported %d issues", foldReport.IssueCount)
-	}
-	return nil
+	return foldReport.Err()
 }
 
 func assessStoreMutation(ctx context.Context, store string, projection storage.Projection) (storage.Assessment, error) {
@@ -3901,20 +3926,14 @@ func fsDoctor(ctx context.Context, home string, store string, mount string, defi
 			if err != nil {
 				return err
 			}
-			if packReport.IssueCount != 0 {
-				return fmt.Errorf("pack doctor reported %d issues", packReport.IssueCount)
-			}
-			return nil
+			return packReport.Err()
 		}},
 		{Component: fsctl.ComponentManifest, Run: func(ctx context.Context) error {
 			report, err := doctorFoldStoreAfter(ctx, store, packReport)
 			if err != nil {
 				return err
 			}
-			if report.IssueCount != 0 {
-				return fmt.Errorf("fold doctor reported %d issues", report.IssueCount)
-			}
-			return nil
+			return report.Err()
 		}},
 		{Component: fsctl.ComponentStorage, Run: func(ctx context.Context) error {
 			var err error
@@ -4142,11 +4161,11 @@ func hashPathPrefix(path string, expectedBytes int64, expectedSHA256 string) (vf
 }
 
 func hashManagedSessionVisible(ctx context.Context, session *vfs.Session) (vfs.NativeFile, error) {
-	return hashManagedSessionStart(ctx, session, math.MaxInt64)
+	return hashManagedSessionStart(ctx, session, math.MaxInt64, false)
 }
 
 // hashManagedSessionStart hashes the first limit bytes of what a session shows.
-func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit int64) (vfs.NativeFile, error) {
+func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit int64, fromOriginal bool) (vfs.NativeFile, error) {
 	if session == nil {
 		return vfs.NativeFile{}, errors.New("managed session is required")
 	}
@@ -4158,6 +4177,12 @@ func hashManagedSessionStart(ctx context.Context, session *vfs.Session, limit in
 	hasher := sha256.New()
 	buffer := make([]byte, 64<<10)
 	var offset int64
+	if fromOriginal {
+		offset, err = reader.WriteRetainedBase(ctx, hasher)
+		if err != nil {
+			return vfs.NativeFile{}, errors.Join(err, reader.Close())
+		}
+	}
 	for offset < size {
 		chunk := buffer
 		if remaining := size - offset; int64(len(chunk)) > remaining {

@@ -150,6 +150,9 @@ func (f *Filesystem) reserveFoldAgain(id, route string, observed NativeIdentity)
 	if current == nil || f.managedNamespace.Names[old].Path != route {
 		return reject("there is no folded file at the route")
 	}
+	if current.DeferredRecovery() != nil {
+		return reject("the file is waiting for recovery")
+	}
 	for _, entry := range f.managedNamespace.Names {
 		if entry.Pending && entry.Origin == route {
 			return reject("the route is already claimed")
@@ -183,6 +186,8 @@ func (f *Filesystem) foldAgainAllowedLocked(id, old, route string) error {
 		reason = "the reservation changed"
 	case f.sessions[old] == nil || f.paths[route] != old || f.managedNamespace.Names[old].Path != route:
 		reason = "the route belongs to another file now"
+	case f.sessions[old].DeferredRecovery() != nil:
+		reason = "the file is waiting for recovery"
 	case f.foldedFileOpenLocked(old):
 		reason = "the file is open"
 	case f.foldPaused != nil && f.foldPaused():

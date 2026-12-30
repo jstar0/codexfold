@@ -7,8 +7,12 @@ Every platform is still a preview. This page says what has been tested on each s
 | | What works | How to install |
 |---|---|---|
 | **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
-| **macOS 27** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
+| **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
+
+**The last write on a full disk (unreleased)**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
+
+[Through FUSE on Linux and WinFsp on Windows](https://github.com/jstar0/codexfold/actions/runs/52520293777), the service was killed with the file open. After a restart, the whole file could be read with zero bytes free. The service allowed writes again on its own once there was room. The tests used generated files on GitHub's machines. The macOS test exercised the code behind the mount. It did not run the App. None of these tests cut the power.
 
 ## Linux
 
@@ -46,9 +50,17 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## macOS
 
-**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md).
+**Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
-**Not tested**: a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
+**Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
+
+**Killed again and again on December 28, 2026**, on GitHub's machines with macOS 26 and 27 and an App without a paid signature: in six rounds of 8 minutes the service was killed 243 times while programs wrote, overwrote, renamed, replaced and deleted generated files and CodexFold folded them, most often within milliseconds of a change being asked for. Every confirmed change was there, no program hung, and turning off left every file complete. The service was also kept away for 15 seconds in the middle of 22 operations on each system. Deleting, replacing and shortening a file waited for it and were then made. All others ended with an error after ten seconds and changed nothing.
+
+**Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
+
+**Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
+
+**Not tested**: everyday use on macOS 26, a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 
 ## Windows
 
@@ -100,16 +112,22 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
+On Windows Server, a [test with a missing object](https://github.com/jstar0/codexfold/actions/runs/52568120411/job/162652727619) used a generated file folded by the service. The next version restored the verified original and later writes, including after a retry. A short, changed or missing original stopped restoration. A file already at the same path before the mount was left in place along with the managed copy.
+
 **The tray icon and window**: the pages, buttons and menus were used on the same machine, in light and dark, at 100, 125 and 150%, in English, Simplified and Traditional Chinese. A notification about a failure has not been seen there yet.
 
 **Known limits**
 
-- If the service is killed on a completely full disk, right after a write, the file that was written last may not open until there is room. It stays in the list, programs get an input/output error, and nothing can take its place. Nothing is lost, and it is complete a few seconds after there is room.
+- In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. The next version can serve it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
-**Not tested**: two people on one computer who both use CodexFold, a power cut, everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
+**Two accounts on one computer**. On December 29, 2026, [two runs on Windows Server 2025](https://github.com/jstar0/codexfold/actions/runs/52527818703) installed the published v0.6.0-beta.3 setup in two accounts. WinFsp was already installed. Each account folded four generated files with the same names and different contents. Both wrote with both mounts active. In either order of removal the remaining account could still append and read. After both removals all eight ordinary files and both configurations matched. WinFsp stayed installed.
+
+The first account used the normal service. The second had a separate Windows profile but no second desktop sign-in. [Its sign-in task did not start](https://github.com/jstar0/codexfold/actions/runs/52527400518/job/162511857667), so the test started its mount directly and restored its files before uninstalling.
+
+**Still untested** are two signed-in desktops with both services starting at sign-in, removing a shared WinFsp installed by the setup with two real accounts, a power cut, everyday use over a long time, the Codex desktop app and editor extensions themselves, Windows 10, and arm64 beyond opening the window. The numbers above, except those of the CI, were measured with another antivirus program running. The race detector has not run on Windows.
 
 The first preview with a mount ended with v0.5.0-beta.1 and has been removed. This one shares its folding, formats and settings with the other systems. How it differs is in [The mount on Windows](dev/windows.md).
 

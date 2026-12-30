@@ -24,20 +24,25 @@ type SessionOptions struct {
 	Reader         ObjectReader
 	NativeSnapshot NativeFile
 	DeferRecovery  bool
+	// Only a mount that will retry recovery may serve a file read-only
+	// if the disk filled up after a write and before its checkpoint.
+	ReadOnFullDisk bool
 	Budget         storage.Checker
 	BeforeCOWPhase func(string) error
 }
 
 type Session struct {
-	mu               sync.Mutex
-	state            SessionState
-	statePath        string
-	directory        string
-	source           *source
-	readerLeases     map[uint64]int
-	readerLeaseFiles map[uint64]*storage.Lease
-	writerOpen       bool
-	recoveryDeferred bool
+	mu                       sync.Mutex
+	state                    SessionState
+	statePath                string
+	directory                string
+	source                   *source
+	readerLeases             map[uint64]int
+	readerLeaseFiles         map[uint64]*storage.Lease
+	writerOpen               bool
+	checkpointLockReady      bool
+	recoveryDeferred         error
+	recoverySkippedForWriter bool
 	// unfinishedCOW is the last journal record of a finished copy-on-write
 	// while it could not be written yet, on a full disk for example.
 	unfinishedCOW  *JournalRecord
@@ -179,7 +184,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 	session := &Session{
 		state: state, statePath: statePath, directory: directory, source: &source{view: view},
 		readerLeases: make(map[uint64]int), readerLeaseFiles: make(map[uint64]*storage.Lease),
-		recoveryDeferred: options.DeferRecovery, budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
+		budget: budget, beforeCOWPhase: options.BeforeCOWPhase,
 	}
 	var writer *WriteHandle
 	if reservedLease != nil {
@@ -187,17 +192,21 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		writer = &WriteHandle{session: session, leasePath: leasePath, lease: reservedLease}
 	}
 	if options.DeferRecovery {
+		session.recoveryDeferred = ErrSessionRecoveryDeferred
 		return session, nil, nil
 	}
 	if reservedLease == nil && session.nothingToRecover() {
 		session.prepareReading(session.state.Generation)
 		return session, nil, nil
 	}
-	if err := session.recover(ctx, reservedLease != nil); err != nil {
+	if err := session.recover(ctx, reservedLease != nil, options.ReadOnFullDisk && !reserveWriter); err != nil {
 		if writer != nil {
 			_ = writer.Close()
 		}
 		return nil, nil, err
+	}
+	if session.recoveryDeferred != nil {
+		return session, nil, nil
 	}
 	if recovered, err := LoadSessionState(statePath); err == nil {
 		session.state = recovered
@@ -348,15 +357,37 @@ func (s *Session) releaseReader(generation uint64, source *source) error {
 	return errors.Join(lease.Close(), source.release())
 }
 
+// DeferredRecovery says why this session can only be read until the next reload.
+func (s *Session) DeferredRecovery() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.recoveryDeferred
+}
+
 func (s *Session) OpenWriter() (*WriteHandle, error) {
 	s.mu.Lock()
-	if s.recoveryDeferred {
+	if err := s.recoveryDeferred; err != nil {
 		s.mu.Unlock()
-		return nil, ErrSessionRecoveryDeferred
+		return nil, err
 	}
 	if s.writerOpen {
 		s.mu.Unlock()
 		return nil, ErrWriterBusy
+	}
+	// Publishing the initial state needs no checkpoint lock. Put its file
+	// in place before the first write can fill the disk. Otherwise recovery
+	// on HFS+ can run out of space even before it can check the bytes.
+	if !s.checkpointLockReady && s.state.Generation == 1 {
+		store := filepath.Dir(filepath.Dir(filepath.Dir(s.directory)))
+		lock, err := storage.AcquireOperationLock(store, sessionDeletionCheckpointLockName(s.state.SessionID))
+		if err == nil {
+			err = lock.Close()
+		}
+		if err != nil && !errors.Is(err, storage.ErrOperationLockHeld) {
+			s.mu.Unlock()
+			return nil, err
+		}
+		s.checkpointLockReady = true
 	}
 	leasePath := filepath.Join(s.directory, "writer.lease")
 	lease, err := acquireWriterLease(leasePath)
@@ -622,6 +653,17 @@ func (s *Session) finishCOWLocked() error {
 	return nil
 }
 func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwrite bool) (NativeFile, error) {
+	return s.materializeCurrent(ctx, target, overwrite, false)
+}
+
+// MaterializeFromOriginal is for rollback when a pack lacks a referenced
+// object. Only the base comes from the original. The current delta, storage
+// check, metadata and publication are the same as for a normal rollback.
+func (s *Session) MaterializeFromOriginal(ctx context.Context, target string) (NativeFile, error) {
+	return s.materializeCurrent(ctx, target, true, true)
+}
+
+func (s *Session) materializeCurrent(ctx context.Context, target string, overwrite, fromOriginal bool) (NativeFile, error) {
 	if target == "" {
 		return NativeFile{}, errors.New("materialize target is required")
 	}
@@ -667,6 +709,13 @@ func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwri
 	hasher := sha256.New()
 	buffer := make([]byte, 1<<20)
 	var offset int64
+	if fromOriginal {
+		offset, err = reader.WriteRetainedBase(ctx, io.MultiWriter(temporary, hasher))
+		if err != nil {
+			_ = temporary.Close()
+			return NativeFile{}, err
+		}
+	}
 	for offset < reader.Size() {
 		if err := ctx.Err(); err != nil {
 			_ = temporary.Close()
@@ -688,6 +737,10 @@ func (s *Session) MaterializeCurrent(ctx context.Context, target string, overwri
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			_ = temporary.Close()
 			return NativeFile{}, readErr
+		}
+		if n == 0 {
+			_ = temporary.Close()
+			return NativeFile{}, io.ErrUnexpectedEOF
 		}
 	}
 	if err := temporary.Sync(); err != nil {

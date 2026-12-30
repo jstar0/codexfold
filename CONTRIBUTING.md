@@ -16,7 +16,7 @@ Requirements:
 
 - Go version declared in `go.mod`.
 - Git.
-- Xcode 27 and XcodeGen for native macOS FSKit work.
+- Xcode 26 or 27 and XcodeGen for native macOS FSKit work.
 - Platform prerequisites only when testing the corresponding preview adapter.
 
 Run the common quality gate:

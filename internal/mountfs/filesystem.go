@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -196,23 +195,18 @@ type Filesystem struct {
 	// failedReplacements remembers native replacements whose fold failed, so
 	// the retirement loop does not fold the same unchanged file again every
 	// few seconds. Guarded by mu.
-	failedReplacements map[string]failedNativeReplacement
-	// nativeNamespaceRefreshMount is the live FSKit mount used only to make
-	// externally-created native paths visible after macOS cached a negative
-	// lookup. The in-flight map prevents that refresh probe from ever creating
-	// a path if its native source disappears during the probe.
-	nativeNamespaceRefreshMount    string
-	nativeNamespaceRefreshInFlight map[string]uint32
-	nativeMutationMu               sync.Mutex
-	nativeInternalMutations        map[string]time.Time
-	namespaceVersion               atomic.Uint64
-	activeIO                       atomic.Int64
-	lastIO                         atomic.Int64
-	deletionPublisher              func(vfs.SessionState, string) error
-	pendingManagedUnlinks          map[string]string
-	publishingManagedDeletions     map[string]struct{}
-	deletedManagedSessions         map[string]struct{}
-	stalePending                   []string
+	failedReplacements         map[string]failedNativeReplacement
+	refreshNames               func(routes []string) error
+	nativeMutationMu           sync.Mutex
+	nativeInternalMutations    map[string]time.Time
+	namespaceVersion           atomic.Uint64
+	activeIO                   atomic.Int64
+	lastIO                     atomic.Int64
+	deletionPublisher          func(vfs.SessionState, string) error
+	pendingManagedUnlinks      map[string]string
+	publishingManagedDeletions map[string]struct{}
+	deletedManagedSessions     map[string]struct{}
+	stalePending               []string
 	// abandoned holds the reservations that were given up but are still there,
 	// each with what removes its leftovers.
 	abandoned          map[string]func(string) error
@@ -239,15 +233,14 @@ func NewCanonical() *Filesystem {
 	filesystem := &Filesystem{
 		sessions: make(map[string]*vfs.Session), owners: make(map[string]*sessionOwner), paths: make(map[string]string),
 		retained: make(map[string]string), nativeFirst: make(map[string]struct{}),
-		directories:                    map[string]struct{}{`/`: {}},
-		directoryStates:                map[string]directoryState{`/`: {generation: 1, changedAt: now}},
-		handles:                        make(map[uint64]*fileHandle),
-		nativeNamespaceRefreshInFlight: make(map[string]uint32),
-		nativeInternalMutations:        make(map[string]time.Time),
-		pendingManagedUnlinks:          make(map[string]string),
-		publishingManagedDeletions:     make(map[string]struct{}),
-		deletedManagedSessions:         make(map[string]struct{}),
-		next:                           1, canonical: true,
+		directories:                map[string]struct{}{`/`: {}},
+		directoryStates:            map[string]directoryState{`/`: {generation: 1, changedAt: now}},
+		handles:                    make(map[uint64]*fileHandle),
+		nativeInternalMutations:    make(map[string]time.Time),
+		pendingManagedUnlinks:      make(map[string]string),
+		publishingManagedDeletions: make(map[string]struct{}),
+		deletedManagedSessions:     make(map[string]struct{}),
+		next:                       1, canonical: true,
 	}
 	filesystem.namespaceVersion.Store(1)
 	for _, root := range nsroots.Names() {
@@ -402,114 +395,6 @@ func (f *Filesystem) SetNativeRoot(root string) {
 		f.registerRetainedPathLocked(sessionID, session)
 	}
 	f.mu.Unlock()
-}
-
-// SetNativeNamespaceRefreshMount installs the mounted namespace used by the
-// Darwin watcher to repair a negative kernel lookup after an external native
-// path appears. It never changes where session bytes are stored.
-func (f *Filesystem) SetNativeNamespaceRefreshMount(mount string) {
-	if mount != "" {
-		mount = filepath.Clean(mount)
-	}
-	f.mu.Lock()
-	f.nativeNamespaceRefreshMount = mount
-	f.mu.Unlock()
-}
-
-func (f *Filesystem) nativeNamespaceRefreshMountPath() string {
-	f.mu.RLock()
-	mount := f.nativeNamespaceRefreshMount
-	f.mu.RUnlock()
-	return mount
-}
-
-func (f *Filesystem) beginNativeNamespaceRefresh(name string) func() {
-	cleaned := cleanPath(name)
-	if cleaned == "" || !canonicalNamespacePath(cleaned) {
-		return func() {}
-	}
-	f.mu.Lock()
-	if f.nativeNamespaceRefreshInFlight == nil {
-		f.nativeNamespaceRefreshInFlight = make(map[string]uint32)
-	}
-	f.nativeNamespaceRefreshInFlight[cleaned]++
-	f.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			f.mu.Lock()
-			if count := f.nativeNamespaceRefreshInFlight[cleaned]; count <= 1 {
-				delete(f.nativeNamespaceRefreshInFlight, cleaned)
-			} else {
-				f.nativeNamespaceRefreshInFlight[cleaned] = count - 1
-			}
-			f.mu.Unlock()
-		})
-	}
-}
-
-func (f *Filesystem) nativeNamespaceRefreshActive(name string) bool {
-	cleaned := cleanPath(name)
-	if cleaned == "" {
-		return false
-	}
-	f.mu.RLock()
-	active := f.nativeNamespaceRefreshInFlight[cleaned] != 0
-	f.mu.RUnlock()
-	return active
-}
-
-func (f *Filesystem) refreshNativeNamespacePath(name string, directory bool) error {
-	cleaned := cleanPath(name)
-	if cleaned == "" || !canonicalNamespacePath(cleaned) {
-		return nil
-	}
-	mount := f.nativeNamespaceRefreshMountPath()
-	if mount == "" {
-		return nil
-	}
-	f.mu.RLock()
-	root := f.nativeRoot
-	f.mu.RUnlock()
-	if root == "" {
-		return nil
-	}
-	nativePath := nativePathFromRoot(root, cleaned)
-	info, err := os.Lstat(nativePath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() != directory {
-		return nil
-	}
-	release := f.beginNativeNamespaceRefresh(cleaned)
-	defer release()
-	mountedPath := nativePathFromRoot(mount, cleaned)
-	if directory {
-		err = os.Mkdir(mountedPath, 0o700)
-	} else {
-		var file *os.File
-		file, err = os.OpenFile(mountedPath, os.O_RDONLY|os.O_CREATE, 0)
-		if file != nil {
-			closeErr := file.Close()
-			if err == nil {
-				err = closeErr
-			}
-		}
-	}
-	if err == nil && !directory {
-		return nil
-	}
-	if err == nil {
-		return fmt.Errorf("native namespace refresh unexpectedly created %s", cleaned)
-	}
-	if errors.Is(err, os.ErrExist) || errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 // RecoverNativeAppendTransactions finishes an append that a version up to
@@ -1949,6 +1834,14 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 	}
 	f.mu.Lock()
 	sessionID, exists := f.paths[oldPath]
+	for _, id := range []string{sessionID, f.paths[newPath]} {
+		if session := f.sessions[id]; session != nil {
+			if err := session.DeferredRecovery(); err != nil {
+				f.mu.Unlock()
+				return errnoFor(err)
+			}
+		}
+	}
 	if !exists {
 		if _, hidden := f.retained[oldPath]; hidden && !f.managedNamespace.Native[oldPath] {
 			f.mu.Unlock()
@@ -2084,7 +1977,6 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 	cleaned := cleanPath(name)
 	f.mu.Lock()
 	sessionID, managed := f.paths[cleaned]
-	busy := f.nameInUseLocked(cleaned)
 	if managed {
 		owner := f.owners[sessionID]
 		if pendingSessionID, pending := f.pendingManagedUnlinks[cleaned]; pending {
@@ -2098,6 +1990,10 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 			if publisher == nil || session == nil || fskitOpenUnlinkPath(cleaned) {
 				f.mu.Unlock()
 				return syscall.EPERM
+			}
+			if err := session.DeferredRecovery(); err != nil {
+				f.mu.Unlock()
+				return errnoFor(err)
 			}
 			if _, publishing := f.publishingManagedDeletions[sessionID]; publishing {
 				f.mu.Unlock()
@@ -2143,9 +2039,6 @@ func (f *Filesystem) unlink(name string) syscall.Errno {
 		return errnoFor(owner.retire())
 	}
 	f.mu.Unlock()
-	if busy {
-		return syscall.EBUSY
-	}
 	nativePath, ok := f.nativePath(cleaned)
 	if !ok {
 		return syscall.ENOENT
@@ -2225,24 +2118,10 @@ func (f *Filesystem) SyncAll() syscall.Errno {
 	return 0
 }
 
-// openFilesOutliveNames is true where a program keeps reading and writing a
-// file it has open after the name was deleted or given to another file. macOS
-// hides the name first and deletes it when the file is closed. Windows deletes
-// it when the last program closes it, but tells the mount about the closing
-// afterwards, and nobody hears about a deletion that is refused.
-const openFilesOutliveNames = runtime.GOOS != "darwin"
-
-func (f *Filesystem) nameInUseLocked(name string) bool {
-	return !openFilesOutliveNames && f.nativePathBusyLocked(name)
-}
-
 // detachHandlesLocked takes the name from the open handles of an ordinary file
 // that has just lost it, so that nothing done to the next file of that name
 // reaches them.
 func (f *Filesystem) detachHandlesLocked(name string) {
-	if !openFilesOutliveNames {
-		return
-	}
 	for _, handle := range f.handles {
 		if handle.path == name && handle.nativePath != "" {
 			handle.path, handle.nativePath = "", ""

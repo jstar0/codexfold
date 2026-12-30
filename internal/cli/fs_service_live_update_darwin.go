@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -309,7 +308,7 @@ func waitForLiveDaemon(ctx context.Context, definition, mount, expectedSHA strin
 						probe := make(chan buildProbeResult, 1)
 						buildProbe = probe
 						go func() {
-							bytes, err := os.ReadFile(filepath.Join(mount, mountid.Path))
+							bytes, err := mountid.Read(mount)
 							if err != nil {
 								probe <- buildProbeResult{err: err}
 								return

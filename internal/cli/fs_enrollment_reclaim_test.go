@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/enroll"
+	"github.com/jstar0/codexfold/internal/fold"
+	"github.com/jstar0/codexfold/internal/pack"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -38,12 +41,91 @@ func TestEnrollmentFailureKindExplainsBudgetAndStorageBlockers(t *testing.T) {
 	}{
 		{errors.New("pack build rejected by [temporary-budget]"), "budget"},
 		{errors.New("pack doctor reported 95 issue(s)"), "storage"},
+		{errors.New("fold doctor reported 1 issue: bad manifest"), "storage"},
 		{errors.New("transient command failure"), "operation"},
 		{nil, ""},
 	} {
 		if got := enrollmentFailureKind(test.err); got != test.want {
 			t.Fatalf("error=%v kind=%q want=%q", test.err, got, test.want)
 		}
+	}
+}
+
+// A replacement can finish folding between the build and either check, or
+// even after the catch-up build. No concurrent writer is needed to put it there.
+func TestEnrollmentChecksAReplacementFoldedAfterPacking(t *testing.T) {
+	for _, when := range []string{"before pack check", "before store check", "before loose retirement", "missing object"} {
+		t.Run(when, func(t *testing.T) {
+			home, store, native, _ := nativeEnrollmentFixture(t, true)
+			allowEnrollmentWriterProbe(t)
+			allowEnrollmentNamespaceReadiness(t)
+			markCandidatesStable(t, home, native, store)
+			fakeEnrollmentDaemon(t, nil)
+			probe, run, gc := mountHealthProbe, runEnrollmentCommand, runEnrollmentStorageGC
+			t.Cleanup(func() { mountHealthProbe, runEnrollmentCommand, runEnrollmentStorageGC = probe, run, gc })
+			mountHealthProbe = func(string) error { return nil }
+			collected := false
+			runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
+				collected = true
+				return storage.StorageGCResult{}, nil
+			}
+			inserted, builds := false, 0
+			runEnrollmentCommand = func(ctx context.Context, args []string) error {
+				root := NewRootCommand()
+				root.SetOut(io.Discard)
+				root.SetErr(io.Discard)
+				root.SetArgs(args)
+				if err := root.ExecuteContext(ctx); err != nil {
+					return err
+				}
+				if args[1] == "build" {
+					builds++
+					if builds == 2 && when == "before loose retirement" {
+						foldFixtureManifest(t, store, "later", "", []byte("{\"later\":true}\n"))
+					}
+				}
+				if inserted || builds == 0 || (when == "before store check" && args[1] != "doctor") {
+					return nil
+				}
+				inserted = true
+				foldFixtureManifest(t, store, "late", "", []byte("{\"late\":true}\n"))
+				past := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(fold.ManifestPath(store, "late"), past, past); err != nil {
+					t.Fatal(err)
+				}
+				if when == "missing object" {
+					m, err := fold.LoadManifest(store, "late")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Remove(fold.NewObjectStore(store).ObjectPath(m.Parts[0].Object.SHA256)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			}
+			result, err := runEnrollmentCycle(withBackgroundWork(t.Context()), nativeEnrollmentFlags(home, store, native, 1))
+			if !inserted {
+				t.Fatalf("did not reach the build: %v", err)
+			}
+			if when == "missing object" {
+				if enrollmentFailureKind(err) != "storage" || !strings.Contains(err.Error(), "late.json") || !strings.Contains(err.Error(), "open object") || collected {
+					t.Fatalf("missing object: %v, collected=%t", err, collected)
+				}
+				return
+			}
+			if err != nil || !collected || !result.Maintenance.PackRecovered || !result.Maintenance.LooseRetirementRan {
+				t.Fatalf("loose retirement=%t, collected=%t: %v", result.Maintenance.LooseRetirementRan, collected, err)
+			}
+			want := 2
+			if when == "before loose retirement" {
+				want = 3
+			}
+			report, err := pack.Doctor(t.Context(), store)
+			if err != nil || builds != want || report.IssueCount != 0 || report.VerifiedManifestCount != want {
+				t.Fatalf("pack after %d builds: %+v, %v", builds, report, err)
+			}
+		})
 	}
 }
 
@@ -319,7 +401,7 @@ func TestEnrollmentResumesUnpackedManifestBeforeAnyRetirement(t *testing.T) {
 				return nil
 			}
 			var progress [][2]int
-			result, err := runEnrollmentMaintenanceWithProgress(context.Background(), t.TempDir(), store, 0, true, func(done, total, _ int) {
+			result, err := runEnrollmentMaintenanceWithProgress(context.Background(), t.TempDir(), store, 0, true, false, func(done, total, _ int) {
 				progress = append(progress, [2]int{done, total})
 			})
 			if buildFailure {

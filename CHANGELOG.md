@@ -6,8 +6,57 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Added
+
+- The macOS App runs on macOS 26, and can be built with Xcode 26. It needed macOS 27
+  before.
+
+### Changed
+
+- On macOS, a new, renamed or deleted file makes the service look at the folder it
+  is in, and no longer at every session. With 7,800 sessions that takes about 1
+  instead of 70 milliseconds of processor time each time.
+
 ### Fixed
 
+- On a store made by an older version, a pack may lack part of a folded file.
+  When turning CodexFold off, it can now use the retained original if its size
+  and SHA-256 still match the folded base. It writes back later appends too.
+  If restoration fails, the message no longer promises the file is readable.
+- If the service stopped just after a write and the disk is full, the last
+  file can be read while its checkpoint waits for space. It stays read-only
+  until the service can record the change. Uncertain files stay untouched.
+- Folding a replaced file just after a pack was built no longer stops cleanup
+  or shows a verification warning when the whole file still reads back correctly.
+  The pack alone must still give back every byte before a copy is removed.
+- A file folded just as a pack was replaced could become unreadable after
+  a restart. The old pack still held bytes the new one had dropped. Folding
+  now keeps those bytes separately until the next pack includes them.
+- On macOS, deleting a folded file always deletes it, and replacing one always
+  works. Before, a file got another number when it was folded, and macOS could
+  take it for two files. A program was then told that a file was gone while it was
+  still there, or that a file it wanted to replace did not exist. No content was
+  lost.
+- On macOS, a file can be deleted or replaced while a program is just opening or
+  closing it, and whoever has it open can read and write it until they close it.
+  Before, deleting it failed with "resource busy" in rare cases.
+- On macOS, a folder can be listed while files in it come and go. Before, any
+  change in between ended the listing with "Stale NFS file handle". Codex ran into
+  this at its start, when it packs old sessions.
+- On macOS, a change that takes more than two seconds no longer fails with an
+  input/output error while CodexFold is still making it, and one that is under way
+  when CodexFold is killed is finished a few seconds later. If such a change was
+  shortening the file, programs could read wrong content from it until the Mac was
+  restarted.
+- On macOS, a file that is deleted or replaced while CodexFold is starting again is
+  really deleted or replaced. Before, a program could be told that this had worked
+  while the file was still there. If CodexFold stays away, the program gets an error
+  after a minute at most.
+- On macOS, CodexFold starts again at once after it was killed while it looked into
+  its own mount. Before, it could not end until macOS gave up waiting for it, and
+  programs that used sessions waited too or got errors.
+- On macOS, CodexFold notices at once that the service was started again or updated.
+  Before, macOS could keep showing it the identity of the old one for minutes.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
@@ -18,12 +67,17 @@ pre-1.0, so a minor version may contain compatibility changes.
   This happens only if the dropped original is all that changed and the ordinary file,
   archived or not, still begins with the bytes it was given. Otherwise nothing is
   touched. The log says so once, and `codexfold fs restore-all` names the session.
+- When CodexFold cannot read one or more session records, the error now
+  names the first affected session and gives the reason along with the count.
 - Deleting many sessions slows the service down much less on Windows. Clearing one
   is faster, and the notes of all sessions deleted before are read ten times as
   fast. The service does that several times whenever something changes.
 - Turning CodexFold off takes less time. Several files at once now wait for the
   service instead of one after another. They are still written one at a time, so
   each is checked against the free space that is really there.
+- A disk space check during restore could report a missing file just after
+  its whole session directory had moved. CodexFold now checks for the
+  same directory, record and data file at the new location.
 - When some files cannot be turned back, for example because the disk is nearly full,
   `codexfold fs restore-all` lists each one with the reason instead of only how many.
 
@@ -929,3 +983,5 @@ pre-1.0, so a minor version may contain compatibility changes.
 [0.2.1]: https://github.com/jstar0/codexfold/releases/tag/v0.2.1
 [0.2.0]: https://github.com/jstar0/codexfold/releases/tag/v0.2.0
 [0.1.0]: https://github.com/jstar0/codexfold/releases/tag/v0.1.0
+
+

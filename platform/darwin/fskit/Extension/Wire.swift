@@ -1,37 +1,6 @@
 import Darwin
 import Foundation
 
-// One bounded snapshot per in-progress directory enumeration. A new enumeration
-// always rereads the backend; only continuation pages reuse the same listing.
-final class DirectoryEnumerationCache<Element> {
-    private struct Snapshot {
-        var generation: UInt64
-        var entries: [Element]
-    }
-    private let lock = NSLock()
-    private var snapshots: [UInt64: Snapshot] = [:]
-
-    func continuation(node: UInt64, generation: UInt64, start: UInt64) -> [Element]? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard start != 0, let snapshot = snapshots[node], snapshot.generation == generation else {
-            snapshots[node] = nil
-            return nil
-        }
-        return snapshot.entries
-    }
-
-    func store(node: UInt64, generation: UInt64, entries: [Element]) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard entries.count <= 16_384 else { snapshots[node] = nil; return }
-        if snapshots[node] == nil && snapshots.count >= 4 {
-            snapshots.removeAll(keepingCapacity: true)
-        }
-        snapshots[node] = Snapshot(generation: generation, entries: entries)
-    }
-}
-
 private let wireMagic = Data([0x43, 0x46, 0x53, 0x50])
 private let descriptorMagic = Data([0x43, 0x46, 0x53, 0x52])
 private let wireVersion: UInt16 = 2
@@ -49,6 +18,14 @@ private let socketIdleTimeout: TimeInterval = 2
 private let frontendAppGroupIdentifier = "group.vip.jstar.codexfold"
 private let frontendRuntimeScopeEnvironmentKey = "CODEXFOLD_RUNTIME_SCOPE"
 let frontendRecoveryTimeout: TimeInterval = 10
+/// A change that is made but not answered leaves the kernel with the old length
+/// or the old file under a name, and it would read wrong content. So changes and
+/// writes wait much longer for the service than a question does.
+let changeTimeout: TimeInterval = 60
+/// `XattrDelete` of the service and `delete` of FSKit.
+private let xattrDelete: UInt32 = 3
+/// How long a request tries once others have waited for the service in vain.
+private let absentServiceTimeout: TimeInterval = 0.5
 
 enum FrontendRuntimeLocation {
     static func containerURL(
@@ -505,15 +482,15 @@ struct WireDescriptor {
 }
 
 struct WireEntry {
-    let path: String
-    let name: String
-    let nodeID: UInt64
-    let parentID: UInt64
+    var path: String
+    var name: String
+    var nodeID: UInt64
+    var parentID: UInt64
     let type: WireEntryType
     let mode: UInt32
     let uid: UInt32
     let gid: UInt32
-    let size: UInt64
+    var size: UInt64
     let allocSize: UInt64
     let modifyTime: timespec
     let changeTime: timespec
@@ -743,7 +720,14 @@ final class WireConnection {
             capabilitySharedReadFD |
             capabilityContentGeneration
         )
-        let response = try requestLocked(operation: .hello, generation: 0, payload: hello.data)
+        let response: WireResponse
+        do {
+            response = try requestLocked(operation: .hello, generation: 0, payload: hello.data)
+        } catch let error as POSIXError where error.code == .EACCES {
+            // The service has started again and does not know this token any
+            // more. That says nothing about the file somebody wants to use.
+            throw POSIXError(.ESTALE)
+        }
         if response.flags != 0 ||
             response.nativeReadFD != nil ||
             response.sharedReadFD != nil {
@@ -844,6 +828,27 @@ final class WireConnection {
         lock.unlock()
     }
 
+    /// How long the service may take to answer. When it is gone, the socket
+    /// closes and nobody waits.
+    func setIdleTimeout(_ timeout: TimeInterval) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try Self.setIdleTimeout(timeout, of: socket)
+    }
+
+    private static func setIdleTimeout(_ requested: TimeInterval, of descriptor: Int32) throws {
+        let bounded = max(0.001, requested)
+        let seconds = floor(bounded)
+        var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32((bounded - seconds) * 1_000_000))
+        for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
+            guard setsockopt(
+                descriptor, SOL_SOCKET, option, &timeout, socklen_t(MemoryLayout<timeval>.size)
+            ) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+
     private func connect(idleTimeout requestedIdleTimeout: TimeInterval) throws {
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else {
@@ -854,32 +859,11 @@ final class WireConnection {
         var socketBuffer = socketBufferBytes
         _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVBUF, &socketBuffer, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(descriptor, SOL_SOCKET, SO_SNDBUF, &socketBuffer, socklen_t(MemoryLayout<Int32>.size))
-        let boundedIdleTimeout = max(0.001, requestedIdleTimeout)
-        let seconds = floor(boundedIdleTimeout)
-        var idleTimeout = timeval(
-            tv_sec: Int(seconds),
-            tv_usec: Int32((boundedIdleTimeout - seconds) * 1_000_000)
-        )
-        let receiveTimeoutResult = setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_RCVTIMEO,
-            &idleTimeout,
-            socklen_t(MemoryLayout<timeval>.size)
-        )
-        let receiveTimeoutError = errno
-        let sendTimeoutResult = setsockopt(
-            descriptor,
-            SOL_SOCKET,
-            SO_SNDTIMEO,
-            &idleTimeout,
-            socklen_t(MemoryLayout<timeval>.size)
-        )
-        let sendTimeoutError = errno
-        guard receiveTimeoutResult == 0, sendTimeoutResult == 0 else {
-            let code = receiveTimeoutResult == 0 ? sendTimeoutError : receiveTimeoutError
+        do {
+            try Self.setIdleTimeout(requestedIdleTimeout, of: descriptor)
+        } catch {
             Darwin.close(descriptor)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw error
         }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -1239,6 +1223,8 @@ final class DaemonClient {
     private var storedDescriptor: WireDescriptor
     private var control: WireConnection
     private var epoch: UInt64 = 1
+    /// Set while the service is away.
+    private var awaySince: AwakeDeadline?
 
     init(
         descriptor: WireDescriptor,
@@ -1264,11 +1250,19 @@ final class DaemonClient {
         stateLock.withLock { epoch }
     }
 
+    /// How long a request may wait for the service. The system hands over one
+    /// request at a time, so the time counts from when the service went away:
+    /// nobody waits again for as long as others have waited already.
+    func patience(_ timeout: TimeInterval) -> AwakeDeadline {
+        guard let awaySince = stateLock.withLock({ awaySince }) else { return .after(timeout) }
+        return max(awaySince.later(by: timeout), .after(min(timeout, absentServiceTimeout)))
+    }
+
     func openBinding(_ path: String, flags: Int32, noLaterThan deadline: AwakeDeadline? = nil) throws -> DaemonOpenBinding {
         guard flags & (O_CREAT | O_EXCL | O_TRUNC) == 0 else {
             throw POSIXError(.EINVAL)
         }
-        let operationDeadline = deadline ?? .after(frontendRecoveryTimeout)
+        let operationDeadline = deadline ?? patience(frontendRecoveryTimeout)
         var attempts = 0
         while attempts < 8 {
             let connectionSnapshot = try makeConnection(noLaterThan: operationDeadline)
@@ -1295,7 +1289,7 @@ final class DaemonClient {
             } catch {
                 connectionSnapshot.connection.close()
                 guard isWireTransportError(error) else { throw error }
-                try recover(
+                try? recover(
                     after: error,
                     observedEpoch: connectionSnapshot.epoch,
                     noLaterThan: operationDeadline
@@ -1314,10 +1308,21 @@ final class DaemonClient {
         guard isWireTransportError(error) || (error as? POSIXError)?.code == .EBADF else {
             throw error
         }
-        guard currentEpoch == observedEpoch else { return }
-        _ = try recovery.recover(noLaterThan: deadline, after: error) { [weak self] deadline in
-            guard let self else { throw POSIXError(.ECANCELED) }
-            return try self.reconnect(noLaterThan: deadline)
+        let away = stateLock.withLock {
+            guard epoch == observedEpoch else { return false }
+            awaySince = awaySince ?? .after(0)
+            return true
+        }
+        guard away else { return }
+        do {
+            _ = try recovery.recover(noLaterThan: deadline, after: error) { [weak self] deadline in
+                guard let self else { throw POSIXError(.ECANCELED) }
+                return try self.reconnect(noLaterThan: deadline)
+            }
+        } catch {
+            // Whatever keeps the service away, for example a descriptor that is
+            // not there, it says nothing about the file somebody wants to use.
+            throw isWireTransportError(error) ? error : POSIXError(.ECONNREFUSED)
         }
     }
 
@@ -1326,10 +1331,10 @@ final class DaemonClient {
         recovery.markHealthy()
     }
 
-    func getattr(_ path: String) throws -> WireEntry {
+    func getattr(_ path: String, waiting timeout: TimeInterval = frontendRecoveryTimeout) throws -> WireEntry {
         var writer = WireWriter()
         writer.string(path)
-        return try withReadOnlyControl { control in
+        return try withReadOnlyControl(waiting: timeout) { control in
             var reader = WireReader(try control.request(.getattr, payload: writer.data))
             let entry = try WireEntry(
                 reader: &reader,
@@ -1396,33 +1401,15 @@ final class DaemonClient {
         }
     }
 
-    func create(_ path: String, flags: Int32) throws -> (WireConnection, UInt64, WireEntry) {
-        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
-        let connectionSnapshot = try makeConnection(noLaterThan: deadline)
-        let connection = connectionSnapshot.connection
+    func create(_ path: String) throws {
         var writer = WireWriter()
         writer.string(path)
-        writer.uint32(UInt32(bitPattern: flags))
-        do {
+        writer.uint32(UInt32(bitPattern: O_RDWR))
+        try withChangeConnection { connection in
             var reader = WireReader(try connection.request(.create, payload: writer.data))
             let handle = try reader.uint64()
-            let entry = try WireEntry(
-                reader: &reader,
-                includesContentGeneration: connection.supportsContentGeneration
-            )
-            try reader.finish()
-            return (connection, handle, entry)
-        } catch {
-            connection.close()
-            guard isWireTransportError(error) else { throw error }
-            try? recover(
-                after: error,
-                observedEpoch: connectionSnapshot.epoch,
-                noLaterThan: deadline
-            )
-            // The create may already have reached the daemon. Replaying it here
-            // would turn an unknown outcome into a duplicate mutation.
-            throw POSIXError(.EIO)
+            // The file is made, whatever becomes of its handle.
+            try? self.handleOperation(.release, handle: handle, connection: connection)
         }
     }
 
@@ -1498,8 +1485,8 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.int64(Int64(size))
-        try withMutationControl { control in
-            _ = try control.request(.truncate, payload: writer.data)
+        try withChangeConnection { connection in
+            _ = try connection.request(.truncate, payload: writer.data)
         }
     }
 
@@ -1507,25 +1494,25 @@ final class DaemonClient {
         var writer = WireWriter()
         writer.string(path)
         writer.uint32(mode)
-        try withMutationControl { control in
-            _ = try control.request(.mkdir, payload: writer.data)
+        try withChangeConnection { connection in
+            _ = try connection.request(.mkdir, payload: writer.data)
         }
     }
 
-    func rename(_ oldPath: String, _ newPath: String) throws {
+    func rename(_ oldPath: String, _ newPath: String, nodeID: UInt64) throws {
         var writer = WireWriter()
         writer.string(oldPath)
         writer.string(newPath)
-        try withMutationControl { control in
-            _ = try control.request(.rename, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .ENOENT && (try? self.getattr(newPath))?.nodeID == nodeID }) { connection in
+            _ = try connection.request(.rename, payload: writer.data)
         }
     }
 
     func remove(_ path: String, directory: Bool) throws {
         var writer = WireWriter()
         writer.string(path)
-        try withMutationControl { control in
-            _ = try control.request(directory ? .rmdir : .unlink, payload: writer.data)
+        try withChangeConnection(isDone: { $0 == .ENOENT }) { connection in
+            _ = try connection.request(directory ? .rmdir : .unlink, payload: writer.data)
         }
     }
 
@@ -1574,7 +1561,7 @@ final class DaemonClient {
         writer.uint32(gid)
         writer.time(accessTime)
         writer.time(modifyTime)
-        try withMutationControl { control in
+        try withChangeConnection { control in
             _ = try control.request(.setattr, payload: writer.data)
         }
     }
@@ -1597,8 +1584,8 @@ final class DaemonClient {
         writer.string(name)
         writer.uint32(policy)
         writer.bytes(value)
-        try withMutationControl { control in
-            _ = try control.request(.setXattr, payload: writer.data)
+        try withChangeConnection(isDone: { policy == xattrDelete && $0 == .ENOATTR }) { connection in
+            _ = try connection.request(.setXattr, payload: writer.data)
         }
     }
 
@@ -1631,9 +1618,10 @@ final class DaemonClient {
     }
 
     private func withReadOnlyControl<T>(
+        waiting timeout: TimeInterval = frontendRecoveryTimeout,
         _ operation: (WireConnection) throws -> T
     ) throws -> T {
-        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
+        let deadline = patience(timeout)
         var attempts = 0
         var lastTransportError: (any Error)?
         while attempts < 8, !deadline.hasPassed {
@@ -1648,26 +1636,57 @@ final class DaemonClient {
             } catch {
                 guard isWireTransportError(error) else { throw error }
                 lastTransportError = error
-                try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+                do {
+                    try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+                } catch {
+                    if deadline.hasPassed { throw error }
+                }
                 attempts += 1
             }
         }
         throw lastTransportError ?? POSIXError(.ETIMEDOUT)
     }
 
-    private func withMutationControl<T>(
-        _ operation: (WireConnection) throws -> T
-    ) throws -> T {
-        let deadline = AwakeDeadline.after(frontendRecoveryTimeout)
-        let current = snapshot()
-        do {
-            return try operation(current.control)
-        } catch {
-            guard isWireTransportError(error) else { throw error }
-            try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
-            // The daemon may have committed the request before the socket failed.
-            throw POSIXError(.EIO)
+    /// Makes a change, and asks for it again when the service goes away before it
+    /// answers. The answer to the second request can be an error because the
+    /// first one was carried out. `isDone` tells when that is certain, or the
+    /// result is what was asked for anyway: a file that is gone is deleted. A
+    /// file that exists by then may be somebody else's, so that stays an error,
+    /// and the kernel opens the file if the program does not mind. A change to a
+    /// size or a time comes to the same when it is made twice.
+    ///
+    /// A change can take a while, for example when a whole session is written
+    /// out. It has a connection of its own, so that nothing else waits for it.
+    private func withChangeConnection(
+        isDone: (POSIXErrorCode) -> Bool = { _ in false },
+        _ operation: (WireConnection) throws -> Void
+    ) throws {
+        let deadline = patience(changeTimeout)
+        var requests = 0
+        while requests < 8, !deadline.hasPassed {
+            let current: (connection: WireConnection, epoch: UInt64)
+            do {
+                current = try makeConnection(noLaterThan: deadline)
+            } catch {
+                guard isWireTransportError(error) else { throw error }
+                continue
+            }
+            defer { current.connection.close() }
+            requests += 1
+            do {
+                try current.connection.setIdleTimeout(changeTimeout)
+                return try operation(current.connection)
+            } catch let error as POSIXError {
+                if requests > 1 && isDone(error.code) { return }
+                guard isWireTransportError(error) else { throw error }
+                // The service is there and still at it. A second request could
+                // be made after a later change, and undo that one.
+                if error.code == .ETIMEDOUT { break }
+                try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
+            }
         }
+        // Nobody knows whether the change was made.
+        throw POSIXError(.EIO)
     }
 
     private func makeConnection(noLaterThan deadline: AwakeDeadline) throws -> (connection: WireConnection, epoch: UInt64) {
@@ -1677,6 +1696,7 @@ final class DaemonClient {
             let current = snapshot()
             do {
                 let connection = try WireConnection(descriptor: current.descriptor)
+                stateLock.withLock { awaySince = nil }
                 guard currentEpoch == current.epoch else {
                     connection.close()
                     attempts += 1
@@ -1686,8 +1706,10 @@ final class DaemonClient {
             } catch {
                 guard isWireTransportError(error) else { throw error }
                 lastTransportError = error
-                try recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)
-                attempts += 1
+                // Somebody with less patience may have ended this attempt.
+                if (try? recover(after: error, observedEpoch: current.epoch, noLaterThan: deadline)) != nil {
+                    attempts += 1
+                }
             }
         }
         throw lastTransportError ?? POSIXError(.ETIMEDOUT)
@@ -1719,6 +1741,7 @@ final class DaemonClient {
             storedDescriptor = refreshedDescriptor
             control = refreshedControl
             epoch &+= 1
+            awaySince = nil
             return previous
         }
         retiredConnectionQueue.async {

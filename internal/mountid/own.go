@@ -14,8 +14,8 @@ import (
 // A process that is killed while it reads through its own mount cannot end: the
 // thread waits for the mount to answer, and the mount lasts until the thread is
 // gone. Everybody who uses the mount then hangs too, and no new service starts.
-// Read, Lookup and Files therefore ask the filesystem directly. The mounts of Linux and
-// Windows call Serve; elsewhere they are ordinary file operations.
+// Read, Lookup, Files and Resolve therefore ask the filesystem directly. The FUSE-T mount
+// of macOS does not call Serve; there they are ordinary file operations.
 type Own struct {
 	MountPoint string
 	// Identity returns what a read of Path in the mount returns.
@@ -48,7 +48,7 @@ func Read(mountPoint string) ([]byte, error) {
 			return mount.Identity()
 		}
 	}
-	return os.ReadFile(filepath.Join(mountPoint, Path))
+	return readFresh(filepath.Join(mountPoint, Path))
 }
 
 // Lookup returns what describes the paths below directory. directory may be in
@@ -112,6 +112,40 @@ func Files() func(path string) (fs.FileInfo, error) {
 		}
 		return os.Lstat(path)
 	}
+}
+
+// Resolve follows the links in path, as filepath.EvalSymlinks does. It takes a
+// path in the mount as it is: a mount of CodexFold holds no links.
+func Resolve(path string) (string, error) {
+	mount := own.Load()
+	if mount == nil {
+		return filepath.EvalSymlinks(path)
+	}
+	var find func(path string) (relative string, inside bool)
+	find = func(path string) (string, bool) {
+		if relative, inside := mount.relative(path); inside {
+			return relative, true
+		}
+		if parent := filepath.Dir(path); parent != path {
+			if above, inside := find(parent); inside {
+				return filepath.Join(above, filepath.Base(path)), true
+			}
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", false
+		}
+		return mount.relative(target)
+	}
+	relative, inside := find(filepath.Clean(path))
+	if !inside {
+		return filepath.EvalSymlinks(path)
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(mount.MountPoint))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(mount.MountPoint), relative), nil
 }
 
 func (o *Own) relative(path string) (string, bool) {
