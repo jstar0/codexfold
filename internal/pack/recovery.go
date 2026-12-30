@@ -635,7 +635,11 @@ func verifyRecoveryAndLiveManifests(ctx context.Context, storeDir string, genera
 		return err
 	}
 	if len(issues) != 0 {
-		return fmt.Errorf("refusing pack recovery with %d unresolved managed session state issue(s)", len(issues))
+		text := ""
+		for _, issue := range issues {
+			text += fmt.Sprintf(" ISSUE[%s] SESSION[%s] ERROR[%v]", issue.Kind, issue.SessionID, issue.Err)
+		}
+		return fmt.Errorf("refusing pack recovery with %d unresolved managed session state issue(s)%s", len(issues), text)
 	}
 	for _, state := range states {
 		target := filepath.Clean(state.ManifestPath)
