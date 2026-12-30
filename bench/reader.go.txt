@@ -61,6 +61,9 @@ func init() {
 	cycle := runServiceEnrollmentCycle
 	runServiceEnrollmentCycle = func(ctx context.Context, flags enrollmentFlags, hooks enrollmentApplyHooks) (FSEnrollmentApplyResult, error) {
 		r, err := cycle(ctx, flags, hooks)
+		if r.Apply.Applied == 0 {
+			fmt.Fprintf(os.Stderr, "PLAN selected=%d eligible decisions=%d blockers=%v\n", len(r.Plan.Selected), len(r.Plan.Decisions), summarizeUnselectedReasons(r.Plan.Decisions))
+		}
 		fmt.Fprintf(os.Stderr, "FOLD applied=%d retired=%d deferred_native=%d deferred_maintenance=%t waiting=%d err=%v t=%.2f\n",
 			r.Apply.Applied, r.Maintenance.NativeRetired, r.Maintenance.NativeDeferred, r.Maintenance.ReclaimDeferred, enrollmentRemainingWaiting(r), err, time.Since(begin).Seconds())
 		return r, err

@@ -82,8 +82,7 @@ for i in range(size):
                            for _ in range(rng.randint(5, 90)))
     path.write_bytes(files[path])
     os.utime(path, (time.time() - 9000,) * 2)
-first = serve("0s")
-try:
+def prepare():
     print(run(binary, "fs", "namespace", "activate", "--apply")[-240:])
     plan = (binary, "fs", "enroll", "plan", "--canonical-namespace", "--stable-for", "1s", "--batch-size", "10")
     print("first observation", run(*plan, "--record-observations"))
@@ -94,11 +93,25 @@ try:
     assert not list((home / "fold-store/fs/sessions").glob("*/state.json"))
     assert not trace
     compare()
-finally:
-    stop(first)
+
+def enable(enabled):
+    policy = home / "fold-store/enrollment/policy.json"
+    temporary = policy.with_suffix(".tmp")
+    temporary.write_text(json.dumps(dict(version=1, enabled=enabled, interval="5m", stable_for="1s",
+                                         archived_only=False, batch_size=0)), encoding="utf-8")
+    temporary.replace(policy)
+    if not enabled:
+        for _ in range(200):
+            try:
+                if json.loads((policy.parent / "status.json").read_bytes())["phase"] == "disabled":
+                    return
+            except (FileNotFoundError, PermissionError):
+                pass
+            time.sleep(.1)
+        raise TimeoutError("disabling automatic enrollment")
 
 def observe():
-    end = time.monotonic() + 230
+    end = time.monotonic() + 130
     path = home / "fold-store/enrollment/status.json"
     previous = None
     found = []
@@ -111,6 +124,8 @@ def observe():
         except (FileNotFoundError, PermissionError):
             continue
         phase = data["phase"]
+        if any(x.startswith("FOLD applied=0") for x in trace):
+            raise AssertionError("expected the eligible batch to fold")
         if data.get("last_error") or any(x.startswith("enrollment cycle failed:") for x in trace):
             raise AssertionError("service reported a failure")
         next_at = data.get("next_check_at")
@@ -155,13 +170,16 @@ def observe():
 
 
 started = time.monotonic()
-service = serve("5m")
+service = serve("0s")
 error = None
 try:
+    prepare()
+    enable(True)
     try:
         observe()
     except Exception as e:
         error = e
+    enable(False)
     compare()
     print("RESULT all files on mount", len(files))
     restored = run(binary, "fs", "restore-all", "--apply", timeout=180)
