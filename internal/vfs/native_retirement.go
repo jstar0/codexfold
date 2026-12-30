@@ -197,7 +197,7 @@ func (s *Session) refreshNativeRetirementLocked() error {
 		return nil
 	}
 	current := s.state
-	if current.Generation == ^uint64(0) || persisted.Generation != current.Generation+1 || current.NativeSnapshot.Path == "" || persisted.NativeSnapshot != (NativeFile{}) || !sameSessionStateExceptRetiredNative(current, persisted) {
+	if !isNativeRetirement(current, persisted) {
 		return errors.New("persisted session state changed outside the serving session")
 	}
 	proofPath := filepath.Join(s.directory, NativeRetirementFilename)
@@ -212,15 +212,13 @@ func (s *Session) refreshNativeRetirementLocked() error {
 	return nil
 }
 
-func sameSessionStateExceptRetiredNative(before SessionState, after SessionState) bool {
-	return before.Version == after.Version &&
-		before.SessionID == after.SessionID &&
-		before.ManifestPath == after.ManifestPath &&
-		before.ManifestSHA256 == after.ManifestSHA256 &&
-		before.BaseBytes == after.BaseBytes &&
-		before.BaseSHA256 == after.BaseSHA256 &&
-		before.DeltaPath == after.DeltaPath &&
-		before.BackingPath == after.BackingPath
+func isNativeRetirement(before, after SessionState) bool {
+	if before.Generation == ^uint64(0) || before.NativeSnapshot.Path == "" {
+		return false
+	}
+	before.Generation++
+	before.NativeSnapshot = NativeFile{}
+	return before == after
 }
 
 func CompleteNativeSnapshotRetirement(storeRoot string, proof NativeRetirementProof) error {
