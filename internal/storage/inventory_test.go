@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestScanClassifiesManagedStorageAndDeduplicatesHardLinks(t *testing.T) {
@@ -210,13 +211,20 @@ func TestScanConcurrentRetirement(t *testing.T) {
 				// Collection also lists the active directory after taking
 				// its snapshot. A move must stop this pass before deletion.
 				if change != "missing file" && change != "active again" {
-					builder := &gcBuilder{ctx: t.Context(), scanner: s, candidates: make(map[string]CandidateKind)}
-					listErr := builder.discoverSessionGenerations()
+					builder := &gcBuilder{
+						ctx: t.Context(), scanner: s,
+						candidates: make(map[string]CandidateKind),
+						options:    GCOptions{Now: time.Now},
+					}
+					listErr := builder.discoverCandidates()
 					if !errors.Is(listErr, os.ErrNotExist) || errors.Is(listErr, ErrManagedSessionBusy) != (change == "retired") {
 						t.Fatalf("collection after %s: %v", change, listErr)
 					}
 					if len(builder.candidates) != 0 || len(s.managedStates) != 1 {
 						t.Fatal("collection used an incomplete session list")
+					}
+					if err := builder.discoverCandidateKind(CandidateSessionGeneration); !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrManagedSessionBusy) {
+						t.Fatalf("revalidation lost the original error: %v", err)
 					}
 				}
 				err = s.calculateLogicalBytes()
