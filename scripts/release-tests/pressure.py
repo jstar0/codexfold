@@ -115,12 +115,18 @@ class Service:
                     self.deferred += 1
                 print(line, end="")
 
+    def event(self, what):
+        with open(os.environ["KILL_EVENTS"], "a") as stream:
+            print(json.dumps([what, self.process.pid, monotonic()]), file=stream)
+
     def stop(self, crash=False):
         self.ready.clear()
         if self.process is None:
             return
         if self.process.poll() is not None:
             raise RuntimeError(f"unexpected service exit {self.process.returncode}")
+        self.event("stop")
+        self.stopping = True
         if crash:
             self.kills += 1
             self.kill_times.append(perf_counter_ns())
@@ -129,11 +135,13 @@ class Service:
         else:
             self.process.terminate()
         status = self.process.wait(timeout=60)
+        self.event("exited")
         self.output.join(timeout=10)
         if self.output.is_alive():
             raise TimeoutError("service log did not close")
         print(f"{time_ns()} exited pid {self.process.pid}, status {status}")
         self.process = None
+        self.stopping = False
         # TerminateProcess sets the exit status to one on Windows.
         if not crash and status != 0 and not (WINDOWS and status == 1):
             raise RuntimeError(f"service shutdown failed ({status})")
@@ -385,7 +393,7 @@ def main():
         wait_for("first fold", lambda: service.counts()[0] > 0)
         compare(files, service.history)
         exercise(service, files, 600, result)
-        service.rest(result)
+        sleep(8)  # Isolate the crash workload from the long idle test.
         compare(files, service.history)
         service.check_store()
         compare(files, service.history)
@@ -403,7 +411,7 @@ def main():
         result["verified"] = True
     finally:
         try:
-            if service.process is not None and service.process.poll() is None:
+            if service.process is not None and not getattr(service, "stopping", False) and service.process.poll() is None:
                 service.stop()
         finally:
             result.update(kills=service.kills, retained=service.retained, deferred=service.deferred)
