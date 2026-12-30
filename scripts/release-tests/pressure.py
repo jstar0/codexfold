@@ -17,6 +17,7 @@ import threading
 from time import monotonic, perf_counter_ns, sleep, time_ns
 
 WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
 
 
 def run(*args, timeout=180):
@@ -81,6 +82,11 @@ class Service:
         self.identity = None
         self.command = [binary, "fs", "serve", "--apply", "--canonical-namespace",
                         "--mount", self.mount, "--native-root", home / "fold-native"]
+        self.mounted = False
+        # The sandbox of the App lets it reach the service only in this folder.
+        self.resource = Path.home() / "Library/Group Containers/group.vip.jstar.codexfold/release-test"
+        if MACOS:
+            self.command += ["--frontend", "native-fskit", "--fskit-resource", self.resource]
 
     def start(self, folding=True):
         flags = ["--enrollment-interval=2s", "--enrollment-stable-for=1s"] if folding else []
@@ -89,10 +95,23 @@ class Service:
         self.output = threading.Thread(target=self.show_errors, args=(self.process,), daemon=True)
         self.output.start()
         print(f"{time_ns()} started pid {self.process.pid}, after {self.kills} kills")
+        if MACOS and not self.mounted:
+            self.mount_app()
 
         def healthy():
             if self.process.poll() is not None:
                 raise RuntimeError("service exited during startup")
+            if MACOS:
+                # The mount stays when the service is killed, and macOS may go on
+                # showing the old identity. Nobody asked for this name before, so
+                # only the new service can say that there is no such file.
+                try:
+                    os.stat(self.mount / f"absent-{time_ns()}")
+                except FileNotFoundError:
+                    return True
+                except OSError:
+                    return False
+                raise RuntimeError("the mount shows a file that never was")
             try:
                 current = (self.mount / ".codexfold-health").read_bytes()
             except OSError:
@@ -105,6 +124,11 @@ class Service:
         wait_for("mount", healthy)
         print(f"{time_ns()} mount ready, pid {self.process.pid}")
         self.ready.set()
+
+    def mount_app(self):
+        wait_for("socket", (self.resource / "daemon.sock").exists)
+        run("mount", "-F", "-t", "codexfoldnative", self.resource, self.mount)
+        self.mounted = True
 
     def show_errors(self, process):
         with process.stderr as stream:
@@ -364,7 +388,7 @@ def ordinary_directory(path):
 def main():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Release tests require a disposable GitHub runner.")
-    home = Path(tempfile.mkdtemp(prefix="fold-release-"))
+    home = Path(tempfile.mkdtemp(prefix="fold-release-")).resolve()
     os.environ["CODEX_HOME"] = str(home)
     (home / "archived_sessions").mkdir()
     rng = random.Random(501)
@@ -378,6 +402,9 @@ def main():
         path.write_bytes(files[path])
     binary = Path(sys.argv[1]).resolve(strict=True)
     service = Service(binary, home)
+    if MACOS:
+        service.mount.mkdir()
+        service.resource.mkdir(parents=True)
     result = {}
     try:
         service.start()
@@ -394,6 +421,8 @@ def main():
         if not {"failed=0", "managed_left=0", "ready_to_deactivate=true"} <= set(restored.split()):
             raise AssertionError("incomplete restore")
         compare(files, service.history)
+        if MACOS:
+            run("umount", service.mount)
         service.stop()
         run(binary, "fs", "namespace", "deactivate", "--apply")
         if not all(ordinary_directory(home / name) for name in ("sessions", "archived_sessions")):
