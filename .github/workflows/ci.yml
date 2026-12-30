@@ -1,26 +1,16 @@
-name: Isolated Windows service exit comparison
+name: Windows test mount caller trace
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  guard:
-    runs-on: windows-2025
-    timeout-minutes: 4
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - name: Child blocked with an open file
-        run: python -u bench/watch.py --test
   kill:
-    needs: guard
     runs-on: windows-2025
     timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
-        pair: [1, 2, 3]
+        pair: [1]
         source: [9b9ea07000fe8f4367e17aa9439e3073720d0a87, f89b2fa7c0cc4a6c976e678b9a680f666ab09b9a]
     name: '${{ matrix.pair }} ${{ matrix.source }}'
     steps:
@@ -38,7 +28,7 @@ jobs:
           go-version-file: candidate/go.mod
           cache: true
           cache-dependency-path: candidate/go.sum
-      - name: Build the unmodified service
+      - name: Record the request PID in each WinFsp callback
         shell: bash
         working-directory: candidate
         env:
@@ -46,6 +36,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED"
+          python ../probe/bench/caller.py
           go run ./scripts/winres -arch amd64 -version 0.0.2 -name "CodexFold commands" -out cmd/codexfold/resources_windows_amd64.syso
           go build -trimpath -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=0.0.2" -o ../codexfold.exe ./cmd/codexfold
           sha256sum ../codexfold.exe

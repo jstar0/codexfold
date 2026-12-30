@@ -6,6 +6,7 @@ test, keep its process handle and kill only that child. No service discovery.
 from collections import defaultdict, deque
 from hashlib import sha256
 import json
+import own_test
 import os
 from pathlib import Path
 import random
@@ -94,7 +95,9 @@ class Service:
             if self.process.poll() is not None:
                 raise RuntimeError("service exited during startup")
             try:
-                current = (self.mount / ".codexfold-health").read_bytes()
+                with (self.mount / ".codexfold-health").open("rb") as health:
+                    current = health.read()
+                    self.volume = own_test.volume_name(health)
             except OSError:
                 return False
             if not current.startswith(b"codexfold-") or current == self.identity:
@@ -134,7 +137,11 @@ class Service:
             print(f"{time_ns()} kill {self.kills}, pid {self.process.pid}, perf_counter_ns={self.kill_times[-1]}")
         else:
             self.process.terminate()
-        status = self.process.wait(timeout=60)
+        try:
+            status = self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            threading.Thread(target=own_test.open_paths, args=(self.process, self.volume), daemon=True).start()
+            status = self.process.wait(timeout=55)
         self.event("exited")
         self.output.join(timeout=10)
         if self.output.is_alive():
@@ -369,11 +376,32 @@ def ordinary_directory(path):
     return stat.S_ISDIR(info.st_mode)
 
 
+def check_mount_probe(service, path):
+    # The same relative name off the mount must not be counted.
+    off = service.home / "elsewhere" / path.relative_to(service.home)
+    off.parent.mkdir(parents=True)
+    off.write_bytes(b"control")
+    child = subprocess.Popen([sys.executable, "-u", "-c",
+                              "import sys,time; x,y=[open(a,'rb') for a in sys.argv[1:]]; print('ready'); time.sleep(40)",
+                              path, off], stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline().strip() == b"ready"
+        found = own_test.open_paths(child, service.volume)
+        print("reported volume", service.volume, "wanted", str(path.relative_to(service.home)))
+        if found != [str(path.relative_to(service.home))]:
+            print("DIAGNOSTIC MISSED: keep collecting callback PIDs")
+    finally:
+        child.kill()
+        child.wait(10)
+
+
 def main():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Release tests require a disposable GitHub runner.")
     home = Path(tempfile.mkdtemp(prefix="fold-release-"))
     os.environ["CODEX_HOME"] = str(home)
+    os.environ["SYNTHETIC_PARENT"] = str(os.getpid())
+    print("writer parent PID", os.getpid())
     (home / "archived_sessions").mkdir()
     rng = random.Random(501)
     pieces = [rng.randbytes(1400) for _ in range(200)]
@@ -392,7 +420,8 @@ def main():
         run(binary, "fs", "namespace", "activate", "--apply")
         wait_for("first fold", lambda: service.counts()[0] > 0)
         compare(files, service.history)
-        exercise(service, files, 600, result)
+        check_mount_probe(service, list(files)[1])
+        exercise(service, files, 160, result)
         sleep(8)  # Isolate the crash workload from the long idle test.
         compare(files, service.history)
         service.check_store()

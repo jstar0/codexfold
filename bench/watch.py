@@ -60,7 +60,7 @@ def run(args, limit=60, end=17 * 60):
                 if live and not diagnosing and now - stop >= min(8, limit / 4):
                     diagnosing = True
                     print(f"waiting for test service {live}, capturing thread waits and test file handles", flush=True)
-                    for what in ("threads", "handles"):
+                    for what in ("threads",):
                         probes.append(subprocess.Popen([sys.executable, "-u", HERE / "diag.py", what, str(live)],
                                                        stdin=subprocess.DEVNULL, stdout=out, stderr=out))
                 time.sleep(0.05)
