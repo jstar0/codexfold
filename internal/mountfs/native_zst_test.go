@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/codexzstd"
+	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/nativezst"
 )
 
@@ -248,4 +251,50 @@ func TestFoldedNativeZstIsAnOrdinaryFileToItsWriter(t *testing.T) {
 		t.Fatal(errno)
 	}
 	check(want[:5])
+}
+
+// A stored .zst file reads as zeros in the ordinary folder. Moved over a folded
+// file it waits for its own fold there, which must not take the zeros for it.
+func TestStoredZstMovedOverAFoldedFileKeepsItsContent(t *testing.T) {
+	if !codexzstd.Supported() {
+		t.Skip("folded .zst files need cgo")
+	}
+	filesystem, store, nativeRoot, route, _ := namespaceFixture(t)
+	source := nativezst.NewSource(store, nil)
+	t.Cleanup(func() { _ = source.Close() })
+	filesystem.SetNativeZstSource(source)
+	// It is only stored if that saves space: here another session says the same.
+	random := make([]byte, 200<<10)
+	rand.NewChaCha8([32]byte{}).Read(random)
+	content := []byte(hex.EncodeToString(random))
+	twin := filepath.Join(t.TempDir(), "twin.jsonl")
+	if err := os.WriteFile(twin, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fold.Fold(t.Context(), fold.Session{ID: "twin", RolloutPath: twin}, fold.FoldOptions{StoreDir: store, Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+	var packed bytes.Buffer
+	if err := codexzstd.Encode(t.Context(), &packed, bytes.NewReader(content), int64(len(content))); err != nil {
+		t.Fatal(err)
+	}
+	other := route + ".zst"
+	if err := os.WriteFile(nativePathFromRoot(nativeRoot, other), packed.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	convertFixture(t, filesystem, source, store, other)
+	if errno := filesystem.Rename(other, route); errno != 0 {
+		t.Fatal(errno)
+	}
+	for range 2 {
+		if err := filesystem.FoldNativeReplacements(t.Context(), namespacePrepare(t, store)); err != nil {
+			t.Fatal(err)
+		}
+		if got := namespaceRead(t, filesystem, route); !bytes.Equal(got, packed.Bytes()) {
+			t.Fatalf("the file reads back wrong, all zeros: %t", len(bytes.Trim(got, "\x00")) == 0)
+		}
+	}
+	if _, stored, err := nativezst.ReadMarker(nativePathFromRoot(nativeRoot, route)); err != nil || !stored {
+		t.Fatalf("the stored file is gone from the ordinary folder: stored %t, %v", stored, err)
+	}
 }

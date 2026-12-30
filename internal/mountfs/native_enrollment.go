@@ -11,6 +11,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/replacefile"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -328,7 +329,8 @@ func EnrollmentExcludedRoutes(store string) (map[string]bool, error) {
 }
 
 // verifyNativeContent hashes source and compares it with the folded base. It
-// returns the file's metadata from before the hash.
+// returns the file's metadata from before the hash. A .zst file whose content is
+// in the store reads as zeros here, which would match if zeros were folded.
 func verifyNativeContent(source string, state vfs.SessionState) (os.FileInfo, error) {
 	file, err := replacefile.Open(source)
 	if err != nil {
@@ -346,6 +348,11 @@ func verifyNativeContent(source string, state vfs.SessionState) (os.FileInfo, er
 	}
 	if written != state.BaseBytes || hex.EncodeToString(digest.Sum(nil)) != state.BaseSHA256 {
 		return nil, fmt.Errorf("%w: the native file no longer matches the folded bytes", ErrEnrollmentRejected)
+	}
+	if stored, err := nativezst.Stored(file); stored {
+		return nil, fmt.Errorf("%w: the content of the native file is in the store already", ErrEnrollmentRejected)
+	} else if err != nil {
+		return nil, err
 	}
 	after, err := os.Lstat(source)
 	if err != nil {
