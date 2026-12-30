@@ -9,8 +9,9 @@ set -euo pipefail
 # With a second argument, the real Codex works in the same home: it starts
 # sessions, continues them after every step, and has to remember all of it. A
 # local stand-in answers for the model, so this needs no account.
+# On Linux a third argument updates the service after changing folded files.
 
-codexfold=$(realpath "${1:?usage: test-install.sh /path/to/codexfold [codex]}")
+codexfold=$(realpath "${1:?usage: test-install.sh /path/to/codexfold [codex] [new-codexfold]}")
 codex=${2:-}
 case "$(uname -s)" in
   Linux) system=linux ;;
@@ -179,6 +180,21 @@ for root in "$expected" "$CODEX_HOME"; do
 done
 sync
 same
+
+if [[ -n "${3:-}" ]]; then
+  candidate=$(realpath "$3")
+  step "update from $("$codexfold" --version) to $("$candidate" --version)"
+  cmp "$program" "$codexfold"
+  if cmp -s "$program" "$candidate"; then
+    echo "the old and new programs are identical" >&2
+    exit 1
+  fi
+  "$program" fs service update-binary "$candidate" --apply
+  cmp "$program" "$candidate"
+  codexfold=$candidate
+  is_mounted "$CODEX_HOME/fold-fs"
+  same
+fi
 
 step "kill the service and let the system bring it back"
 old=$(service_pid)

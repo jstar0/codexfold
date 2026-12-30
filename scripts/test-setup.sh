@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: test-setup.sh OLD-SETUP.exe NEW-SETUP.exe
+# Usage: test-setup.sh OLD-SETUP.exe|--install-only NEW-SETUP.exe
 #
 # Installs CodexFold with the setup like a person does, folds made-up sessions,
 # updates and removes it, and compares every file after each step. Then it does
@@ -9,7 +9,8 @@
 # administrator rights on a computer without CodexFold and WinFsp, such as a CI
 # machine: it installs and removes both.
 set -euo pipefail
-old=$(realpath "${1:?old setup}") new=$(realpath "${2:?new setup}")
+new=$(realpath "${2:?new setup}")
+if [[ "$1" == --install-only ]]; then old=$new; else old=$(realpath "$1"); fi
 winfsp='HKLM\SOFTWARE\WOW6432Node\WinFsp' setting=MountUseMountmgrFromFSD
 programs="$LOCALAPPDATA/Programs/CodexFold"
 listed='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold'
@@ -53,7 +54,7 @@ sessions() {
   touch -d '2 hours ago' "$CODEX_HOME/sessions/2026/01/02/"* "$CODEX_HOME/archived_sessions/"*
 }
 install_and_fold() {
-  "$old" --quiet || fail "install"
+  "$1" --quiet || fail "install"
   [[ ! -L "$CODEX_HOME/sessions" && ! -e "$USERPROFILE/.codexfold" ]] || fail "it was turned on without being asked"
   same
   "$programs/codexfold.exe" setup start --apply --codex-compression-off || fail "turn on"
@@ -86,16 +87,24 @@ remove() {
 
 step "install on a computer without WinFsp"
 sessions
-install_and_fold
+install_and_fold "$old"
 reg query "$winfsp" /v "$setting" | grep -q 0x1 || fail "WinFsp may not register mounts"
-before=$(version)
+if [[ "$1" != --install-only ]]; then
+  before=$(version)
+  step "change two folded files with $before"
+  for root in "$expected" "$CODEX_HOME"; do
+    printf 'appended before the update\n' >> "$root/sessions/2026/01/02/rollout-1.jsonl"
+    printf 'XYZ' | dd of="$root/archived_sessions/unknown.v9" bs=1 seek=16384 conv=notrunc status=none
+  done
+  same
 
-step "update"
-"$new" --quiet || fail "update"
-[[ "$(version)" != "$before" ]] || fail "still $before"
-echo "$before, then $(version)"
-same
-wait_for all_folded || fail "folded $(folded) of 4 after the update"
+  step "update"
+  "$new" --quiet || fail "update"
+  [[ "$(version)" != "$before" ]] || fail "still $before"
+  echo "$before, then $(version)"
+  same
+  wait_for all_folded || fail "folded $(folded) of 4 after the update"
+fi
 
 # Only on a CI machine, because it changes a setting. It turns the protection on
 # and never off, and it stays on from here, as on most computers.
@@ -155,7 +164,7 @@ neighbor=
 
 step "remove"
 sessions
-install_and_fold
+install_and_fold "$new"
 remove
 ! has "$winfsp" /v InstallDir || fail "WinFsp is still there"
 
@@ -164,7 +173,7 @@ msi="$(cygpath -w "$work")\\winfsp.msi"
 cp "${WINFSP_MSI:?the installer of WinFsp}" "$work/winfsp.msi"
 msiexec /i "$msi" /qn /norestart || fail "install WinFsp"
 sessions
-install_and_fold
+install_and_fold "$new"
 remove
 has "$winfsp" /v InstallDir || fail "WinFsp of the person was removed"
 ! has "$winfsp" /v "$setting" || fail "the setting of WinFsp stayed on"
