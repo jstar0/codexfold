@@ -63,6 +63,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - Old packed data goes away again while many deleted sessions are being cleared.
   Each cleared session stopped the removal of old data, so with hundreds of them
   waiting the store kept growing. The two now take turns.
+- If a reader briefly holds up cleanup after a full automatic batch, the
+  service tries cleanup once more before folding the next waiting files.
+  If the store is still busy, it waits the usual interval.
 - Turning CodexFold off no longer gets stuck when the original of a file is
   dropped at the same moment. The file itself was right, but its session could
   never be finished, so CodexFold could not be turned off.
