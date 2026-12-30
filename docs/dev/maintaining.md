@@ -70,6 +70,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   revision and mount it without a signature. GitHub's machines allow
   that. Installing, updating and removing the App has to be tried on a
   Mac with a signed one.
+- On Linux and macOS there is also a session compressed the way Codex does
+  it, next to an ordinary file with the same content. The test waits until
+  its content is only in the store. It must read back the same through more
+  folding, a restart, restore and removal.
 - After writes stop, the test samples the numbers of folded files,
   retained originals and loose objects every ten seconds for five to
   fifteen minutes. Check the CPU reading for each minute too. A service
