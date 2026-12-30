@@ -505,15 +505,24 @@ func TestManagedNamespaceFailedFoldWaitsForTheFileToChange(t *testing.T) {
 	if err := f.FoldNativeReplacements(context.Background(), failing); err != nil || attempts != 1 {
 		t.Fatalf("unchanged failed replacement was folded again: attempts=%d err=%v", attempts, err)
 	}
-	// It is retried once the retry interval has passed.
-	f.mu.Lock()
-	for name, failed := range f.failedReplacements {
-		failed.at = failed.at.Add(-failedReplacementRetry)
-		f.failedReplacements[name] = failed
+	// It is retried soon, and after every further failure twice as much later.
+	passed := func(wait time.Duration) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for name, failed := range f.failedReplacements {
+			failed.at = failed.at.Add(-wait)
+			f.failedReplacements[name] = failed
+		}
 	}
-	f.mu.Unlock()
-	if err := f.FoldNativeReplacements(context.Background(), failing); err == nil || attempts != 2 {
-		t.Fatalf("failed replacement was not retried after the interval: attempts=%d err=%v", attempts, err)
+	for i, wait := range []time.Duration{10, 20, 40, 80, 160, 320, 600, 600} {
+		passed(wait*time.Second - 5*time.Second)
+		if err := f.FoldNativeReplacements(context.Background(), failing); err != nil || attempts != i+1 {
+			t.Fatalf("failure %d was retried too early: attempts=%d err=%v", i+1, attempts, err)
+		}
+		passed(5 * time.Second)
+		if err := f.FoldNativeReplacements(context.Background(), failing); err == nil || attempts != i+2 {
+			t.Fatalf("failure %d was not retried in time: attempts=%d err=%v", i+1, attempts, err)
+		}
 	}
 	// And at once when the file changes.
 	want := []byte("{\"replacement\":2}\n")

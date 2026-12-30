@@ -1041,9 +1041,13 @@ func applyNativeRename(n *managedNamespace) {
 
 // FoldNativeReplacements is background-only. Native open files are left alone;
 // a changed source simply remains native until a later stable attempt.
-// failedReplacementRetry is how long a native replacement whose fold failed
-// is left alone while the file stays unchanged.
-const failedReplacementRetry = 10 * time.Minute
+// A native replacement whose fold failed is left alone for a while if the file
+// stays unchanged. Most failures only met other work in the store, so the first
+// wait is short. Each further failure doubles it.
+const (
+	failedReplacementFirstRetry = 10 * time.Second
+	failedReplacementRetry      = 10 * time.Minute
+)
 
 // replacementPassBudget is how long one pass may go on to another file. The
 // enrollment cycle waits for its end.
@@ -1052,6 +1056,11 @@ const replacementPassBudget = 2 * time.Minute
 type failedNativeReplacement struct {
 	info os.FileInfo
 	at   time.Time
+	wait time.Duration
+}
+
+func (r failedNativeReplacement) sameFile(info os.FileInfo) bool {
+	return os.SameFile(r.info, info) && r.info.Size() == info.Size() && r.info.ModTime().Equal(info.ModTime())
 }
 
 // replacementFailedRecently reports whether this exact version of a native
@@ -1060,8 +1069,7 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 	f.mu.RLock()
 	failed, ok := f.failedReplacements[name]
 	f.mu.RUnlock()
-	return ok && time.Since(failed.at) < failedReplacementRetry && os.SameFile(failed.info, info) &&
-		failed.info.Size() == info.Size() && failed.info.ModTime().Equal(info.ModTime())
+	return ok && time.Since(failed.at) < failed.wait && failed.sameFile(info)
 }
 
 func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(context.Context, string, string) (*vfs.Session, io.Closer, error)) error {
@@ -1153,13 +1161,15 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		folded := unchanged && verified != nil && NativeFileIdentity(verified) == NativeFileIdentity(after)
 		n = f.cloneManagedNamespaceLocked()
 		if prepareErr != nil || session == nil || !folded || !n.Native[name] || f.nativePathBusyLocked(name) {
-			// A lock that something else held says nothing about the file, and is
-			// found out before the file is read. So the next pass tries again.
-			if prepareErr != nil && unchanged && !errors.Is(prepareErr, storage.ErrOperationLockHeld) {
+			if prepareErr != nil && unchanged {
 				if f.failedReplacements == nil {
 					f.failedReplacements = make(map[string]failedNativeReplacement)
 				}
-				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now()}
+				wait := failedReplacementFirstRetry
+				if failed, ok := f.failedReplacements[name]; ok && failed.sameFile(after) {
+					wait = min(2*failed.wait, failedReplacementRetry)
+				}
+				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now(), wait: wait}
 			}
 			err = f.releasePreparedLocked(id, name, owner)
 			f.mu.Unlock()
