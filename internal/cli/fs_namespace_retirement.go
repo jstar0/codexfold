@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"syscall"
 	"time"
 
@@ -51,7 +52,14 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				// it, or each stops the other again and again.
 				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {
 					err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
-						return prepareNamespaceReplacement(ctx, store, source, id)
+						var scans []string
+						ctx = context.WithValue(ctx, storage.ReplacementTiming{}, func(caller string, elapsed time.Duration) {
+							scans = append(scans, fmt.Sprintf("%s=%d", caller, elapsed.Microseconds()))
+						})
+						begin := time.Now()
+						s, c, err := prepareNamespaceReplacement(ctx, store, source, id)
+						fmt.Fprintf(os.Stderr, "BREAKDOWN ok=%t elapsed_us=%d scans=%v\n", err == nil, time.Since(begin).Microseconds(), scans)
+						return s, c, err
 					})
 					storeMaintenanceMu.Unlock()
 				}

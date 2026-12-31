@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -139,6 +140,12 @@ type scanner struct {
 }
 
 func Scan(ctx context.Context, options Options) (Inventory, error) {
+	if mark, ok := ctx.Value(ReplacementTiming{}).(func(string, time.Duration)); ok {
+		pc, _, _, _ := runtime.Caller(1)
+		caller := runtime.FuncForPC(pc).Name()
+		start := time.Now()
+		defer func() { mark(caller, time.Since(start)) }()
+	}
 	s, exists, err := prepareScanner(ctx, options)
 	if err != nil {
 		return Inventory{}, err
