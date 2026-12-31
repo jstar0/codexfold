@@ -142,9 +142,16 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 	// it for them. There is no falling back to the other kind.
 	mounted := host.Mount(`\\.\`+options.MountPoint, []string{
 		"-o", "fstypename=" + windowsFilesystemName, "-o", "volname=CodexFold",
-		// Nothing may be answered from a cache: files change underneath the
-		// mount when they are folded.
-		"-o", "attr_timeout=0", "-o", "FileInfoTimeout=0", "-o", "DirInfoTimeout=0", "-o", "VolumeInfoTimeout=0",
+		// No listing may be answered from a cache, and no content: files change
+		// underneath the mount when they are folded.
+		"-o", "attr_timeout=0", "-o", "DirInfoTimeout=0", "-o", "VolumeInfoTimeout=0",
+		// The size and times of an open file, for one second. When a file is
+		// deleted, a filter of Windows (bfs.sys) asks for them on the thread with
+		// which this process reports the deletion, and waits. If WinFsp cannot
+		// answer by itself, that takes another thread of this process. With all of
+		// them waiting the mount freezes for good, and a process that is killed
+		// just then never ends.
+		"-o", "FileInfoTimeout=1000",
 		"-o", "FileSecurity=" + security,
 	})
 	finish()

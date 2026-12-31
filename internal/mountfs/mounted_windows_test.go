@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -234,6 +235,51 @@ func TestWindowsMountSurvivesListingTheVolumes(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(mountPoint, filepath.FromSlash(route))); err != nil || !bytes.Equal(got, original) {
 		t.Fatalf("the mount is gone: %v", err)
+	}
+}
+
+// More files than WinFsp has threads are deleted at the same moment.
+func TestWindowsMountSurvivesDeletingManyFilesAtOnce(t *testing.T) {
+	filesystem, _, _, route, original := namespaceFixture(t)
+	path := filepath.Join(mountForTest(t, filesystem), filepath.FromSlash(route))
+	const files = 64
+	for range 5 {
+		var handles []windows.Handle
+		for number := range files {
+			name, err := windows.UTF16PtrFromString(filepath.Join(filepath.Dir(path), fmt.Sprintf("temporary-%d", number)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.DELETE, windows.FILE_SHARE_DELETE,
+				nil, windows.CREATE_NEW, windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handles = append(handles, handle)
+		}
+		// Longer than WinFsp remembers what it was told about them.
+		time.Sleep(1200 * time.Millisecond)
+		closed := make(chan error, files)
+		for _, handle := range handles {
+			go func() { closed <- windows.CloseHandle(handle) }()
+		}
+		for range files {
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Fatal("the mount is frozen")
+			}
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("left behind: %v (%v)", entries, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("the folded session changed: %v", err)
 	}
 }
 
