@@ -825,6 +825,10 @@ func newFSServeCommand() *cobra.Command {
 						default:
 						}
 					}
+					if storeWasBusy(cycleErr) {
+						_, _ = fmt.Fprintln(command.ErrOrStderr(), "enrollment cycle postponed: the store is busy")
+						return
+					}
 					if cycleErr != nil {
 						if !errors.Is(cycleErr, context.Canceled) && !errors.Is(cycleErr, errEnrollmentStopped) {
 							_, _ = fmt.Fprintf(command.ErrOrStderr(), "enrollment cycle failed: %v\n", cycleErr)
