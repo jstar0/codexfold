@@ -427,6 +427,27 @@ def ordinary_directory(path):
     return stat.S_ISDIR(info.st_mode)
 
 
+def compressed_session(home):
+    """A session as Codex compresses it, and an ordinary file with the same content.
+
+    CodexFold keeps the content of such a file in its store, and only zeros
+    stay behind. Folding must never take those for the file."""
+    ordinary = home / "sessions/stored/ordinary.jsonl"
+    compressed = home / "archived_sessions/stored/compressed.jsonl.zst"
+    for path in (ordinary, compressed):
+        path.parent.mkdir(parents=True)
+    run("go", "run", Path(__file__).with_name("generate_zst.go"), ordinary, compressed)
+    return {path: path.read_bytes() for path in (ordinary, compressed)}
+
+
+def wait_until_stored(home, files):
+    for path, data in files.items():
+        if path.suffix == ".zst":
+            native = home / "fold-native" / path.relative_to(home)
+            wait_for("the compressed session is stored", lambda: native.read_bytes() == bytes(len(data)), timeout=300)
+            print(path.name, "is stored,", describe(data))
+
+
 def main():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Release tests require a disposable GitHub runner.")
@@ -442,6 +463,8 @@ def main():
         path.parent.mkdir(parents=True, exist_ok=True)
         files[path] = b"".join(rng.choices(pieces, k=rng.randint(5, 40)))
         path.write_bytes(files[path])
+    # Windows does not store compressed sessions. The writers leave these alone.
+    untouched = {} if WINDOWS else compressed_session(home)
     binary = Path(sys.argv[1]).resolve(strict=True)
     service = Service(binary, home)
     if MACOS:
@@ -454,8 +477,10 @@ def main():
         wait_for("first fold", lambda: service.counts()[0] > 0)
         compare(files, service.history)
         exercise(service, files, 600, result)
+        files.update(untouched)
         service.rest(result)
         compare(files, service.history)
+        wait_until_stored(home, untouched)
         service.check_store()
         compare(files, service.history)
         restored = run(binary, "fs", "restore-all", "--apply", timeout=600)
