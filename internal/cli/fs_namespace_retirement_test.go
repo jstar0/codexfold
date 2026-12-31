@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/enroll"
@@ -67,6 +68,54 @@ func namespaceReplacementFixture(t *testing.T) (*mountfs.Filesystem, string, str
 		t.Fatal(errno)
 	}
 	return filesystem, store, native, want
+}
+
+// Two that work in the store at once stop each other. So folding waits for the
+// enrollment cycle, and follows soon after it.
+func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
+	filesystem, store, native, _ := namespaceReplacementFixture(t)
+	folded := func() bool {
+		_, err := os.Lstat(filepath.Join(native, "sessions", "rollout.jsonl"))
+		return errors.Is(err, os.ErrNotExist)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	storeMaintenanceMu.Lock()
+	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return true }, io.Discard)
+	defer func() { cancel(); <-done }()
+	time.Sleep(1500 * time.Millisecond)
+	during := folded()
+	storeMaintenanceMu.Unlock()
+	if during {
+		t.Fatal("folded in the middle of a cycle")
+	}
+	// The next regular pass would come only after ten seconds.
+	for end := time.Now().Add(5 * time.Second); !folded(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not folded after the cycle")
+		}
+	}
+}
+
+func TestRestBetweenFolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, test := range []struct{ worked, want time.Duration }{
+			{500 * time.Millisecond, time.Second},
+			{8 * time.Second, 10 * time.Second},
+		} {
+			start := time.Now()
+			restAfterWork(t.Context(), test.worked)
+			if got := time.Since(start); got != test.want {
+				t.Fatalf("after %v of work rested %v, want %v", test.worked, got, test.want)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		start := time.Now()
+		restAfterWork(ctx, 8*time.Second)
+		if got := time.Since(start); got != time.Second {
+			t.Fatalf("rest lasted %v after cancellation at one second", got)
+		}
+	})
 }
 
 func TestNamespaceReplacementUsesRetainedSnapshotAndLooseReader(t *testing.T) {

@@ -1039,15 +1039,27 @@ func applyNativeRename(n *managedNamespace) {
 	n.Move = nil
 }
 
-// FoldNativeReplacements is background-only. Native open files are left alone;
-// a changed source simply remains native until a later stable attempt.
-// failedReplacementRetry is how long a native replacement whose fold failed
-// is left alone while the file stays unchanged.
-const failedReplacementRetry = 10 * time.Minute
+// A native replacement whose fold failed is left alone for a while if the file
+// stays unchanged. Most failures only met other work in the store, so the first
+// wait is short. Each further failure doubles it. Giving way to a person who
+// needs the store counts as a failure too, which keeps folding out of their way.
+const (
+	failedReplacementFirstRetry = 10 * time.Second
+	failedReplacementRetry      = 10 * time.Minute
+)
+
+// replacementPassBudget is how long one pass may go on to another file. The
+// enrollment cycle waits for its end.
+const replacementPassBudget = 2 * time.Minute
 
 type failedNativeReplacement struct {
 	info os.FileInfo
 	at   time.Time
+	wait time.Duration
+}
+
+func (r failedNativeReplacement) sameFile(info os.FileInfo) bool {
+	return os.SameFile(r.info, info) && r.info.Size() == info.Size() && r.info.ModTime().Equal(info.ModTime())
 }
 
 // replacementFailedRecently reports whether this exact version of a native
@@ -1056,10 +1068,20 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 	f.mu.RLock()
 	failed, ok := f.failedReplacements[name]
 	f.mu.RUnlock()
-	return ok && time.Since(failed.at) < failedReplacementRetry && os.SameFile(failed.info, info) &&
-		failed.info.Size() == info.Size() && failed.info.ModTime().Equal(info.ModTime())
+	return ok && time.Since(failed.at) < failed.wait && failed.sameFile(info)
 }
 
+// SetReplacementFoldPacing lets the service rest between files and end a
+// pass before the next file if folding was switched off during the rest.
+func (f *Filesystem) SetReplacementFoldPacing(rest func(context.Context, time.Duration), stop func() bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replacementFoldRest = rest
+	f.replacementFoldStop = stop
+}
+
+// FoldNativeReplacements is background-only. Native open files are left alone;
+// a changed source simply remains native until a later stable attempt.
 func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(context.Context, string, string) (*vfs.Session, io.Closer, error)) error {
 	f.mu.RLock()
 	folded := make(map[string]bool)
@@ -1072,11 +1094,20 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			names = append(names, name)
 		}
 	}
-	root := f.nativeRoot
+	root, rest, stop := f.nativeRoot, f.replacementFoldRest, f.replacementFoldStop
 	f.mu.RUnlock()
+	deadline := time.Now().Add(replacementPassBudget)
+	var worked time.Time
 	for _, name := range names {
+		if rest != nil && !worked.IsZero() {
+			rest(ctx, time.Since(worked))
+			worked = time.Time{}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if time.Now().After(deadline) || stop != nil && stop() {
+			return nil
 		}
 		f.mu.RLock()
 		busy := f.nativePathBusyLocked(name)
@@ -1117,6 +1148,7 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		if err := awaitFileClock(ctx, before.ModTime()); err != nil {
 			return err
 		}
+		worked = time.Now()
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return err
@@ -1149,7 +1181,11 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 				if f.failedReplacements == nil {
 					f.failedReplacements = make(map[string]failedNativeReplacement)
 				}
-				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now()}
+				wait := failedReplacementFirstRetry
+				if failed, ok := f.failedReplacements[name]; ok && failed.sameFile(after) {
+					wait = min(2*failed.wait, failedReplacementRetry)
+				}
+				f.failedReplacements[name] = failedNativeReplacement{info: after, at: time.Now(), wait: wait}
 			}
 			err = f.releasePreparedLocked(id, name, owner)
 			f.mu.Unlock()

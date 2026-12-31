@@ -209,11 +209,13 @@ type Filesystem struct {
 	stalePending               []string
 	// abandoned holds the reservations that were given up but are still there,
 	// each with what removes its leftovers.
-	abandoned          map[string]func(string) error
-	foldPaused         func() bool
-	preparedDiscard    func(string) error
-	nativeZst          *nativezst.Source
-	nativeZstRestoreMu sync.Mutex
+	abandoned           map[string]func(string) error
+	foldPaused          func() bool
+	replacementFoldRest func(context.Context, time.Duration)
+	replacementFoldStop func() bool
+	preparedDiscard     func(string) error
+	nativeZst           *nativezst.Source
+	nativeZstRestoreMu  sync.Mutex
 }
 
 func New() *Filesystem {

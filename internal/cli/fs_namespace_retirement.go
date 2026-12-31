@@ -17,11 +17,14 @@ import (
 
 func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, enabled func() bool, diagnostics io.Writer) <-chan struct{} {
 	done := make(chan struct{})
+	stopped := func() bool { return !enabled() || restoreAllInProgress(store) }
+	filesystem.SetReplacementFoldPacing(restAfterWork, stopped)
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		previous, previousCleanup := "", ""
+		foldingWaits := false
 		for second := 0; ; second++ {
 			if second != 0 {
 				select {
@@ -30,20 +33,28 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				case <-ticker.C:
 				}
 			}
-			if second%10 != 0 && !filesystem.DeletionsWaiting() {
+			var err error
+			if second%10 == 0 || filesystem.DeletionsWaiting() {
+				// A cleanup that cannot run yet (a file that changed and is
+				// preserved) must not hold up the rest.
+				if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
+					fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
+					previousCleanup = cleanupErr.Error()
+				}
+				err = filesystem.RetireReplacedFiles(ctx)
+			} else if !foldingWaits {
 				continue
 			}
-			// A cleanup that cannot run yet (a file that changed and is
-			// preserved) must not hold up the rest.
-			if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
-				fmt.Fprintf(diagnostics, "native cleanup: %v\n", cleanupErr)
-				previousCleanup = cleanupErr.Error()
-			}
-			err := filesystem.RetireReplacedFiles(ctx)
-			if err == nil && enabled() && !restoreAllInProgress(store) {
-				err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
-					return prepareNamespaceReplacement(ctx, store, source, id)
-				})
+			foldingWaits = false
+			if err == nil && !stopped() {
+				// The enrollment cycle works in the same store. Take turns with
+				// it, or each stops the other again and again.
+				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {
+					err = filesystem.FoldNativeReplacements(ctx, func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+						return prepareNamespaceReplacement(ctx, store, source, id)
+					})
+					storeMaintenanceMu.Unlock()
+				}
 			}
 			if errors.Is(err, storage.ErrOperationLockHeld) || errors.Is(err, storage.ErrManagedSessionBusy) {
 				err = nil

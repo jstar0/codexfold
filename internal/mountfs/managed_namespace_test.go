@@ -505,15 +505,24 @@ func TestManagedNamespaceFailedFoldWaitsForTheFileToChange(t *testing.T) {
 	if err := f.FoldNativeReplacements(context.Background(), failing); err != nil || attempts != 1 {
 		t.Fatalf("unchanged failed replacement was folded again: attempts=%d err=%v", attempts, err)
 	}
-	// It is retried once the retry interval has passed.
-	f.mu.Lock()
-	for name, failed := range f.failedReplacements {
-		failed.at = failed.at.Add(-failedReplacementRetry)
-		f.failedReplacements[name] = failed
+	// It is retried soon, and after every further failure twice as much later.
+	passed := func(wait time.Duration) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for name, failed := range f.failedReplacements {
+			failed.at = failed.at.Add(-wait)
+			f.failedReplacements[name] = failed
+		}
 	}
-	f.mu.Unlock()
-	if err := f.FoldNativeReplacements(context.Background(), failing); err == nil || attempts != 2 {
-		t.Fatalf("failed replacement was not retried after the interval: attempts=%d err=%v", attempts, err)
+	for i, wait := range []time.Duration{10, 20, 40, 80, 160, 320, 600, 600} {
+		passed(wait*time.Second - 5*time.Second)
+		if err := f.FoldNativeReplacements(context.Background(), failing); err != nil || attempts != i+1 {
+			t.Fatalf("failure %d was retried too early: attempts=%d err=%v", i+1, attempts, err)
+		}
+		passed(5 * time.Second)
+		if err := f.FoldNativeReplacements(context.Background(), failing); err == nil || attempts != i+2 {
+			t.Fatalf("failure %d was not retried in time: attempts=%d err=%v", i+1, attempts, err)
+		}
 	}
 	// And at once when the file changes.
 	want := []byte("{\"replacement\":2}\n")
@@ -526,6 +535,51 @@ func TestManagedNamespaceFailedFoldWaitsForTheFileToChange(t *testing.T) {
 	}
 	if len(f.failedReplacements) != 0 {
 		t.Fatalf("folded replacement stayed remembered as failed: %#v", f.failedReplacements)
+	}
+}
+
+// Switching folding off, or a restore that starts, ends a pass at the next file.
+func TestAStoppedFoldLeavesTheNextReplacementAlone(t *testing.T) {
+	f, store, native, route, _ := namespaceFixture(t)
+	second := route + ".second"
+	if errno := f.Rename(route, second); errno != 0 {
+		t.Fatal(errno)
+	}
+	namespaceNativeReplacement(t, f, route, []byte("{\"replacement\":1}\n"))
+	namespaceNativeReplacement(t, f, second, []byte("{\"replacement\":2}\n"))
+	folds := 0
+	prepare := func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		folds++
+		return namespacePrepare(t, store)(ctx, source, id)
+	}
+	left := func() (count int) {
+		for _, name := range []string{route, second} {
+			if _, err := os.Lstat(filepath.Join(native, name)); err == nil {
+				count++
+			}
+		}
+		return count
+	}
+	if left() != 2 {
+		t.Fatalf("%d of 2 replacements wait", left())
+	}
+	rests := 0
+	rest := func(ctx context.Context, worked time.Duration) {
+		rests++
+		if folds != 1 || left() != 1 || worked <= 0 {
+			t.Fatalf("rest at folds=%d left=%d worked=%v", folds, left(), worked)
+		}
+	}
+	f.SetReplacementFoldPacing(rest, func() bool { return rests == 1 })
+	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 1 || left() != 1 {
+		t.Fatalf("after the stop: folds=%d left=%d err=%v", folds, left(), err)
+	}
+	f.SetReplacementFoldPacing(rest, func() bool { return false })
+	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 2 || left() != 0 {
+		t.Fatalf("folding again: folds=%d left=%d err=%v", folds, left(), err)
+	}
+	if rests != 1 {
+		t.Fatalf("rested %d times, want once between the two files", rests)
 	}
 }
 
