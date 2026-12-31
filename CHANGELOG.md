@@ -6,6 +6,18 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- A folded file that a program replaces is folded again soon, also while the
+  service is busy with the store. Before, it could wait ten minutes for another
+  try. The service rests between the files, so with many of them it takes about
+  a third of one processor core.
+- When building a pack or repairing its manifests is refused because a session
+  is not ready, the message names the session and the reason, no longer only a
+  number.
+- When the store is busy, the log of the service says that the round was
+  postponed. Before, it looked like a failure.
+
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
