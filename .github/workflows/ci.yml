@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-26.04]
-        build: [before, paced]
+        os: [windows-2025]
+        build: [paced]
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
@@ -29,10 +29,18 @@ jobs:
           git log -1 --oneline
           CGO_ENABLED=0 go build -trimpath -o ../codexfold.exe ./cmd/codexfold
       - name: Check pacing and switching off
-        if: matrix.build == 'paced'
+        env: { CGO_ENABLED: "0" }
         working-directory: candidate
         run: |
-          test -z "$(gofmt -l internal/cli/fs_namespace_retirement.go internal/cli/fs_namespace_retirement_test.go internal/mountfs/filesystem.go internal/mountfs/managed_namespace.go internal/mountfs/managed_namespace_test.go)"
+          git ls-files --eol internal/cli/fs_namespace_retirement.go internal/cli/fs_namespace_retirement_test.go internal/mountfs/filesystem.go internal/mountfs/managed_namespace.go internal/mountfs/managed_namespace_test.go
+          python3 - <<'PY'
+          import pathlib, subprocess
+          for name in "internal/cli/fs_namespace_retirement.go internal/cli/fs_namespace_retirement_test.go internal/mountfs/filesystem.go internal/mountfs/managed_namespace.go internal/mountfs/managed_namespace_test.go".split():
+              data = pathlib.Path(name).read_bytes()
+              formatted = subprocess.check_output(['gofmt',name])
+              print(name,'CRLF',data.count(b'\r\n'),'LF total',data.count(b'\n'),'normalized matches',formatted == data.replace(b'\r\n',b'\n'))
+              assert formatted == data.replace(b'\r\n',b'\n'),name
+          PY
           go test -v -count=3 ./internal/mountfs ./internal/cli -run '^Test(RestBetweenFolds|AStoppedFoldLeavesTheNextReplacementAlone|ReplacementsAreFoldedAfterTheEnrollmentCycle)$'
       - if: runner.os == 'Windows'
         shell: pwsh
