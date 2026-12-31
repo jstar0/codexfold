@@ -87,6 +87,8 @@ CodexFold runs a small filesystem on your computer that provides Codex’s sessi
 
 ## Install
 
+**Upgrading from an earlier preview?** A compressed session could be lost on Linux and macOS, and a folded file could become unreadable after restart on any system. Read the [v0.6.0-beta.4 update and recovery notes](docs/releases/v0.6.0-beta.4.md) before you continue.
+
 <table>
 <tr><td nowrap><b>Linux</b></td><td>Download and install, with a tray icon and window. Tested on Ubuntu 22.04, 24.04 and 26.04</td><td nowrap><a href="docs/install.md#linux">Install</a></td></tr>
 <tr><td nowrap><b>macOS 26 or later</b></td><td>A native app, built from source with a paid Apple developer account</td><td nowrap><a href="docs/install.md#macos">Build and install</a></td></tr>

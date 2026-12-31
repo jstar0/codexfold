@@ -10,11 +10,17 @@ Every platform is still a preview. This page says what has been tested on each s
 | **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
 
-**The last write on a full disk (unreleased)**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
+**The last write on a full disk in v0.6.0-beta.4**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
 
 [Through FUSE on Linux and WinFsp on Windows](https://github.com/jstar0/codexfold/actions/runs/52520293777), the service was killed with the file open. After a restart, the whole file could be read with zero bytes free. The service allowed writes again on its own once there was room. The tests used generated files on GitHub's machines. The macOS test exercised the code behind the mount. It did not run the App. None of these tests cut the power.
 
 ## Linux
+
+**Compressed sessions.** On Ubuntu 26.04, a test on FUSE folded an ordinary file and added the same content compressed with the project's Codex-compatible encoder. Both runs waited over ten minutes and verified that the frame was in the store. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52786529647/job/163388619904), the second ordinary round removed its marker. After a kill and restart all 269,459 bytes read as zeros. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52786529647/job/163388619275), the marker survived four rounds. The mounted and restored files matched byte for byte. This test did not use Codex itself to compress the file.
+
+**Updates from the previous release.** On December 30, 2026, the [upgrade test](https://github.com/jstar0/codexfold/actions/runs/52691437295) installed the published v0.6.0-beta.3 archive on Ubuntu 22.04, 24.04 arm64 and 26.04. It changed folded files, updated the service to a development build, restarted it after a kill and removed it. The ordinary files matched. This run did not cover a stored Codex-compressed file.
+
+**The release tests, on December 30, 2026**, with the code of v0.6.0-beta.4: [on Ubuntu 26.04](https://github.com/jstar0/codexfold/actions/runs/52791928254), four programs changed 200 generated files for ten minutes while the service was killed 30 times, 23,291 operations in all. Every file was right before and after CodexFold was turned off, and all 154 files that were folded at the end came back. On Ubuntu 22.04, 24.04 (arm64) and 26.04 the same tests updated from the published v0.6.0-beta.3.
 
 **Tested on every change**: CI installs the program that a release would ship on Ubuntu 22.04, 24.04 (arm64) and 26.04. It folds files, appends to them, overwrites and truncates them, kills the service and turns CodexFold off, and compares whole files after every step. The real Codex CLI continues its session throughout, with a local program standing in for the model.
 
@@ -56,6 +62,10 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Killed again and again on December 28, 2026**, on GitHub's machines with macOS 26 and 27 and an App without a paid signature: in six rounds of 8 minutes the service was killed 243 times while programs wrote, overwrote, renamed, replaced and deleted generated files and CodexFold folded them, most often within milliseconds of a change being asked for. Every confirmed change was there, no program hung, and turning off left every file complete. The service was also kept away for 15 seconds in the middle of 22 operations on each system. Deleting, replacing and shortening a file waited for it and were then made. All others ended with an error after ten seconds and changed nothing.
 
+**The release tests, on December 30, 2026**, with the code of v0.6.0-beta.4 and an App without a paid signature: [on macOS 26 and 27](https://github.com/jstar0/codexfold/actions/runs/52791928254), four programs changed 200 generated files for ten minutes while the service was killed 30 times on each system, 25,608 operations in all. The service then folded what was waiting and came to rest after about four and six minutes. It then used 4 to 5% of one processor core, with folding every two seconds. Every file was right before and after CodexFold was turned off. Installing, updating and removing the App were not part of it.
+
+**Compressed sessions, on December 30, 2026**, on the same kind of machines: the real Codex CLI 0.177.3 compressed a session itself, with a local program standing in for the model, and CodexFold stored the file about ten minutes later. Folding ran every two seconds instead of every five minutes. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52784406390), the stored file was folded a second time within seconds and its content was gone. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52784367543), the file was still the same 90 seconds later, and Codex went on with the session. The service was not killed or restarted in this test.
+
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
 
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
@@ -63,6 +73,10 @@ Every platform is still a preview. This page says what has been tested on each s
 **Not tested**: everyday use on macOS 26, a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 
 ## Windows
+
+**Updates and restoration during development of v0.6.0-beta.4.** On Windows Server, [an upgrade test](https://github.com/jstar0/codexfold/actions/runs/52789376501/job/163398339194) installed the published v0.6.0-beta.3 setup, folded four files, appended to one and overwrote part of an archive. The files matched after updating to a v0.6.0-beta.4 candidate and again after removal. In a separate [1,000-file test](https://github.com/jstar0/codexfold/actions/runs/52685683245/job/163050114472), one restore took about 45 minutes. All 1,000 ordinary files and their directory listings matched. Seven temporary differences between a file record and its checkpoint were observed between the two writes. All seven agreed on a second read.
+
+**The release tests, on December 30, 2026**, with the code of v0.6.0-beta.4: [on Windows Server](https://github.com/jstar0/codexfold/actions/runs/52791928254), four programs changed 200 generated files for ten minutes while the service was killed 30 times, 16,276 operations in all. Every file was right before and after CodexFold was turned off, and all 172 files that were folded at the end came back. The same tests updated from the published v0.6.0-beta.3.
 
 **Tested by hand from December 25 to 28, 2026**: one x86-64 machine with Windows 11 Pro, NTFS, WinFsp 2.2 and Codex CLI 0.179, with generated files. A local program stood in for the model. Whole files were compared after every step.
 
@@ -112,14 +126,15 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
-On Windows Server, a [test with a missing object](https://github.com/jstar0/codexfold/actions/runs/52568120411/job/162652727619) used a generated file folded by the service. The next version restored the verified original and later writes, including after a retry. A short, changed or missing original stopped restoration. A file already at the same path before the mount was left in place along with the managed copy.
+On Windows Server, a [test with a missing object](https://github.com/jstar0/codexfold/actions/runs/52568120411/job/162652727619) used a generated file folded by the service. A development build of v0.6.0-beta.4 restored the verified original and later writes, including after a retry. A short, changed or missing original stopped restoration. A file already at the same path before the mount was left in place along with the managed copy.
 
 **The tray icon and window**: the pages, buttons and menus were used on the same machine, in light and dark, at 100, 125 and 150%, in English, Simplified and Traditional Chinese. A notification about a failure has not been seen there yet.
 
 **Known limits**
 
-- In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. The next version can serve it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
+- In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. From v0.6.0-beta.4 the service can open it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
+- In [one Windows Server test of a development build](https://github.com/jstar0/codexfold/actions/runs/52782236597/job/163373922832), the service had still not exited 60 seconds after Windows was asked to end it forcibly. The test timed out before the final file comparison. This was seen once. It did not come back in [175 more forced stops](https://github.com/jstar0/codexfold/actions/runs/52793474485) or in the 30 of the [release tests](https://github.com/jstar0/codexfold/actions/runs/52791928254). We do not yet know why this happened or whether it affects everyday use.
 - Sessions that Codex has already compressed itself stay as they are. On Linux and macOS they are folded too.
 - Some antivirus programs ask before they let an unsigned program run. The setup cannot do anything about it.
 
