@@ -6,6 +6,14 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS and Linux, a service with nothing to do kept looking through the whole
+  store in every round once a compressed session (`.zst`) was stored. It held on
+  to a replaced pack that nobody read any more. It now lets go of a pack ten
+  seconds after its last use, and an old pack that is still read, or that comes
+  from a very early version, no longer causes that work.
+
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added

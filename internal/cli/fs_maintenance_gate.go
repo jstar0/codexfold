@@ -2,9 +2,9 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -79,34 +79,19 @@ func maintenanceFingerprintOf(store string) (managedReloadFingerprint, error) {
 	return managedReloadFingerprintOf(store, 0, paths...)
 }
 
-// packGenerationsWaiting reports whether an old pack is still there, because
-// somebody reads from it or because the current one was not proven to replace
-// it. Neither shows in the fingerprint when it ends.
-func packGenerationsWaiting(store string) bool {
-	entries, err := os.ReadDir(filepath.Join(store, "packs"))
-	if err != nil {
-		return !os.IsNotExist(err)
-	}
-	generations := 0
-	for _, entry := range entries {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-			generations++
-		}
-	}
-	return generations > 1
-}
-
 // runGatedMaintenance is the service's reclaiming pass.
 func runGatedMaintenance(ctx context.Context, home, store string, newlyApplied int, retireNative, needsPacking bool, progress func(int, int, int)) (FSEnrollmentMaintenanceResult, error) {
 	gate := maintenanceGateFor(store)
 	startedAt := gate.now()
 	fingerprint, err := maintenanceFingerprintOf(store)
 	if err == nil && newlyApplied == 0 && !needsPacking && retireNative && gate.skip(fingerprint) &&
-		!packGenerationsWaiting(store) && !packWasteWorthCompacting(store) {
+		!packWasteWorthCompacting(store) {
 		retention, retentionErr := storage.LoadRetentionPolicy(store)
 		if retentionErr == nil {
+			result, err := collectReleasedPacks(ctx, store)
+			result.NativeRetention = retention.NativeSnapshots
 			progress(2, 2, gate.managed)
-			return FSEnrollmentMaintenanceResult{NativeRetention: retention.NativeSnapshots}, nil
+			return result, err
 		}
 	}
 	managed := 0
@@ -117,4 +102,21 @@ func runGatedMaintenance(ctx context.Context, home, store string, newlyApplied i
 	gate.managed = managed
 	gate.finish(fingerprint, startedAt, err == nil && maintenanceErr == nil && !result.ReclaimDeferred)
 	return result, maintenanceErr
+}
+
+// collectReleasedPacks removes old packs that were still read at the last pass.
+// A reader that lets go of one changes nothing else in the store.
+func collectReleasedPacks(ctx context.Context, store string) (FSEnrollmentMaintenanceResult, error) {
+	var result FSEnrollmentMaintenanceResult
+	if !oldPackMayBeRemoved(store) {
+		return result, nil
+	}
+	collected, err := runEnrollmentStorageGC(ctx, store)
+	result.StorageGC, result.ActualReclaimedBytes = collected, collected.ActualReclaimedBytes
+	if isManagedSessionBusy(err) {
+		result.ReclaimDeferred = true
+	} else if err != nil {
+		return result, fmt.Errorf("collect old storage generations: %w", err)
+	}
+	return result, nil
 }

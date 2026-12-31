@@ -224,3 +224,54 @@ func TestMaintenanceIsNotLeftOutAfterAnUnfinishedPass(t *testing.T) {
 		})
 	}
 }
+
+// An old pack that is still read, or that is too old to be removed, is no reason
+// to look through the store again and again. Once its reader lets go, only the
+// collection runs.
+func TestAnOldPackDoesNotKeepTheServiceBusy(t *testing.T) {
+	g := newGatedMaintenance(t)
+	collections := 0
+	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
+		collections++
+		return storage.StorageGCResult{}, nil
+	}
+	old := filepath.Join(g.store, "packs", "gen-old")
+	if err := os.MkdirAll(old, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	quiet := func(what string, want int) {
+		t.Helper()
+		before := collections
+		if err := g.run(false); err != nil {
+			t.Fatal(err)
+		}
+		if got := collections - before; got != want {
+			t.Fatalf("%s: %d collections, want %d", what, got, want)
+		}
+	}
+	g.settle()
+	quiet("a pack without a publication record", 0)
+
+	if err := os.WriteFile(filepath.Join(old, "published.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := storage.AcquireReadLease(filepath.Join(old, "leases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	g.settle()
+	quiet("a pack that is read", 0)
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	quiet("a pack that was let go", 1)
+
+	refused := errors.New("no")
+	runEnrollmentStorageGC = func(context.Context, string) (storage.StorageGCResult, error) {
+		return storage.StorageGCResult{}, refused
+	}
+	if err := g.run(false); !errors.Is(err, refused) {
+		t.Fatalf("a failed collection was not reported: %v", err)
+	}
+}
