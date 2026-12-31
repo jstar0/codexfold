@@ -299,7 +299,26 @@ func TestMountNeverConfusesTwoFiles(t *testing.T) {
 	m := mountCanonical(t)
 	target, source := filepath.Join(m.sessions, "target.jsonl"), filepath.Join(m.sessions, "source.jsonl")
 	write(t, target, "0\n")
-	defer otherProgram(t, "look up", m.sessions)()
+	done := make(chan struct{})
+	var lookups sync.WaitGroup
+	for range 4 {
+		lookups.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				for _, path := range []string{target, source} {
+					if _, err := os.Stat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("look up %s: %v", filepath.Base(path), err)
+					}
+				}
+			}
+		})
+	}
+	defer lookups.Wait()
+	defer close(done)
 	for deadline, round := time.Now().Add(3*time.Second), 1; time.Now().Before(deadline); round++ {
 		// As programs replace a file: write a new one and rename it.
 		write(t, source, fmt.Sprintf("%d\n", round))
@@ -455,8 +474,6 @@ func TestMountMapsFilesIntoMemory(t *testing.T) {
 // Go does not know that the thread waits, and may stop the ones that would
 // answer it: reading a file of the mount as memory, and starting a program
 // while a file of the mount is open. The new program closes its copy first.
-// Many threads that wait for the mount at once do not stop it for good, but
-// now and then for a minute.
 func otherProgram(t *testing.T, what, path string) (finish func()) {
 	t.Helper()
 	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMountOtherProgram$", "-test.timeout=1m")
@@ -492,12 +509,7 @@ func TestMountOtherProgram(t *testing.T) {
 	if what == "" {
 		t.Skip("helper process")
 	}
-	path := os.Getenv("CODEXFOLD_TEST_PATH")
-	if what == "look up" {
-		lookUpUntilTold(t, filepath.Join(path, "target.jsonl"), filepath.Join(path, "source.jsonl"))
-		return
-	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	file, err := os.OpenFile(os.Getenv("CODEXFOLD_TEST_PATH"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,34 +530,6 @@ func TestMountOtherProgram(t *testing.T) {
 	}
 	copy(memory[5000:], "CHANGED")
 	if err := errors.Join(unix.Msync(memory, unix.MS_SYNC), unix.Munmap(memory)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func lookUpUntilTold(t *testing.T, paths ...string) {
-	done := make(chan struct{})
-	var lookups sync.WaitGroup
-	for range 4 {
-		lookups.Go(func() {
-			for {
-				select {
-				case <-done:
-					return
-				default:
-				}
-				for _, path := range paths {
-					if _, err := os.Stat(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-						t.Errorf("look up %s: %v", filepath.Base(path), err)
-					}
-				}
-			}
-		})
-	}
-	fmt.Println("open")
-	_, err := io.Copy(io.Discard, os.Stdin)
-	close(done)
-	lookups.Wait()
-	if err != nil {
 		t.Fatal(err)
 	}
 }
