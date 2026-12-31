@@ -9,9 +9,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 ### Changed
 
 - Folding a replaced file no longer looks through the whole store three times.
-  With 1,100 small files in the store, this step takes about 4 instead of 800
-  milliseconds on Linux. The size of the store is measured in the background.
-  Free space is still looked up twice for every file.
+  With 1,100 small files in the store, this step took 5 instead of 807
+  milliseconds on Linux, and 66 milliseconds instead of 5.9 seconds on Windows.
+  The size of the store is measured in the background. Free space is still looked
+  up twice for every file.
 
 ## [0.6.0-beta.4] - 2026-12-31
 
