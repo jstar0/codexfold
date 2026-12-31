@@ -18,7 +18,7 @@ import (
 func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, enabled func() bool, diagnostics io.Writer) <-chan struct{} {
 	done := make(chan struct{})
 	stopped := func() bool { return !enabled() || restoreAllInProgress(store) }
-	filesystem.SetReplacementFoldStop(stopped)
+	filesystem.SetReplacementFoldPacing(restAfterWork, stopped)
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(time.Second)

@@ -1071,11 +1071,12 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 	return ok && time.Since(failed.at) < failed.wait && failed.sameFile(info)
 }
 
-// SetReplacementFoldStop installs a check that FoldNativeReplacements asks
-// before each file. Once it returns true, the pass ends.
-func (f *Filesystem) SetReplacementFoldStop(stop func() bool) {
+// SetReplacementFoldPacing lets the service rest between files and end a
+// pass before the next file if folding was switched off during the rest.
+func (f *Filesystem) SetReplacementFoldPacing(rest func(context.Context, time.Duration), stop func() bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.replacementFoldRest = rest
 	f.replacementFoldStop = stop
 }
 
@@ -1093,10 +1094,15 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			names = append(names, name)
 		}
 	}
-	root, stop := f.nativeRoot, f.replacementFoldStop
+	root, rest, stop := f.nativeRoot, f.replacementFoldRest, f.replacementFoldStop
 	f.mu.RUnlock()
 	deadline := time.Now().Add(replacementPassBudget)
+	var worked time.Time
 	for _, name := range names {
+		if rest != nil && !worked.IsZero() {
+			rest(ctx, time.Since(worked))
+			worked = time.Time{}
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1142,6 +1148,7 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 		if err := awaitFileClock(ctx, before.ModTime()); err != nil {
 			return err
 		}
+		worked = time.Now()
 		var random [16]byte
 		if _, err := rand.Read(random[:]); err != nil {
 			return err

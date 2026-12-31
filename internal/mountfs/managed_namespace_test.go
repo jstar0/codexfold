@@ -563,13 +563,23 @@ func TestAStoppedFoldLeavesTheNextReplacementAlone(t *testing.T) {
 	if left() != 2 {
 		t.Fatalf("%d of 2 replacements wait", left())
 	}
-	f.SetReplacementFoldStop(func() bool { return folds == 1 })
+	rests := 0
+	rest := func(ctx context.Context, worked time.Duration) {
+		rests++
+		if folds != 1 || left() != 1 || worked <= 0 {
+			t.Fatalf("rest at folds=%d left=%d worked=%v", folds, left(), worked)
+		}
+	}
+	f.SetReplacementFoldPacing(rest, func() bool { return rests == 1 })
 	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 1 || left() != 1 {
 		t.Fatalf("after the stop: folds=%d left=%d err=%v", folds, left(), err)
 	}
-	f.SetReplacementFoldStop(func() bool { return false })
+	f.SetReplacementFoldPacing(rest, func() bool { return false })
 	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 2 || left() != 0 {
 		t.Fatalf("folding again: folds=%d left=%d err=%v", folds, left(), err)
+	}
+	if rests != 1 {
+		t.Fatalf("rested %d times, want once between the two files", rests)
 	}
 }
 

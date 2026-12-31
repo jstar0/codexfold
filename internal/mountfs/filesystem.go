@@ -211,6 +211,7 @@ type Filesystem struct {
 	// each with what removes its leftovers.
 	abandoned           map[string]func(string) error
 	foldPaused          func() bool
+	replacementFoldRest func(context.Context, time.Duration)
 	replacementFoldStop func() bool
 	preparedDiscard     func(string) error
 	nativeZst           *nativezst.Source

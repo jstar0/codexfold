@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/enroll"
@@ -93,6 +94,28 @@ func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
 			t.Fatal("not folded after the cycle")
 		}
 	}
+}
+
+func TestRestBetweenFolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, test := range []struct{ worked, want time.Duration }{
+			{500 * time.Millisecond, time.Second},
+			{8 * time.Second, 10 * time.Second},
+		} {
+			start := time.Now()
+			restAfterWork(t.Context(), test.worked)
+			if got := time.Since(start); got != test.want {
+				t.Fatalf("after %v of work rested %v, want %v", test.worked, got, test.want)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		start := time.Now()
+		restAfterWork(ctx, 8*time.Second)
+		if got := time.Since(start); got != time.Second {
+			t.Fatalf("rest lasted %v after cancellation at one second", got)
+		}
+	})
 }
 
 func TestNamespaceReplacementUsesRetainedSnapshotAndLooseReader(t *testing.T) {
