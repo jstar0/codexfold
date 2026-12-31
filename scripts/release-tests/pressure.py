@@ -72,6 +72,14 @@ def cpu_seconds(pid):
     return sum(float(part) * 60**i for i, part in enumerate(reversed(value.split(":"))))
 
 
+def session_is_unfinished(error):
+    """The service was stopped while it recorded a session. Its next start finishes that.
+
+    Only the first of several sessions is named, so more than one is a fault."""
+    return ("refusing pack recovery: managed session discovery found 1 isolated state issue(s) "
+            "(incomplete-initial-publication, ") in error
+
+
 class Service:
     def __init__(self, binary, home):
         self.binary, self.home = binary, home
@@ -213,8 +221,17 @@ class Service:
             if minute >= 5 and monotonic() - began - last_change >= 120:
                 break
 
+    def quiet(self):
+        """Waits until the service has changed nothing for 20 seconds, at most 5 minutes."""
+        before, since, end = self.counts(), monotonic(), monotonic() + 300
+        while monotonic() - since < 20 and monotonic() < end:
+            sleep(1)
+            if (now := self.counts()) != before:
+                before, since = now, monotonic()
+
     def check_store(self):
         self.stop()
+        started_again = False
         # A child finishing its work on Windows may outlive the service.
         # Retry only the refusal to *start* while it still has the lock.
         end = monotonic() + 60
@@ -224,6 +241,13 @@ class Service:
             print(build.stdout, build.stderr, end="")
             if build.returncode == 0:
                 break
+            if session_is_unfinished(build.stderr) and not started_again:
+                started_again = True
+                self.start()
+                self.quiet()
+                self.stop()
+                end = monotonic() + 60
+                continue
             busy = build.stderr.strip() == 'error: operation lock is already held: "objects"'
             if not WINDOWS or not busy or monotonic() >= end:
                 build.check_returncode()

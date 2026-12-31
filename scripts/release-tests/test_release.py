@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -94,6 +95,29 @@ class Checks(unittest.TestCase):
             self.assertEqual(report.outcome(job, complete, "123"), "success")
             self.assertNotEqual(report.outcome(job, dict(outcome="success", install="success", previous=complete["previous"]), "123"), "success")
         self.assertNotEqual(report.outcome("macos-26", data, "123"), "success")
+
+    def test_only_an_unfinished_session_gets_a_second_pack(self):
+        refusal = ("error: verify candidate recovery manifests: refusing pack recovery: managed session discovery "
+                   'found {} isolated state issue(s) ({}, session "file-a"): a reason')
+        unfinished = refusal.format(1, "incomplete-initial-publication")
+        for errors, passes in (([], True), ([unfinished], True), ([unfinished] * 2, False),
+                               ([refusal.format(2, "incomplete-initial-publication")], False),
+                               ([refusal.format(1, "invalid-state")], False), (["error: another"], False)):
+            with self.subTest(errors=errors), redirect_stdout(StringIO()):
+                service = pressure.Service(Path("codexfold"), Path("home"))
+                service.start, service.stop, service.quiet = Mock(), Mock(), Mock()
+                builds = [subprocess.CompletedProcess("pack", 1, "", error) for error in errors]
+                builds.append(subprocess.CompletedProcess("pack", 0, "", ""))
+                with patch("pressure.subprocess.run", side_effect=builds) as run, \
+                        patch("pressure.run", return_value="issues=0"):
+                    if passes:
+                        service.check_store()
+                        self.assertEqual(run.call_count, len(errors) + 1)
+                    else:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            service.check_store()
+                        self.assertEqual(run.call_count, len(errors))
+                self.assertEqual(service.quiet.call_count, errors[:1] == [unfinished])
 
     def test_missing_empty_deleted_and_unexpected_files(self):
         with TemporaryDirectory() as tmp:
