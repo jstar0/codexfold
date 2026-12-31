@@ -1,47 +1,20 @@
-name: Measure service CPU between replaced files
+name: Compare service CPU samples while folding replacements
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  compare:
-    name: ${{ matrix.os }} ${{ matrix.build }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 36
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025]
-        build: [paced]
+  timer:
+    runs-on: windows-2025
+    timeout-minutes: 32
+    env: { CGO_ENABLED: "0" }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ matrix.build == 'before' && 'd0ca8e11de066eb0e27252758004718c570752eb' || 'f80abbffa275c51165cd2a0e01cd494b072126f4' }}
-          path: candidate
-          persist-credentials: false
       - uses: actions/setup-go@v7.0.0
-        with: { go-version-file: candidate/go.mod, cache: true }
-      - working-directory: candidate
-        run: |
-          git log -1 --oneline
-          CGO_ENABLED=0 go build -trimpath -o ../codexfold.exe ./cmd/codexfold
-      - name: Check pacing and switching off
-        env: { CGO_ENABLED: "0" }
-        working-directory: candidate
-        run: |
-          git ls-files --eol internal/cli/fs_namespace_retirement.go internal/cli/fs_namespace_retirement_test.go internal/mountfs/filesystem.go internal/mountfs/managed_namespace.go internal/mountfs/managed_namespace_test.go
-          python3 - <<'PY'
-          import pathlib, subprocess
-          for name in "internal/cli/fs_namespace_retirement.go internal/cli/fs_namespace_retirement_test.go internal/mountfs/filesystem.go internal/mountfs/managed_namespace.go internal/mountfs/managed_namespace_test.go".split():
-              data = pathlib.Path(name).read_bytes()
-              formatted = subprocess.check_output(['gofmt',name])
-              print(name,'CRLF',data.count(b'\r\n'),'LF total',data.count(b'\n'),'normalized matches',formatted == data.replace(b'\r\n',b'\n'))
-              assert formatted == data.replace(b'\r\n',b'\n'),name
-          PY
-          go test -v -count=3 ./internal/mountfs ./internal/cli -run '^Test(RestBetweenFolds|AStoppedFoldLeavesTheNextReplacementAlone|ReplacementsAreFoldedAfterTheEnrollmentCycle)$'
+        with: { go-version-file: go.mod, cache: true }
+      - run: go build -trimpath -o codexfold.exe ./cmd/codexfold
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -51,7 +24,24 @@ jobs:
           $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru -WindowStyle Hidden
           if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
           reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
-      - name: Measure 100 replacements and restore them
-        run: python3 -u scripts/release-tests/pace.py ./codexfold.exe
+      - name: Record service CPU on the generated workload and verify files
+        run: |
+          mkdir samples
+          export PACE_PROFILE="$(cygpath -w "$PWD/samples")"
+          python3 -u scripts/release-tests/pace.py ./codexfold.exe
+      - name: Summarize completed intervals
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, re
+          for path in sorted(pathlib.Path('samples').glob('*.pprof')):
+              top = subprocess.run(['go','tool','pprof','-top','-cum','-nodecount=400','-nodefraction=0','./codexfold.exe',str(path)],capture_output=True,text=True)
+              if top.returncode:
+                  print('incomplete interval',path.name)
+                  continue
+              print('SAMPLE',path.name)
+              text = top.stdout
+              for line in text.splitlines():
+                  if 'Total samples' in line: print(line)
+              rows=[x for x in text.splitlines() if 'github.com/jstar0/codexfold/internal/' in x]
+              for row in rows[:16]: print(row.replace('github.com/jstar0/codexfold/internal/',''))
+          PY

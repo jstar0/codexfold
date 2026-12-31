@@ -36,6 +36,7 @@ def main():
         files[path] = rng.randbytes(30 * 1024)
         path.write_bytes(files[path])
         targets.append(home / "fold-native" / path.relative_to(home))
+    profile = Path(os.environ["PACE_PROFILE"]) / "ready"
     service = Service(binary, home)
 
     def remaining():
@@ -60,6 +61,7 @@ def main():
             fresh = path.with_suffix(".tmp")
             fresh.write_bytes(files[path])
             os.replace(fresh, path)
+        profile.touch()
         cpu0 = prev_cpu = seconds(service.process)
         began = previous = monotonic()
         first_minute, finished = None, None
@@ -85,6 +87,7 @@ def main():
             if now - began > 720:
                 raise TimeoutError(f"still waiting for {left} replacements")
         compare(files, service.history)
+        profile.unlink()
         sleep(12)
         service.check_store()
         compare(files, service.history)
