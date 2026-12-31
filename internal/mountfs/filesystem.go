@@ -187,6 +187,7 @@ type Filesystem struct {
 	directories       map[string]struct{}
 	directoryStates   map[string]directoryState
 	handles           map[uint64]*fileHandle
+	closingWriters    map[string]chan struct{} // by session; closed when the writer has let go
 	next              uint64
 	loader            func(string) (*vfs.Session, io.Closer, error)
 	canonical         bool
@@ -1690,6 +1691,9 @@ func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	f.mu.Lock()
 	handle, ok := f.handles[handleID]
 	delete(f.handles, handleID)
+	if ok && handle.write != nil {
+		defer f.writerClosesLocked(handle.sessionID)()
+	}
 	f.mu.Unlock()
 	if !ok {
 		return syscall.EBADF
@@ -1700,6 +1704,38 @@ func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	// nothing left to do for it.
 	f.markSyncedLocked(handle)
 	return errnoFor(handle.close())
+}
+
+// writerClosesLocked records that the writer of a session is being closed,
+// until the function that it returns is called.
+func (f *Filesystem) writerClosesLocked(sessionID string) (closed func()) {
+	if f.closingWriters == nil {
+		f.closingWriters = make(map[string]chan struct{})
+	}
+	done := make(chan struct{})
+	f.closingWriters[sessionID] = done
+	return func() {
+		f.mu.Lock()
+		// The next writer may have come and gone in the meantime.
+		if f.closingWriters[sessionID] == done {
+			delete(f.closingWriters, sessionID)
+		}
+		f.mu.Unlock()
+		close(done)
+	}
+}
+
+// waitForClosingWriter waits until the writer of a file that is being closed
+// has let go of it. It returns false if there is none.
+func (f *Filesystem) waitForClosingWriter(name string) bool {
+	f.mu.RLock()
+	done := f.closingWriters[f.paths[cleanPath(name)]]
+	f.mu.RUnlock()
+	if done == nil {
+		return false
+	}
+	<-done
+	return true
 }
 
 func (h *fileHandle) close() error {

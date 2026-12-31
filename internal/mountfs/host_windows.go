@@ -293,9 +293,17 @@ func (h *windowsHost) open(operation, name string, flags int) (int, uint64) {
 	handle, errno := h.core.Open(real, flags)
 	// Windows reports a closed file to its program before it tells the
 	// filesystem, so a program that reopens a file can meet its own writer.
-	for deadline := time.Now().Add(250 * time.Millisecond); inUse(errno) && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
-		handle, errno = h.core.Open(real, flags)
+	// Closing puts what was written on the disk. On a busy disk that takes
+	// seconds, so an open waits for as long as it does.
+	const patience = 250 * time.Millisecond
+	for deadline := time.Now().Add(patience); inUse(errno); handle, errno = h.core.Open(real, flags) {
+		if h.core.waitForClosingWriter(real) {
+			deadline = time.Now().Add(patience)
+		} else if time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		} else {
+			break
+		}
 	}
 	if errno != 0 {
 		return h.answer(operation, errno), noHandle
