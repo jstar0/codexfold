@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -273,6 +276,9 @@ func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
 		if args[1] != "rollback" {
 			return nil
 		}
+		if size, err := strconv.ParseInt(args[len(args)-1], 10, 64); args[len(args)-2] != "--store-bytes" || err != nil || size <= 0 {
+			return fmt.Errorf("every file would measure the store again: %q", args)
+		}
 		waiting.Done()
 		together := make(chan struct{})
 		go func() { waiting.Wait(); close(together) }()
@@ -286,6 +292,58 @@ func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
 	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
 	if err != nil || len(result.Restored) != len(names) || !result.Ready {
 		t.Fatalf("restore = %+v, %v", result, err)
+	}
+}
+
+// The size of the store may come from the caller. Free space is still looked up
+// for every file, and the limit for the store holds.
+func TestAFileIsNotWrittenBackWithoutRoom(t *testing.T) {
+	home, store, native := fsFixture(t, true)
+	manifest, err := fold.LoadManifest(store, "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := hashPath(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, resolver, err := openManagedSession(t.Context(), store, vfs.SessionState{SessionID: "session", ManifestPath: fold.ManifestPath(store, "session"), NativeSnapshot: original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(managed.Close(), resolver.Close()); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(home, "back.jsonl")
+	rollback := func(storeBytes int64) error {
+		command := NewRootCommand()
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		command.SetArgs([]string{"fs", "rollback", "session", "--codex-home", home, "--store", store, "--to", target, "--apply", "--store-bytes", strconv.FormatInt(storeBytes, 10)})
+		return command.Execute()
+	}
+	usual := storage.DefaultLimits
+	defer func() { storage.DefaultLimits = usual }()
+	full := usual
+	full.FreeSpaceReserveBytes = math.MaxInt64 / 2
+	for name, try := range map[string]struct {
+		limits storage.Limits
+		bytes  int64
+	}{"a full disk": {full, 1}, "a full store": {usual, usual.MaxPhysicalBytes}} {
+		storage.DefaultLimits = try.limits
+		if err := rollback(try.bytes); !errors.Is(err, storage.ErrBudgetExceeded) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s: a file was written: %v", name, err)
+		}
+	}
+	storage.DefaultLimits = usual
+	if err := rollback(1); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := hashPath(target); err != nil || back.SHA256 != manifest.Source.SHA256 {
+		t.Fatalf("written back: %+v %v", back, err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -234,16 +235,22 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				}
 			}
 			tries++
+			// Measured once for all of them: folding is paused, so the store does
+			// not grow. Without it every rollback measures the store itself.
+			var known []string
+			if inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true}); err == nil {
+				known = []string{"--store-bytes", strconv.FormatInt(inventory.TotalPhysicalBytes, 10)}
+			}
 			next := make(chan string)
 			var mu sync.Mutex
 			var workers sync.WaitGroup
 			for range min(restoreWorkers, len(pending)) {
 				workers.Go(func() {
 					for id := range next {
-						err := runEnrollmentCommand(ctx, []string{
+						err := runEnrollmentCommand(ctx, append([]string{
 							"fs", "rollback", id, "--canonical-namespace", "--apply",
 							"--codex-home", home, "--store", store, "--mount", mount, "--native-root", nativeRoot,
-						})
+						}, known...))
 						mu.Lock()
 						if err != nil {
 							failed[id] = err.Error()
