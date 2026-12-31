@@ -5516,6 +5516,12 @@ func TestClearingDeletionsRestsTwiceAsLongAsItWorked(t *testing.T) {
 	if rest := clearing.rest(); rest < 40*time.Millisecond || rest > 10*time.Second {
 		t.Fatalf("a pass of 20 ms rests for %s", rest)
 	}
+	if err := writeJSONAtomically(restoreMarkerPath(clearing.store), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if rest := clearing.rest(); rest != 0 {
+		t.Fatalf("a pass rests for %s while everything is restored", rest)
+	}
 	if err := clearing.Close(); err != nil {
 		t.Fatal(err)
 	}

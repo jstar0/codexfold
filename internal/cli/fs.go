@@ -1863,9 +1863,10 @@ func (c *deletionClearing) allows(purged int) bool {
 }
 
 // rest is how long nothing is cleared after this pass. Clearing shares the
-// process with file reads, like the folding that restAfterWork slows down.
+// process with file reads, like the folding that restAfterWork slows down. While
+// everything is restored it does not rest: a person waits for the last deletion.
 func (c *deletionClearing) rest() time.Duration {
-	if c.started.IsZero() {
+	if c.started.IsZero() || restoreAllInProgress(c.store) {
 		return 0
 	}
 	return restFor(time.Since(c.started))
