@@ -257,7 +257,7 @@ func TestWindowsMountSurvivesDeletingManyFilesAtOnce(t *testing.T) {
 			}
 			handles = append(handles, handle)
 		}
-		// Longer than WinFsp remembers what it was told about them.
+		// Longer than the second for which WinFsp remembers them by default.
 		time.Sleep(1200 * time.Millisecond)
 		closed := make(chan error, files)
 		for _, handle := range handles {
@@ -280,6 +280,84 @@ func TestWindowsMountSurvivesDeletingManyFilesAtOnce(t *testing.T) {
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
 		t.Fatalf("the folded session changed: %v", err)
+	}
+}
+
+// WinFsp remembers the size and times of what is open. Sizes and listings must be
+// right at once all the same. The time that is asked for by path may be older
+// until the file or folder is closed.
+func TestWindowsMountShowsChangesToOpenFiles(t *testing.T) {
+	filesystem, _, _, route, original := namespaceFixture(t)
+	path := filepath.Join(mountForTest(t, filesystem), filepath.FromSlash(route))
+	folder := filepath.Dir(path)
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	folderBefore, err := os.Stat(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []*os.File
+	for _, name := range []string{path, folder} {
+		file, err := os.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		held = append(held, file)
+	}
+	time.Sleep(50 * time.Millisecond)
+	writer, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.WriteString("more"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "new"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(original) + 4)
+	if info, err := held[0].Stat(); err != nil || info.Size() != size {
+		t.Fatalf("the first handle: %v, %v", info, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() != size {
+		t.Fatalf("by path: %v, %v", info, err)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("listing: %v, %v", entries, err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != filepath.Base(path) {
+			continue
+		}
+		if info, err := entry.Info(); err != nil || info.Size() != size || !info.ModTime().After(past) {
+			t.Fatalf("in the listing: %v, %v", info, err)
+		}
+	}
+	for _, file := range append(held, writer) {
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// WinFsp forgets a file a moment after its last handle is closed.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		file, fileErr := os.Stat(path)
+		parent, parentErr := os.Stat(folder)
+		if fileErr != nil || parentErr != nil {
+			t.Fatal(fileErr, parentErr)
+		}
+		if file.ModTime().After(past) && parent.ModTime().After(folderBefore.ModTime()) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after closing: file %v, folder %v", file.ModTime(), parent.ModTime())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

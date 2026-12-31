@@ -145,13 +145,15 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		// No listing may be answered from a cache, and no content: files change
 		// underneath the mount when they are folded.
 		"-o", "attr_timeout=0", "-o", "DirInfoTimeout=0", "-o", "VolumeInfoTimeout=0",
-		// The size and times of an open file, for one second. When a file is
+		// The size and times of a file, for as long as it is open. When a file is
 		// deleted, a filter of Windows (bfs.sys) asks for them on the thread with
 		// which this process reports the deletion, and waits. If WinFsp cannot
 		// answer by itself, that takes another thread of this process. With all of
 		// them waiting the mount freezes for good, and a process that is killed
-		// just then never ends.
-		"-o", "FileInfoTimeout=1000",
+		// just then never ends. Any limit that can run out leaves that open for
+		// files that are held longer. -2 is the longest one, 49 days; -1 would also
+		// keep content. The price is in TestWindowsMountShowsChangesToOpenFiles.
+		"-o", "FileInfoTimeout=-2",
 		"-o", "FileSecurity=" + security,
 	})
 	finish()
