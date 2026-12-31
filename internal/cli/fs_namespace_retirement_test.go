@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -271,6 +273,46 @@ func TestTheDeletionOfAReplacedFileLeavesItsNameAlone(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The size of the store is not measured for every file, but what is free is
+// looked up each time, and the limit for the store holds.
+func TestAReplacementIsNotFoldedWithoutRoom(t *testing.T) {
+	filesystem, store, native, want := namespaceReplacementFixture(t)
+	source := filepath.Join(native, "sessions", "rollout.jsonl")
+	prepare := func(ctx context.Context, source, id string) (*vfs.Session, io.Closer, error) {
+		return prepareNamespaceReplacement(ctx, store, source, id)
+	}
+	// The service has measured the store before the disk fills up.
+	guard, err := storage.DefaultGuard(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := storage.SharedInventoryGuard{Guard: guard}.KnownBytes(t.Context())
+	if err != nil || known == 0 {
+		t.Fatalf("known bytes: %d %v", known, err)
+	}
+	usual := storage.DefaultLimits
+	defer func() { storage.DefaultLimits = usual }()
+	for name, limits := range map[string]storage.Limits{
+		"a full disk":  {MaxPhysicalBytes: usual.MaxPhysicalBytes, FreeSpaceReserveBytes: math.MaxInt64 / 2},
+		"a full store": {MaxPhysicalBytes: known, FreeSpaceReserveBytes: usual.FreeSpaceReserveBytes},
+	} {
+		storage.DefaultLimits = limits
+		if _, _, err := prepare(t.Context(), source, "without-room"); !errors.Is(err, storage.ErrBudgetExceeded) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s changed the file: %q %v", name, got, err)
+		}
+	}
+	storage.DefaultLimits = usual
+	if err := filesystem.FoldNativeReplacements(t.Context(), prepare); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(source); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("not folded once there is room: %v", err)
 	}
 }
 
