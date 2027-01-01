@@ -147,10 +147,10 @@ func TestNativeFSKitSupervisorReAdoptsOwnedMountAfterRestart(t *testing.T) {
 		ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 		RecoveryTimeout: 100 * time.Millisecond, Operations: operations,
 	}
-	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}); err != nil {
+	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}, newNativeFSKitRepairer(options, operations)); err != nil {
 		t.Fatalf("first supervisor epoch: %v", err)
 	}
-	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}); err != nil {
+	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}, newNativeFSKitRepairer(options, operations)); err != nil {
 		t.Fatalf("replacement supervisor epoch: %v", err)
 	}
 	operations.mu.Lock()
@@ -272,7 +272,7 @@ func TestNativeFSKitSupervisorDoesNotMountWhenProbeStateIsUnknown(t *testing.T) 
 		ResourcePath: absolute("/tmp/resource"), MountPoint: absolute("/tmp/mount"),
 		RecoveryTimeout: 100 * time.Millisecond, Operations: operations,
 	}
-	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}); err == nil {
+	if err := reconcileNativeFSKit(context.Background(), options, operations, &nativeFSKitMountObservation{}, newNativeFSKitRepairer(options, operations)); err == nil {
 		t.Fatal("unknown mount state was treated as definitely unmounted")
 	}
 	operations.mu.Lock()

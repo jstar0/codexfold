@@ -157,6 +157,6 @@ Quit Codex completely first, or the command refuses. Existing folds need no conv
 | Folded content | `~/.codex/fold-store` | The same | The same |
 | Files not folded yet | `~/.codex/fold-native` | The same | The same |
 | Mount point | `~/.codex/fold-fs` | The same | The same |
-| Driver and settings of the system | None | None | WinFsp, if it was missing, its setting `MountUseMountmgrFromFSD`, if it was off, and `HKLM\SOFTWARE\CodexFold`, which remembers what was there before |
+| Driver and settings of the system | None | Other copies of the App are taken off the list that macOS picks an extension from. The copies stay | WinFsp, if it was missing, its setting `MountUseMountmgrFromFSD`, if it was off, and `HKLM\SOFTWARE\CodexFold`, which remembers what was there before |
 
 CodexFold runs as you and needs no administrator rights. On Windows, WinFsp and its setting do. The `sudo` above only installs system packages or lets the service keep running after you log out. To undo all of it, see [Turn off and remove](turn-off.md).

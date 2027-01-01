@@ -151,11 +151,58 @@ func (operations *nativeFSKitOperations) Mount(ctx context.Context, resourcePath
 	if err := os.MkdirAll(mountPoint, 0o700); err != nil {
 		return err
 	}
-	output, err := exec.CommandContext(ctx, "/sbin/mount", nativeFSKitMountArguments(operations.filesystemType, resourcePath, mountPoint)...).CombinedOutput()
+	output, err := RunWithoutWaiting(ctx, "/sbin/mount", nativeFSKitMountArguments(operations.filesystemType, resourcePath, mountPoint)...)
 	if err != nil {
 		return nativeFSKitMountError(err, output)
 	}
 	return nil
+}
+
+// WithinTime makes a system call that reads the mount table. It does not return
+// while an unmount waits for an extension that hangs.
+func WithinTime[T any](limit time.Duration, call func() (T, error)) (T, error) {
+	type outcome struct {
+		value T
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		value, err := call()
+		done <- outcome{value, err}
+	}()
+	select {
+	case result := <-done:
+		return result.value, result.err
+	case <-time.After(limit):
+		var none T
+		return none, fmt.Errorf("the mount table cannot be read: %w", context.DeadlineExceeded)
+	}
+}
+
+// RunWithoutWaiting runs a command that may get stuck inside the kernel, as
+// mount and umount do when the extension hangs. Nothing can end such a command,
+// so it is left behind when the time is up, and goes once the kernel lets it.
+func RunWithoutWaiting(ctx context.Context, name string, arguments ...string) ([]byte, error) {
+	type outcome struct {
+		output []byte
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		output, err := exec.CommandContext(ctx, name, arguments...).CombinedOutput()
+		done <- outcome{output, err}
+	}()
+	select {
+	case result := <-done:
+		return result.output, result.err
+	case <-ctx.Done():
+	}
+	select {
+	case result := <-done:
+		return result.output, result.err
+	case <-time.After(time.Second):
+		return nil, fmt.Errorf("%s does not return: %w", filepath.Base(name), ctx.Err())
+	}
 }
 
 func nativeFSKitMountError(commandErr error, output []byte) error {
@@ -178,12 +225,13 @@ func (*nativeFSKitOperations) Unmount(ctx context.Context, mountPoint string, fo
 	if force {
 		arguments = []string{"-f", mountPoint}
 	}
-	output, err := exec.CommandContext(ctx, "/sbin/umount", arguments...).CombinedOutput()
+	output, err := RunWithoutWaiting(ctx, "/sbin/umount", arguments...)
 	if err != nil {
 		// macOS detaches the volume itself once its extension exits, and a
 		// graceful umount can finish just as its deadline expires. The mount
 		// table decides whether the mount is gone, not the command's result.
-		if state, stateErr := lookupNativeFSKitMountState(mountPoint); stateErr == nil && !state.Mounted {
+		state, stateErr := WithinTime(2*time.Second, func() (NativeFSKitMountState, error) { return lookupNativeFSKitMountState(mountPoint) })
+		if stateErr == nil && !state.Mounted {
 			return nil
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

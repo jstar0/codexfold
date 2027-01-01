@@ -24,14 +24,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   The log then said `no such file or directory`. Clearing now waits while a pack is
   built or its superfluous pieces are removed, five minutes at most, and not at all
   when the disk is nearly full.
-
-### Fixed
-
-- While many deleted or replaced files were being cleared away, rounds of folding
-  failed again and again, because a session went away while a pack was being built.
-  The log then said `no such file or directory`. Clearing now waits while a pack is
-  built or its superfluous pieces are removed, five minutes at most, and not at all
-  when the disk is nearly full.
+- On macOS, sessions could stay out of reach until somebody found the cause and
+  repaired it by hand: when macOS tried to start the extension of another copy of
+  the App, such as an older download or a build, when the App was no longer
+  registered, and when the service or the extension hung. CodexFold now repairs
+  this by itself. When one remedy does not help, it goes on to the next stronger
+  one and takes longer breaks. As long as a program has a session open, it never
+  takes the folder away from it.
 
 ## [0.6.0-beta.5] - 2027-01-01
 
