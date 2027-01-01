@@ -570,16 +570,100 @@ func TestAStoppedFoldLeavesTheNextReplacementAlone(t *testing.T) {
 			t.Fatalf("rest at folds=%d left=%d worked=%v", folds, left(), worked)
 		}
 	}
-	f.SetReplacementFoldPacing(rest, func() bool { return rests == 1 })
+	f.SetReplacementFoldPacing(rest, func() bool { return rests == 1 }, nil)
 	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 1 || left() != 1 {
 		t.Fatalf("after the stop: folds=%d left=%d err=%v", folds, left(), err)
 	}
-	f.SetReplacementFoldPacing(rest, func() bool { return false })
+	f.SetReplacementFoldPacing(rest, func() bool { return false }, nil)
 	if err := f.FoldNativeReplacements(t.Context(), prepare); err != nil || folds != 2 || left() != 0 {
 		t.Fatalf("folding again: folds=%d left=%d err=%v", folds, left(), err)
 	}
 	if rests != 1 {
 		t.Fatalf("rested %d times, want once between the two files", rests)
+	}
+}
+
+// A program may replace a file every minute. Each fold would leave an old copy.
+func TestAReplacementWaitsAsLongAsAnyOtherFile(t *testing.T) {
+	f, store, native, route, _ := namespaceFixture(t)
+	source := filepath.Join(native, route)
+	stableFor := time.Hour
+	f.SetReplacementFoldPacing(nil, nil, func() time.Duration { return stableFor })
+	pass := func() (folded bool) {
+		t.Helper()
+		if err := f.FoldNativeReplacements(t.Context(), namespacePrepare(t, store)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Lstat(source)
+		return errors.Is(err, os.ErrNotExist)
+	}
+	replace := func(age time.Duration) {
+		t.Helper()
+		namespaceNativeReplacement(t, f, route, []byte("{\"replacement\":"+age.String()+"}\n"))
+		written := time.Now().Add(-age)
+		if err := os.Chtimes(source, written, written); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seenFor := func(age time.Duration) {
+		t.Helper()
+		seen, ok := f.seenReplacements[route]
+		if !ok {
+			t.Fatal("the waiting file was not noted")
+		}
+		seen.since = time.Now().Add(-age)
+		f.seenReplacements[route] = seen
+	}
+
+	pass()
+	replace(time.Minute)
+	if pass() {
+		t.Fatal("folded a minute after it was written")
+	}
+	seenFor(2 * time.Hour)
+	if pass() {
+		t.Fatal("folded although it was written a minute ago")
+	}
+	// Moved here with an old time.
+	replace(3 * time.Hour)
+	if pass() || pass() {
+		t.Fatal("folded as soon as it was moved here")
+	}
+	seenFor(59 * time.Minute)
+	if pass() {
+		t.Fatal("folded before the hour was over")
+	}
+	seenFor(61 * time.Minute)
+	if !pass() || len(f.seenReplacements) != 1 {
+		t.Fatal("not folded after an hour")
+	}
+	if pass(); len(f.seenReplacements) != 0 {
+		t.Fatal("a folded file is still noted as waiting")
+	}
+
+	// A shorter time set while the service runs counts at the next pass.
+	replace(3 * time.Minute)
+	pass()
+	seenFor(3 * time.Minute)
+	if pass() {
+		t.Fatal("folded before the hour was over")
+	}
+	stableFor = 2 * time.Minute
+	if !pass() {
+		t.Fatal("the new time was not used")
+	}
+
+	// After a restart nobody knows when the file came. Its own time decides.
+	stableFor = time.Hour
+	replace(3 * time.Hour)
+	f.seenReplacements = nil
+	if !pass() {
+		t.Fatal("an old file waits again after a restart")
+	}
+	replace(time.Minute)
+	f.seenReplacements = nil
+	if pass() {
+		t.Fatal("a restart cut the wait short")
 	}
 }
 

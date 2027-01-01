@@ -72,6 +72,11 @@ func namespaceReplacementFixture(t *testing.T) (*mountfs.Filesystem, string, str
 	return filesystem, store, native, want
 }
 
+// folding is a policy that folds a file as soon as it is there, or never.
+func folding(enabled bool) func() enroll.Control {
+	return func() enroll.Control { return enroll.Control{Enabled: enabled} }
+}
+
 // Two that work in the store at once stop each other. So folding waits for the
 // enrollment cycle, and follows soon after it.
 func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
@@ -82,7 +87,7 @@ func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	storeMaintenanceMu.Lock()
-	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return true }, io.Discard)
+	done := startNamespaceRetirement(ctx, filesystem, store, folding(true), io.Discard)
 	defer func() { cancel(); <-done }()
 	time.Sleep(1500 * time.Millisecond)
 	during := folded()
@@ -114,7 +119,7 @@ func TestTheRecordOfAReplacedFileGoesSoonWhileEverythingIsRestored(t *testing.T)
 	}
 	defer cleanup.Close()
 	ctx, cancel := context.WithCancel(t.Context())
-	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return false }, io.Discard)
+	done := startNamespaceRetirement(ctx, filesystem, store, folding(false), io.Discard)
 	defer func() { cancel(); <-done }()
 	go hurryWhileRestoring(ctx, store, filesystem, make(chan struct{}))
 	select {
@@ -229,22 +234,44 @@ func TestNamespaceReplacementUsesRetainedSnapshotAndLooseReader(t *testing.T) {
 	}
 }
 
-func TestNamespaceReplacementHonorsDisabledPolicy(t *testing.T) {
-	filesystem, store, native, want := namespaceReplacementFixture(t)
-	if err := enroll.SaveControl(enroll.ControlPath(store), enroll.Control{Enabled: false, Interval: time.Minute, StableFor: time.Hour}); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	var diagnostics bytes.Buffer
-	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return resolveEnrollmentControl(enrollmentFlags{storeDir: store}, time.Minute).Enabled }, &diagnostics)
-	time.Sleep(30 * time.Millisecond)
-	cancel()
-	<-done
-	if got, err := os.ReadFile(filepath.Join(native, "sessions", "rollout.jsonl")); err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("disabled policy folded/replaced native source: %v", err)
-	}
-	if diagnostics.Len() != 0 {
-		t.Fatal(diagnostics.String())
+func TestNamespaceReplacementHonorsThePolicy(t *testing.T) {
+	for name, policy := range map[string]enroll.Control{
+		"disabled": {Enabled: false, Interval: time.Minute, StableFor: time.Nanosecond},
+		"an hour":  {Enabled: true, Interval: time.Minute, StableFor: time.Hour},
+		"at once":  {Enabled: true, Interval: time.Minute, StableFor: time.Nanosecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			filesystem, store, native, want := namespaceReplacementFixture(t)
+			if err := enroll.SaveControl(enroll.ControlPath(store), policy); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			var diagnostics bytes.Buffer
+			done := startNamespaceRetirement(ctx, filesystem, store, func() enroll.Control {
+				return resolveEnrollmentControl(enrollmentFlags{storeDir: store, stableFor: time.Nanosecond}, time.Minute)
+			}, &diagnostics)
+			defer func() { cancel(); <-done }()
+			source := filepath.Join(native, "sessions", "rollout.jsonl")
+			if name == "at once" {
+				for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+						return
+					}
+					if time.Now().After(end) {
+						t.Fatal("not folded")
+					}
+				}
+			}
+			time.Sleep(500 * time.Millisecond)
+			cancel()
+			<-done
+			if got, err := os.ReadFile(source); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the replacement was folded: %v", err)
+			}
+			if diagnostics.Len() != 0 {
+				t.Fatal(diagnostics.String())
+			}
+		})
 	}
 }
 
