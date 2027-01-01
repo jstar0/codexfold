@@ -16,7 +16,7 @@ codexfold fs restore-all --apply
 
 Continue only when it says `failed=0` and `ready_to_deactivate=true`. If a file could not be written back, keep `fold-store`, `fold-native` and the session folders. Check the reason shown for that file before trying again. If you change your mind at this point, `codexfold fs restore-all --cancel` resumes folding.
 
-This works as well when CodexFold cannot mount its file system, for example without access to `/dev/fuse` or after WinFsp was removed. It then first waits up to 30 seconds for the service to let go of the files.
+This works as well when CodexFold cannot mount its file system, for example without access to `/dev/fuse` or after WinFsp was removed. On macOS it also works when the file system is mounted and no longer answers. It then first waits up to 30 seconds for the service to let go of the files.
 
 On older stores, a pack may be missing part of a file. CodexFold can use the original it kept if the length and SHA-256 match the folded base. It then adds any later appends. If it cannot verify the original, it stops restoring that file.
 
