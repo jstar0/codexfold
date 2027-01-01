@@ -1248,7 +1248,7 @@ func newFSServeCommand() *cobra.Command {
 					openFirst := openState
 					if warm := warmResolver(); warm != nil && warm.Generation() == currentPack {
 						openFirst = func(state vfs.SessionState) (*vfs.Session, *pack.Resolver, error) {
-							return openManagedSessionWith(ctx, store, state, true, warm.Share)
+							return openManagedSessionWith(ctx, store, state, true, nil, warm.Share)
 						}
 					}
 					prepared = prepareManagedOpens(ctx, states, func(state vfs.SessionState) bool {
@@ -2569,6 +2569,7 @@ func newFSRollbackCommand() *cobra.Command {
 	var nativeRoot string
 	var targetPath string
 	var mountWait time.Duration
+	var storeBytes int64
 	var apply, canonicalNamespace bool
 	var jsonOutput bool
 	command := &cobra.Command{
@@ -2683,7 +2684,18 @@ func newFSRollbackCommand() *cobra.Command {
 						return fmt.Errorf("canonical filesystem mount is not healthy: %w", err)
 					}
 				}
-				managed, resolver, err := openManagedSession(command.Context(), store, state)
+				guard, err := storage.DefaultGuard(store)
+				if err != nil {
+					return err
+				}
+				// Free space is looked up at every check. The store is measured
+				// once, or not at all when the caller knows its size.
+				var budget storage.Checker = storage.SharedInventoryGuard{Guard: guard}
+				if storeBytes > 0 {
+					budget = storage.KnownBytesGuard{Guard: guard, PhysicalBytes: storeBytes}
+				}
+				storage.PrepareReadReserve(store)
+				managed, resolver, err := openManagedSessionWith(command.Context(), store, state, false, budget, func() (*pack.Resolver, error) { return pack.Open(store, pack.OpenOptions{}) })
 				if err != nil {
 					return err
 				}
@@ -2711,7 +2723,7 @@ func newFSRollbackCommand() *cobra.Command {
 				} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
-				storageAssessment, err := assessStoreMutation(command.Context(), store, storage.Projection{
+				storageAssessment, err := budget.Check(command.Context(), storage.Projection{
 					Operation: "fs-rollback", AdditionalPersistentBytes: visible.Size, TemporaryBytes: visible.Size,
 					TemporaryPersistentOverlapBytes: visible.Size, ReclaimableBytes: reclaimableBytes,
 				})
@@ -2893,7 +2905,9 @@ func newFSRollbackCommand() *cobra.Command {
 				result.Target = target
 				result.Routed = true
 				result.DryRun = false
-				result.Storage = storage.CompleteAccounting(command.Context(), storageAssessment, store)
+				if storeBytes == 0 {
+					result.Storage = storage.CompleteAccounting(command.Context(), storageAssessment, store)
+				}
 			}
 			if jsonOutput {
 				return writeJSON(command, result)
@@ -2909,6 +2923,8 @@ func newFSRollbackCommand() *cobra.Command {
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Canonical native rollback root; defaults to <codex-home>/fold-native")
 	command.Flags().DurationVar(&mountWait, "mount-wait", 15*time.Second, "Maximum wait for native passthrough after state retirement")
 	command.Flags().StringVar(&targetPath, "to", "", "Native rollback target outside the store; without it, the file is kept in the store")
+	command.Flags().Int64Var(&storeBytes, "store-bytes", 0, "What the store holds on disk, if the caller knows; measured when omitted")
+	_ = command.Flags().MarkHidden("store-bytes")
 	command.Flags().BoolVar(&apply, "apply", false, "Materialize current bytes and update the Codex route")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
@@ -3500,10 +3516,10 @@ func openManagedNamespaceSession(ctx context.Context, store string, state vfs.Se
 }
 
 func openManagedSessionWithNamespace(ctx context.Context, store string, state vfs.SessionState, namespace bool) (*vfs.Session, *pack.Resolver, error) {
-	return openManagedSessionWith(ctx, store, state, namespace, func() (*pack.Resolver, error) { return pack.Open(store, pack.OpenOptions{}) })
+	return openManagedSessionWith(ctx, store, state, namespace, nil, func() (*pack.Resolver, error) { return pack.Open(store, pack.OpenOptions{}) })
 }
 
-func openManagedSessionWith(ctx context.Context, store string, state vfs.SessionState, namespace bool, openPack func() (*pack.Resolver, error)) (*vfs.Session, *pack.Resolver, error) {
+func openManagedSessionWith(ctx context.Context, store string, state vfs.SessionState, namespace bool, budget storage.Checker, openPack func() (*pack.Resolver, error)) (*vfs.Session, *pack.Resolver, error) {
 	manifest, err := fold.LoadManifestPath(state.ManifestPath)
 	if err != nil {
 		return nil, nil, err
@@ -3518,7 +3534,7 @@ func openManagedSessionWith(ctx context.Context, store string, state vfs.Session
 	}
 	managed, err := vfs.OpenSession(ctx, vfs.SessionOptions{
 		Root: store, ManifestPath: state.ManifestPath, Manifest: manifest, Reader: reader,
-		NativeSnapshot: state.NativeSnapshot, ReadOnFullDisk: namespace,
+		NativeSnapshot: state.NativeSnapshot, ReadOnFullDisk: namespace, Budget: budget,
 	})
 	if err != nil {
 		_ = closer.Close()
