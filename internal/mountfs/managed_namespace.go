@@ -1307,6 +1307,11 @@ func (f *Filesystem) retireReplacedFile(ctx context.Context, store, id string, e
 		return nil
 	}
 	guard, acquired, err := vfs.TryAcquireWriterLeaseGuard(store, id)
+	if err == nil && !acquired && f.restoringEverything() {
+		// Background cleanup may hold it for minutes. A person waits for this
+		// now, so cleanup makes way, and the next pass gets it.
+		_, err = storage.RequestForegroundAccess(store)
+	}
 	if err != nil || !acquired {
 		return err
 	}
@@ -1339,6 +1344,14 @@ func (f *Filesystem) retireReplacedFile(ctx context.Context, store, id string, e
 	delete(f.owners, id)
 	f.mu.Unlock()
 	return owner.retire()
+}
+
+// restoringEverything reports whether folding is paused for restore-all.
+func (f *Filesystem) restoringEverything() bool {
+	f.mu.RLock()
+	paused := f.foldPaused
+	f.mu.RUnlock()
+	return paused != nil && paused()
 }
 
 func deletionRoute(id string, entry managedName) string {

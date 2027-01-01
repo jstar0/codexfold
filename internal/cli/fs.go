@@ -1793,6 +1793,11 @@ func reconcileManagedSessionDeletionSetRemembering(
 		} else {
 			replay.Purged++
 		}
+		if errors.Is(err, vfs.ErrSessionDeletionBusy) && restoreAllInProgress(store) {
+			// A person waits for the last deletion, and background cleanup may
+			// hold this one for minutes. It makes way; the next pass gets it.
+			_, err = storage.RequestForegroundAccess(store)
+		}
 		if err != nil && !errors.Is(err, vfs.ErrSessionDeletionBusy) {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err))
 		}

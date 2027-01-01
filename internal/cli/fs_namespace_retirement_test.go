@@ -15,6 +15,7 @@ import (
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -92,6 +93,100 @@ func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
 	for end := time.Now().Add(5 * time.Second); !folded(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("not folded after the cycle")
+		}
+	}
+}
+
+// replacedFileFixture has a folded file whose name another file took.
+func replacedFileFixture(t *testing.T) (*mountfs.Filesystem, string) {
+	t.Helper()
+	filesystem, store, native, _ := namespaceReplacementFixture(t)
+	if err := os.WriteFile(filepath.Join(native, "sessions", ".next"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errno := filesystem.Rename("/sessions/.next", "/sessions/rollout.jsonl.bak"); errno != 0 {
+		t.Fatal(errno)
+	}
+	return filesystem, store
+}
+
+// Turning CodexFold off ends only when the records of replaced files are gone.
+// Background cleanup holds the writer of every session, and must make way.
+func TestTheRecordOfAReplacedFileGoesSoonWhileEverythingIsRestored(t *testing.T) {
+	filesystem, store := replacedFileFixture(t)
+	filesystem.SetFoldPaused(func() bool { return restoreAllInProgress(store) })
+	if err := writeJSONAtomically(restoreMarkerPath(store), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := storage.AcquireManagedSessionDeletionGuard(t.Context(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return true }, io.Discard)
+	defer func() { cancel(); <-done }()
+	select {
+	case <-cleanup.Context().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup was not asked to make way")
+	}
+	if err := cleanup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The next regular pass would come only after ten seconds.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if deletions, err := vfs.DiscoverSessionDeletions(store); err != nil {
+			t.Fatal(err)
+		} else if len(deletions) != 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the record of the replaced file is still there")
+		}
+	}
+}
+
+// The same for a record whose deletion has begun.
+func TestADeletionMakesCleanupGiveWayOnlyWhileEverythingIsRestored(t *testing.T) {
+	for _, restoring := range []bool{false, true} {
+		filesystem, store := replacedFileFixture(t)
+		if err := filesystem.RetireReplacedFiles(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if restoring {
+			if err := writeJSONAtomically(restoreMarkerPath(store), map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cleanup, err := storage.AcquireManagedSessionDeletionGuard(t.Context(), store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup.Close()
+		clear := func() {
+			t.Helper()
+			if _, err := reconcileManagedSessionDeletions(store, filesystem, true, map[string]uint64{}, map[string]string{}, map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clear()
+		select {
+		case <-cleanup.Context().Done():
+			if !restoring {
+				t.Fatal("cleanup was interrupted although nobody waits")
+			}
+		case <-time.After(time.Second):
+			if restoring {
+				t.Fatal("cleanup was not asked to make way")
+			}
+		}
+		if err := cleanup.Close(); err != nil {
+			t.Fatal(err)
+		}
+		clear()
+		if _, err := os.Lstat(filepath.Join(store, "fs", "sessions", "logical")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the record is still there: %v", err)
 		}
 	}
 }
