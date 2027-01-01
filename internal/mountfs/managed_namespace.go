@@ -1073,11 +1073,55 @@ func (f *Filesystem) replacementFailedRecently(name string, info os.FileInfo) bo
 
 // SetReplacementFoldPacing lets the service rest between files and end a
 // pass before the next file if folding was switched off during the rest.
-func (f *Filesystem) SetReplacementFoldPacing(rest func(context.Context, time.Duration), stop func() bool) {
+// stableFor is how long a file must be left alone before it is folded.
+func (f *Filesystem) SetReplacementFoldPacing(rest func(context.Context, time.Duration), stop func() bool, stableFor func() time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replacementFoldRest = rest
 	f.replacementFoldStop = stop
+	f.replacementStableFor = stableFor
+}
+
+// seenNativeReplacement is a version of a native replacement and when a pass
+// first found it.
+type seenNativeReplacement struct {
+	size            int64
+	modified, since time.Time
+}
+
+// stableReplacements returns the names whose file was left alone for as long as
+// any other file has to be before it is folded: by its time, and since a pass
+// first saw it, because a file can be moved here with an old time. What the first
+// pass finds may have waited before the service started, so only its time counts.
+func (f *Filesystem) stableReplacements(names []string, root string, stableFor time.Duration) []string {
+	f.mu.RLock()
+	seen := f.seenReplacements
+	f.mu.RUnlock()
+	now := time.Now().Round(0) // the time a computer sleeps counts too
+	next := make(map[string]seenNativeReplacement, len(names))
+	stable := names[:0]
+	for _, name := range names {
+		info, err := os.Lstat(nativePathFromRoot(root, name))
+		if err != nil {
+			stable = append(stable, name) // the pass deals with it
+			continue
+		}
+		found, known := seen[name]
+		if !known || found.size != info.Size() || !found.modified.Equal(info.ModTime()) {
+			found = seenNativeReplacement{size: info.Size(), modified: info.ModTime()}
+			if seen != nil {
+				found.since = now
+			}
+		}
+		next[name] = found
+		if now.Sub(found.since) >= stableFor && now.Sub(info.ModTime()) >= stableFor {
+			stable = append(stable, name)
+		}
+	}
+	f.mu.Lock()
+	f.seenReplacements = next
+	f.mu.Unlock()
+	return stable
 }
 
 // FoldNativeReplacements is background-only. Native open files are left alone;
@@ -1094,8 +1138,11 @@ func (f *Filesystem) FoldNativeReplacements(ctx context.Context, prepare func(co
 			names = append(names, name)
 		}
 	}
-	root, rest, stop := f.nativeRoot, f.replacementFoldRest, f.replacementFoldStop
+	root, rest, stop, stableFor := f.nativeRoot, f.replacementFoldRest, f.replacementFoldStop, f.replacementStableFor
 	f.mu.RUnlock()
+	if stableFor != nil {
+		names = f.stableReplacements(names, root, stableFor())
+	}
 	deadline := time.Now().Add(replacementPassBudget)
 	var worked time.Time
 	for _, name := range names {

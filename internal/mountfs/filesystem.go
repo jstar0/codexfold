@@ -214,9 +214,13 @@ type Filesystem struct {
 	foldPaused          func() bool
 	replacementFoldRest func(context.Context, time.Duration)
 	replacementFoldStop func() bool
-	preparedDiscard     func(string) error
-	nativeZst           *nativezst.Source
-	nativeZstRestoreMu  sync.Mutex
+	// replacementStableFor and seenReplacements keep a native replacement as it
+	// is until nobody has changed it for that long.
+	replacementStableFor func() time.Duration
+	seenReplacements     map[string]seenNativeReplacement
+	preparedDiscard      func(string) error
+	nativeZst            *nativezst.Source
+	nativeZstRestoreMu   sync.Mutex
 }
 
 func New() *Filesystem {

@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/enroll"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/pack"
@@ -15,10 +16,10 @@ import (
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
-func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, enabled func() bool, diagnostics io.Writer) <-chan struct{} {
+func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesystem, store string, control func() enroll.Control, diagnostics io.Writer) <-chan struct{} {
 	done := make(chan struct{})
-	stopped := func() bool { return !enabled() || restoreAllInProgress(store) }
-	filesystem.SetReplacementFoldPacing(restAfterWork, stopped)
+	stopped := func() bool { return !control().Enabled || restoreAllInProgress(store) }
+	filesystem.SetReplacementFoldPacing(restAfterWork, stopped, func() time.Duration { return control().StableFor })
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(time.Second)
@@ -34,9 +35,10 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				}
 			}
 			var err error
+			look := second%10 == 0
 			// While everything is restored, a person waits for the last record of
 			// a replaced file to go. Each try may meet other work in the store.
-			if second%10 == 0 || filesystem.DeletionsWaiting() || restoreAllInProgress(store) {
+			if look || filesystem.DeletionsWaiting() || restoreAllInProgress(store) {
 				// A cleanup that cannot run yet (a file that changed and is
 				// preserved) must not hold up the rest.
 				if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {
@@ -47,8 +49,10 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 			} else if !foldingWaits {
 				continue
 			}
+			// Every look reads the times of all files that wait to be folded.
+			mayFold := look || foldingWaits
 			foldingWaits = false
-			if err == nil && !stopped() {
+			if mayFold && err == nil && !stopped() {
 				// The enrollment cycle works in the same store. Take turns with
 				// it, or each stops the other again and again.
 				if foldingWaits = !storeMaintenanceMu.TryLock(); !foldingWaits {

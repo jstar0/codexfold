@@ -34,7 +34,7 @@ Only the part of a file that Codex asks for is unpacked. Nothing has to be resto
 
 ## Will new messages be folded later?
 
-Yes, once enough has come together: at least 1 MB, and at least a sixteenth of the file. When the session has been idle for an hour again, the whole file is folded anew. A file of 1 MB or more that a program changed further up is folded again in the same way.
+Yes, once enough has come together: at least 1 MB, and at least a sixteenth of the file. When the session has been idle for an hour again, the whole file is folded anew. A file of 1 MB or more that a program changed further up is folded again in the same way. So is a file of any size that a program put in the place of a folded one.
 
 The new copy takes over only after it was read back and matched, and only while no program has the file open. The old one is removed after that.
 
