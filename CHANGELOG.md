@@ -6,17 +6,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
-### Fixed
-
-- **On Windows, deleting many files at the same moment could freeze the folder
-  with the sessions** until the service was ended. A filter that is part of
-  Windows asks about a deleted file while the service is still reporting the
-  deletion, and with every thread of the service waiting for the answer nobody
-  was left to give it. For the same reason a service that was ended forcibly just
-  then never went away. WinFsp now answers that question by itself. In return,
-  the time of a file or folder that a program holds open may lag behind when
-  another program asks for it directly. Folder listings show it at once.
-
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
