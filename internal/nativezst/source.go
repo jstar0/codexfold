@@ -49,7 +49,12 @@ type sharedResolver struct {
 	generation string
 	references int
 	retired    bool
+	expiry     *time.Timer
 }
+
+// packKeepFor is how long a pack stays open after its last reader: a session is
+// read in many small pieces. While it is open the pack cannot be removed.
+var packKeepFor = 10 * time.Second
 
 // NewSource serves from loose objects only when packs is nil.
 func NewSource(store string, packs PackOpener) *Source {
@@ -78,6 +83,10 @@ func (s *Source) acquire() (*sharedResolver, error) {
 	}
 	if s.current != nil && s.current.generation == generation {
 		s.current.references++
+		if s.current.expiry != nil {
+			s.current.expiry.Stop()
+			s.current.expiry = nil
+		}
 		return s.current, nil
 	}
 	resolver, err := s.packs.Open(s.store)
@@ -101,12 +110,24 @@ func (s *Source) release(shared *sharedResolver) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	shared.references--
-	if shared.references == 0 && (shared.retired || s.closed) {
+	if shared.references > 0 {
+		return
+	}
+	if shared.retired || s.closed {
 		_ = shared.resolver.Close()
 		if s.current == shared {
 			s.current = nil
 		}
+		return
 	}
+	shared.expiry = time.AfterFunc(packKeepFor, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.current == shared && shared.references == 0 {
+			s.current = nil
+			_ = shared.resolver.Close()
+		}
+	})
 }
 
 func (s *Source) Close() error {

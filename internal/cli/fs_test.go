@@ -4573,7 +4573,7 @@ func TestStartupStorageGCSkipsLegacyPackWithNoDeletionAuthority(t *testing.T) {
 	if err := os.Mkdir(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if hasPotentialStartupPackGCCandidate(storeDir) {
+	if oldPackMayBeRemoved(storeDir) {
 		t.Fatal("unpublished legacy generation was treated as automatically removable")
 	}
 	result, ran, err := startupStorageGC(context.Background(), storeDir)

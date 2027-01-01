@@ -67,7 +67,7 @@ func collectInChild(ctx context.Context, store string, healthyOnly bool) (storag
 
 // serviceStartupStorageGC is startupStorageGC for the running service.
 func serviceStartupStorageGC(ctx context.Context, store string) (storage.StorageGCResult, bool, error) {
-	if !hasPotentialStartupPackGCCandidate(store) {
+	if !oldPackMayBeRemoved(store) {
 		_, _ = pack.RemoveAbandonedBuilds(store)
 		return storage.StorageGCResult{}, false, nil
 	}

@@ -3699,7 +3699,7 @@ func startupStorageGC(ctx context.Context, store string) (storage.StorageGCResul
 	// old generation is either legacy (no durable publication identity) or
 	// actively leased. Any uncertain observation falls through to the normal
 	// verified path; the precheck never authorizes deletion.
-	if !hasPotentialStartupPackGCCandidate(store) {
+	if !oldPackMayBeRemoved(store) {
 		return storage.StorageGCResult{}, false, nil
 	}
 	if err := requireEnrollmentStorageHealth(ctx, store); err != nil {
@@ -3709,7 +3709,9 @@ func startupStorageGC(ctx context.Context, store string) (storage.StorageGCResul
 	return result, true, err
 }
 
-func hasPotentialStartupPackGCCandidate(store string) bool {
+// oldPackMayBeRemoved reports whether there is a replaced pack that nobody reads
+// and that says it was published. An older one cannot be removed.
+func oldPackMayBeRemoved(store string) bool {
 	current, err := pack.CurrentGeneration(store)
 	if err != nil {
 		return true
