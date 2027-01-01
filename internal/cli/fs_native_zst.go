@@ -373,9 +373,11 @@ func (z *nativeZstFolder) pass(ctx context.Context) error {
 func restAfterWork(ctx context.Context, worked time.Duration) {
 	select {
 	case <-ctx.Done():
-	case <-time.After(min(2*worked, 10*time.Second)):
+	case <-time.After(restFor(worked)):
 	}
 }
+
+func restFor(worked time.Duration) time.Duration { return min(2*worked, 10*time.Second) }
 
 // withNativeFootprint adds the native session tree to the storage figures, so
 // the saved percentage compares all session content with everything on disk.

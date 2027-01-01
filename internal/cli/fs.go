@@ -851,6 +851,7 @@ func newFSServeCommand() *cobra.Command {
 			// Clearing one deleted session can take seconds, and nothing can be
 			// read before the mount is there: until then they are only hidden.
 			var serving atomic.Bool
+			var clearAgainAt time.Time
 			startClearing := func() {
 				serving.Store(true)
 				select {
@@ -1039,10 +1040,13 @@ func newFSServeCommand() *cobra.Command {
 					registryMissing = false
 				}
 				clearing := &deletionClearing{store: store}
-				if serving.Load() {
+				if serving.Load() && !time.Now().Before(clearAgainAt) {
 					clearing.share = deletionClearingShare
 				}
 				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearing.allows)
+				if rest := clearing.rest(); rest > 0 {
+					clearAgainAt = time.Now().Add(rest)
+				}
 				cleanupErr = errors.Join(cleanupErr, clearing.Close())
 				if err != nil {
 					observation.Fatal = err
@@ -1051,12 +1055,12 @@ func newFSServeCommand() *cobra.Command {
 				observation.CleanupError = cleanupErr
 				// A deletion waiting for a reader is retried on the next pass.
 				observation.Pending = deletionReplay.Unfinished != 0
-				if deletionReplay.Postponed != 0 && clearing.share != 0 {
+				if deletionReplay.Postponed != 0 && serving.Load() {
+					wait := time.Until(clearAgainAt)
 					if clearing.refused {
-						time.AfterFunc(deletionClearingRetry, startClearing)
-					} else {
-						startClearing()
+						wait = deletionClearingRetry
 					}
+					time.AfterFunc(wait, startClearing)
 				}
 				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
 				for sessionID := range deleted {
@@ -1856,6 +1860,16 @@ func (c *deletionClearing) allows(purged int) bool {
 		c.lock, c.started = lock, time.Now()
 	}
 	return purged == 0 || time.Since(c.started) < c.share
+}
+
+// rest is how long nothing is cleared after this pass. Clearing shares the
+// process with file reads, like the folding that restAfterWork slows down. While
+// everything is restored it does not rest: a person waits for the last deletion.
+func (c *deletionClearing) rest() time.Duration {
+	if c.started.IsZero() || restoreAllInProgress(c.store) {
+		return 0
+	}
+	return restFor(time.Since(c.started))
 }
 
 func (c *deletionClearing) Close() error {

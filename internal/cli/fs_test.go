@@ -5504,6 +5504,32 @@ func TestClearingDeletionsStopsWhenItsTimeIsUsedUp(t *testing.T) {
 	}
 }
 
+func TestClearingDeletionsRestsTwiceAsLongAsItWorked(t *testing.T) {
+	clearing := &deletionClearing{store: t.TempDir(), share: time.Hour}
+	if rest := clearing.rest(); rest != 0 {
+		t.Fatalf("a pass that cleared nothing rests for %s", rest)
+	}
+	if !clearing.allows(0) {
+		t.Fatal("nothing was cleared")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if rest := clearing.rest(); rest < 40*time.Millisecond || rest > 10*time.Second {
+		t.Fatalf("a pass of 20 ms rests for %s", rest)
+	}
+	if err := writeJSONAtomically(restoreMarkerPath(clearing.store), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if rest := clearing.rest(); rest != 0 {
+		t.Fatalf("a pass rests for %s while everything is restored", rest)
+	}
+	if err := clearing.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rest := restFor(time.Minute); rest != 10*time.Second {
+		t.Fatalf("a long pass rests for %s", rest)
+	}
+}
+
 // Each session cleared takes a manifest away and voids the proof that lets an
 // old pack generation go. Both at once would keep every old generation.
 func TestClearingDeletionsAndRemovingOldGenerationsTakeTurns(t *testing.T) {
