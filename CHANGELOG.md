@@ -12,6 +12,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
   and an old copy to clear away every minute.
+- While many deleted or replaced files were cleared away, the service read every
+  session and every note about a deletion again for each half second of clearing.
+  That took more processor time than the clearing. It now goes on from the list it
+  has, and reads only the note of each one again.
 
 ### Fixed
 

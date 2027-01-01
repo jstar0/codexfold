@@ -851,7 +851,8 @@ func newFSServeCommand() *cobra.Command {
 			// Clearing one deleted session can take seconds, and nothing can be
 			// read before the mount is there: until then they are only hidden.
 			var serving atomic.Bool
-			var clearAgainAt time.Time
+			var postponed postponedDeletions // guarded by loadMu
+			clearOn := make(chan time.Duration, 1)
 			startClearing := func() {
 				serving.Store(true)
 				select {
@@ -992,6 +993,7 @@ func newFSServeCommand() *cobra.Command {
 					observation.Fatal = err
 					return observation
 				}
+				postponed.deletions, postponed.notedAt = nil, deletionNotesChangedAt(store)
 				deletions, err := vfs.DiscoverSessionDeletions(store)
 				if err != nil {
 					observation.Fatal = err
@@ -1040,12 +1042,12 @@ func newFSServeCommand() *cobra.Command {
 					registryMissing = false
 				}
 				clearing := &deletionClearing{store: store}
-				if serving.Load() && !time.Now().Before(clearAgainAt) {
+				if serving.Load() && !time.Now().Before(postponed.againAt) {
 					clearing.share = deletionClearingShare
 				}
 				deleted, err, cleanupErr, deletionReplay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, canonicalNamespace, deletions, known, knownRoutes, knownPacks, completedDeletions, clearing.allows)
 				if rest := clearing.rest(); rest > 0 {
-					clearAgainAt = time.Now().Add(rest)
+					postponed.againAt = time.Now().Add(rest)
 				}
 				cleanupErr = errors.Join(cleanupErr, clearing.Close())
 				if err != nil {
@@ -1055,12 +1057,16 @@ func newFSServeCommand() *cobra.Command {
 				observation.CleanupError = cleanupErr
 				// A deletion waiting for a reader is retried on the next pass.
 				observation.Pending = deletionReplay.Unfinished != 0
-				if deletionReplay.Postponed != 0 && serving.Load() {
-					wait := time.Until(clearAgainAt)
+				if len(deletionReplay.Postponed) != 0 && serving.Load() {
+					postponed.deletions = deletionReplay.Postponed
+					wait := time.Until(postponed.againAt)
 					if clearing.refused {
 						wait = deletionClearingRetry
 					}
-					time.AfterFunc(wait, startClearing)
+					select {
+					case clearOn <- wait:
+					default: // it goes on anyway
+					}
 				}
 				reportManagedDeletionCleanup(command.ErrOrStderr(), cleanupErr, &lastDeletionCleanupError)
 				for sessionID := range deleted {
@@ -1542,6 +1548,15 @@ func newFSServeCommand() *cobra.Command {
 				}, command.ErrOrStderr())
 			}
 			go hurryWhileRestoring(ctx, store, filesystem, recoveryRequested)
+			clearingDone := make(chan struct{})
+			go func() {
+				defer close(clearingDone)
+				goOnClearing(ctx, clearOn, func() (time.Duration, bool) {
+					loadMu.Lock()
+					defer loadMu.Unlock()
+					return postponed.clear(store, filesystem, completedDeletions, startClearing)
+				})
+			}()
 			watcherDone := make(chan struct{})
 			go func() {
 				defer close(watcherDone)
@@ -1572,6 +1587,7 @@ func newFSServeCommand() *cobra.Command {
 			cancel()
 			<-managedHeartbeatDone
 			<-watcherDone
+			<-clearingDone
 			<-storageMaintenanceDone
 			<-storageStatusDone
 			<-runtimeMemoryMaintenanceDone
@@ -1787,30 +1803,119 @@ func reconcileManagedSessionDeletionSetRemembering(
 		delete(completed, deletion.SessionID)
 		if mayClear != nil && !mayClear(replay.Purged) {
 			replay.Unfinished++
-			replay.Postponed++
+			replay.Postponed = append(replay.Postponed, deletion)
 			continue
 		}
 		replay.Replayed++
-		purged, err := vfs.AdvanceSessionDeletion(store, deletion)
-		if !purged || err != nil {
-			replay.Unfinished++
-		} else {
+		purged, err := clearDeletedSession(store, filesystem, deletion, completed)
+		if purged {
 			replay.Purged++
+		} else {
+			replay.Unfinished++
 		}
 		if err != nil && !errors.Is(err, vfs.ErrSessionDeletionBusy) {
-			cleanupErrors = append(cleanupErrors, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err))
-		}
-		if purged && err == nil {
-			// The tombstone keeps hiding the path; the namespace no longer needs
-			// an entry for an object that no longer exists.
-			if err := filesystem.ForgetManagedName(deletion.SessionID); err != nil {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("forget purged managed session %s: %w", deletion.SessionID, err))
-			} else if completed != nil {
-				completed[deletion.SessionID] = deletion
-			}
+			cleanupErrors = append(cleanupErrors, err)
 		}
 	}
 	return deleted, errors.Join(detachErrors...), errors.Join(cleanupErrors...), replay
+}
+
+// clearDeletedSession replays one deletion, which first reads its note again
+// under the lock for deletions, and remembers it in completed once it is purged.
+func clearDeletedSession(store string, filesystem *mountfs.Filesystem, deletion vfs.SessionDeletion, completed map[string]vfs.SessionDeletion) (bool, error) {
+	purged, err := vfs.AdvanceSessionDeletion(store, deletion)
+	if err != nil {
+		return false, fmt.Errorf("replay managed session deletion %s: %w", deletion.SessionID, err)
+	}
+	if !purged {
+		return false, nil
+	}
+	// The tombstone keeps hiding the path; the namespace no longer needs
+	// an entry for an object that no longer exists.
+	if err := filesystem.ForgetManagedName(deletion.SessionID); err != nil {
+		return true, fmt.Errorf("forget purged managed session %s: %w", deletion.SessionID, err)
+	}
+	if completed != nil {
+		completed[deletion.SessionID] = deletion
+	}
+	return true, nil
+}
+
+// postponedDeletions is what the last whole pass had no time to clear. That pass
+// already hid and detached all of it.
+type postponedDeletions struct {
+	deletions []vfs.SessionDeletion
+	// notedAt is the time of the folder with the notes before that pass.
+	notedAt time.Time
+	// againAt is when the next one may be cleared.
+	againAt time.Time
+}
+
+// clear goes on with them for one share of time, without reading every session
+// and note again. It returns when to come back, and false when a whole pass has
+// to come first: wholePass asks for it. One that cannot be cleared now is left to
+// that pass, which also reports it.
+func (p *postponedDeletions) clear(store string, filesystem *mountfs.Filesystem, completed map[string]vfs.SessionDeletion, wholePass func()) (time.Duration, bool) {
+	if len(p.deletions) == 0 {
+		return 0, false
+	}
+	if !p.notedAt.Equal(deletionNotesChangedAt(store)) {
+		// Only a whole pass hides a new deletion.
+		p.deletions = nil
+		wholePass()
+		return 0, false
+	}
+	if wait := time.Until(p.againAt); wait > 0 {
+		return wait, true
+	}
+	clearing := &deletionClearing{store: store, share: deletionClearingShare}
+	defer clearing.Close() // a whole pass meets the same error and reports it
+	for tried := 0; len(p.deletions) != 0 && clearing.allows(tried); tried++ {
+		_, _ = clearDeletedSession(store, filesystem, p.deletions[0], completed)
+		p.deletions = p.deletions[1:]
+	}
+	wait := clearing.rest()
+	if clearing.refused {
+		wait = deletionClearingRetry
+	}
+	p.againAt = time.Now().Add(wait)
+	if len(p.deletions) == 0 {
+		// It finds out whether anything is left.
+		time.AfterFunc(wait, wholePass)
+		return 0, false
+	}
+	return wait, true
+}
+
+// deletionNotesChangedAt is when a deletion was last noted or a note removed.
+// Clearing one leaves the folder with the notes alone.
+func deletionNotesChangedAt(store string) time.Time {
+	info, err := os.Lstat(filepath.Join(store, "fs", "deletions"))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// goOnClearing waits for the time that a whole pass or the last step asked for,
+// then takes another step, until there is no more to do or ctx ends.
+func goOnClearing(ctx context.Context, again <-chan time.Duration, step func() (time.Duration, bool)) {
+	for {
+		var wait time.Duration
+		select {
+		case <-ctx.Done():
+			return
+		case wait = <-again:
+		}
+		for more := true; more; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait, more = step()
+		}
+	}
 }
 
 // deletionClearingShare is how long one pass clears deleted sessions. Opening a
@@ -1892,7 +1997,7 @@ type managedDeletionReplay struct {
 	Replayed   int
 	Purged     int
 	Unfinished int
-	Postponed  int
+	Postponed  []vfs.SessionDeletion
 }
 
 func reportManagedDeletionCleanup(writer io.Writer, err error, previous *string) {

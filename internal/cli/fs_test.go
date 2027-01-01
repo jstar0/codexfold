@@ -571,7 +571,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 		t.Fatalf("release managed reader: %v", errno)
 	}
 	// A service hides a deleted session at once and clears it once it serves.
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, (&deletionClearing{}).allows); cleanupErr != nil || replay != (managedDeletionReplay{Unfinished: 1, Postponed: 1}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, busyDeletions, known, knownRoutes, knownPacks, map[string]vfs.SessionDeletion{}, (&deletionClearing{}).allows); cleanupErr != nil || replay.Replayed != 0 || replay.Unfinished != 1 || len(replay.Postponed) != 1 || replay.Postponed[0] != tombstone {
 		t.Fatalf("postpone a deletion: replay=%+v %v", replay, cleanupErr)
 	}
 	if _, errno := filesystem.Getattr(route); errno != syscall.ENOENT {
@@ -594,7 +594,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || replay != (managedDeletionReplay{Replayed: 1, Purged: 1}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || !reflect.DeepEqual(replay, managedDeletionReplay{Replayed: 1, Purged: 1}) {
 		t.Fatalf("remember completed deletion: replay=%+v %v", replay, cleanupErr)
 	}
 	if completed["session"] != tombstone {
@@ -604,7 +604,7 @@ func TestManagedDeletionReconcileDefersForReaderAndDoesNotReviveOnRestart(t *tes
 	if err := os.MkdirAll(quarantine, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || replay != (managedDeletionReplay{}) {
+	if _, _, cleanupErr, replay := reconcileManagedSessionDeletionSetRemembering(store, filesystem, true, deletions, known, knownRoutes, knownPacks, completed, nil); cleanupErr != nil || !reflect.DeepEqual(replay, managedDeletionReplay{}) {
 		t.Fatalf("a remembered complete deletion was replayed: replay=%+v %v", replay, cleanupErr)
 	}
 	if _, _, cleanupErr := reconcileManagedSessionDeletionSet(store, filesystem, true, deletions, known, knownRoutes, knownPacks); cleanupErr == nil {
@@ -5527,6 +5527,126 @@ func TestClearingDeletionsRestsTwiceAsLongAsItWorked(t *testing.T) {
 	}
 	if rest := restFor(time.Minute); rest != 10*time.Second {
 		t.Fatalf("a long pass rests for %s", rest)
+	}
+}
+
+// A whole pass hides every deletion and clears a few. The rest is cleared without
+// reading everything again, and each note is read again right before.
+func TestClearingGoesOnWithTheDeletionsOfTheLastPass(t *testing.T) {
+	_, store, nativePath := fsFixture(t, true)
+	manifest, err := fold.LoadManifestPath(fold.ManifestPath(store, "session"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(nativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotPath := filepath.Join(store, "fs", "snapshots", "session", "native.jsonl")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(snapshotPath), 0o700), os.WriteFile(snapshotPath, content, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := hashPath(snapshotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := pack.Open(store, pack.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resolver.Close()
+	managed, err := vfs.OpenSession(t.Context(), vfs.SessionOptions{
+		Root: store, ManifestPath: fold.ManifestPath(store, "session"), Manifest: manifest, Reader: resolver, NativeSnapshot: snapshot,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := managed.State()
+	if err := managed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deletion, err := vfs.PublishSessionDeletion(store, state, "/archived_sessions/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	cleared := func() bool {
+		_, err := os.Lstat(deletion.SessionPath)
+		return errors.Is(err, os.ErrNotExist)
+	}
+	passes := make(chan struct{}, 10)
+	wholePass := func() { passes <- struct{}{} }
+	postponed := func(deletions ...vfs.SessionDeletion) *postponedDeletions {
+		return &postponedDeletions{deletions: deletions, notedAt: deletionNotesChangedAt(store)}
+	}
+
+	// Another service, packing or the removal of old generations has its turn.
+	lock, err := storage.AcquireOperationLock(store, generationRemovalLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := postponed(deletion)
+	if wait, more := list.clear(store, filesystem, nil, wholePass); wait != deletionClearingRetry || !more || len(list.deletions) != 1 || cleared() {
+		t.Fatalf("clearing did not wait for other work: wait=%s more=%t", wait, more)
+	}
+	if wait, more := list.clear(store, filesystem, nil, wholePass); wait <= 0 || !more || cleared() {
+		t.Fatalf("clearing did not rest: wait=%s more=%t", wait, more)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The note on the disk is not the one that the pass read.
+	changed := deletion
+	changed.OperationToken = strings.Repeat("0", len(changed.OperationToken))
+	if _, more := postponed(changed).clear(store, filesystem, nil, wholePass); more || cleared() {
+		t.Fatal("a session was cleared although its note had changed")
+	}
+	<-passes
+
+	// A deletion that was noted after the pass is hidden before more is cleared.
+	list = postponed(deletion)
+	list.notedAt = list.notedAt.Add(-time.Second)
+	if _, more := list.clear(store, filesystem, nil, wholePass); more || cleared() || len(passes) != 1 {
+		t.Fatal("clearing went on before a new deletion was hidden")
+	}
+	<-passes
+
+	completed := map[string]vfs.SessionDeletion{}
+	if _, more := postponed(deletion).clear(store, filesystem, completed, wholePass); more || !cleared() || completed["session"] != deletion {
+		t.Fatalf("the postponed deletion was not cleared: more=%t completed=%v", more, completed)
+	}
+	<-passes // finds out whether anything is left
+	if !postponed().notedAt.Equal(list.notedAt.Add(time.Second)) {
+		t.Fatal("clearing a session looks like a new deletion")
+	}
+	if _, more := postponed().clear(store, filesystem, completed, wholePass); more || len(passes) != 0 {
+		t.Fatal("clearing goes on without anything to clear")
+	}
+}
+
+func TestClearingStopsInTheMiddleWhenTheServiceEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	again, steps, done := make(chan time.Duration, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		goOnClearing(ctx, again, func() (time.Duration, bool) {
+			steps <- struct{}{}
+			return 0, true
+		})
+	}()
+	again <- 0
+	<-steps
+	<-steps
+	cancel()
+	for {
+		select {
+		case <-steps:
+		case <-done:
+			return
+		case <-time.After(5 * time.Second):
+			t.Fatal("clearing goes on after the service ended")
+		}
 	}
 }
 
