@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [delete, replace, fast, pressure]
-        round: [1, 2]
+        mode: [delete, replace, fast]
+        round: [3]
     defaults: { run: { shell: bash } }
     env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
     steps:

@@ -118,9 +118,9 @@ func benchProfile() func() {
 				}
 			}
 			wait("start")
-			file, err := os.Create(filepath.Join(dir, "service.pprof"))
+			file, err := os.OpenFile(filepath.Join(dir, "service.pprof"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
-				panic(err)
+				return // the service was started again after the measurement
 			}
 			if err := pprof.StartCPUProfile(file); err != nil {
 				panic(err)
