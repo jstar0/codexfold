@@ -6,8 +6,35 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Folding a replaced file no longer looks through the whole store three times.
+  With 1,100 small files in the store, this step took 5 instead of 807
+  milliseconds on Linux, and 66 milliseconds instead of 5.9 seconds on Windows.
+  The size of the store is measured in the background. Free space is still looked
+  up twice for every file.
+- On macOS and Linux, a service with nothing to do kept looking through the whole
+  store in every round once a compressed session (`.zst`) was stored. It held on
+  to a replaced pack that nobody read any more. It now lets go of a pack ten
+  seconds after its last use, and an old pack that is still read, or that comes
+  from a very early version, no longer causes that work.
+- When many folded sessions were deleted or replaced, the service cleared what was
+  left of them without a break and could use a whole processor core. It now rests
+  twice as long as it worked, up to ten seconds, as it does when it folds.
+- Turning every file back into an ordinary one no longer looks through the whole
+  store three times for each file, but once at the beginning. Free space is still
+  looked up for every file.
+
 ### Fixed
 
+- **On Windows, deleting many files at the same moment could freeze the folder
+  with the sessions** until the service was ended. A filter that is part of
+  Windows asks about a deleted file while the service is still reporting the
+  deletion, and with every thread of the service waiting for the answer nobody
+  was left to give it. For the same reason a service that was ended forcibly just
+  then never went away. WinFsp now answers that question by itself. In return,
+  the time of a file or folder that a program holds open may lag behind when
+  another program asks for it directly. Folder listings show it at once.
 - A folded file that a program replaces is folded again soon, also while the
   service is busy with the store. Before, it could wait ten minutes for another
   try. The service rests between the files, so with many of them it takes about
@@ -17,6 +44,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   number.
 - When the store is busy, the log of the service says that the round was
   postponed. Before, it looked like a failure.
+- On Windows a program that closed a folded file and opened it again for writing
+  could get an error, because CodexFold was still putting on the disk what had been
+  written. The open now waits for that, as on Linux.
+- Turning CodexFold off could fail after many changes, with "the session has an
+  active writer" for files that no program had open, or with "not ready to
+  deactivate" although every file was back. Background cleanup held them. It now
+  makes way, as it does for programs.
 
 ## [0.6.0-beta.4] - 2026-12-31
 
