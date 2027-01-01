@@ -85,17 +85,31 @@ func prepareNamespaceReplacement(ctx context.Context, store, source, id string) 
 	if err != nil {
 		return nil, nil, err
 	}
-	result, err := fold.Fold(ctx, fold.Session{ID: id, RolloutPath: source}, fold.FoldOptions{StoreDir: store, Apply: true, Opaque: true, ExistingReader: resolver})
+	// As in prepareNativeEnrollment: the service knows the size of the store well
+	// enough, and free space is looked up for every file.
+	guard, err := storage.DefaultGuard(store)
 	if err != nil {
 		resolver.Close()
 		return nil, nil, err
 	}
-	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: result.SourceBytes, SHA256: result.SourceSHA256}, nil)
+	budget := storage.SharedInventoryGuard{Guard: guard}
+	storeBytes, err := budget.KnownBytes(ctx)
+	if err != nil {
+		resolver.Close()
+		return nil, nil, err
+	}
+	result, err := fold.Fold(ctx, fold.Session{ID: id, RolloutPath: source}, fold.FoldOptions{StoreDir: store, Apply: true, Opaque: true, ExistingReader: resolver, StoreBytes: storeBytes})
 	if err != nil {
 		resolver.Close()
 		return nil, nil, err
 	}
 	manifest, err := fold.LoadManifestPath(result.ManifestPath)
+	if err != nil {
+		resolver.Close()
+		return nil, nil, err
+	}
+	storage.NoteAdded(store, addedByFold(manifest))
+	snapshot, err := retainCanonicalSnapshot(ctx, store, id, vfs.NativeFile{Path: source, Bytes: result.SourceBytes, SHA256: result.SourceSHA256}, budget)
 	if err != nil {
 		resolver.Close()
 		return nil, nil, err

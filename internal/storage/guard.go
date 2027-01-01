@@ -95,7 +95,9 @@ type inventoryCache struct {
 	loadedAt time.Time
 	loaded   bool
 	flight   chan struct{}
-	lastErr  error
+	// noted is what NoteAdded was told while flight runs, which may have missed it.
+	noted   int64
+	lastErr error
 }
 
 var (
@@ -116,12 +118,13 @@ func sharedInventoryFor(store string) *inventoryCache {
 
 func (c *inventoryCache) startRefreshLocked(store string) {
 	flight := make(chan struct{})
-	c.flight = flight
+	c.flight, c.noted = flight, 0
 	scan := scanInventory
 	go func() {
 		inventory, err := scan(context.Background(), Options{StoreDir: store, AllowMetadataIssues: true, ManifestCache: SharedManifestCache(store)})
 		c.mu.Lock()
 		if err == nil {
+			inventory.TotalPhysicalBytes += c.noted
 			c.inv, c.loaded, c.loadedAt, c.lastErr = inventory, true, time.Now(), nil
 		} else {
 			c.lastErr = err
@@ -217,6 +220,7 @@ func NoteAdded(store string, bytes int64) {
 		cache := sharedInventoryFor(filepath.Clean(store))
 		cache.mu.Lock()
 		cache.inv.TotalPhysicalBytes += bytes
+		cache.noted += bytes
 		cache.mu.Unlock()
 	}
 }

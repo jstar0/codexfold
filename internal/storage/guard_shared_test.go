@@ -155,6 +155,31 @@ func TestKnownBytesCountsWhatWasAddedSinceTheInventory(t *testing.T) {
 	}
 }
 
+// An inventory that was being taken while something was written may lack it.
+func TestKnownBytesCountsWhatWasAddedDuringTheInventory(t *testing.T) {
+	guard, store := sharedTestGuard(t)
+	started, finish := make(chan struct{}, 2), make(chan struct{})
+	stubScan(t, func(_ context.Context, options Options) (Inventory, error) {
+		started <- struct{}{}
+		<-finish
+		return Inventory{StoreDir: options.StoreDir, TotalPhysicalBytes: 1000}, nil
+	})
+	for range 2 {
+		cache := sharedInventoryFor(store)
+		cache.mu.Lock()
+		cache.startRefreshLocked(store)
+		flight := cache.flight
+		cache.mu.Unlock()
+		<-started
+		NoteAdded(store, 30)
+		finish <- struct{}{}
+		<-flight
+		if bytes, err := guard.KnownBytes(t.Context()); err != nil || bytes != 1030 {
+			t.Fatalf("known bytes = %d, %v, want 1030", bytes, err)
+		}
+	}
+}
+
 func TestKnownBytesGuardKeepsEveryLimit(t *testing.T) {
 	store := t.TempDir()
 	available := int64(1 << 40)
