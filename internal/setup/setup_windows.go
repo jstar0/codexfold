@@ -38,6 +38,7 @@ const (
 var (
 	uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\CodexFold`
 	mounted      = func(mount string) bool { return service.ProbeMount(mount) == nil }
+	startService = service.WindowsAdapter{}.Start
 )
 
 // UI is how the setup talks to the person.
@@ -347,15 +348,16 @@ func (s *Setup) removeInstalled(ctx context.Context) error {
 	return errors.Join(left, s.removePrograms())
 }
 
-// restore writes every session back. Only the running service can do that.
+// restore writes every session back. The service helps if it can run, and
+// restore-all does without it if not.
 func (s *Setup) restore(ctx context.Context) error {
 	if mount := filepath.Join(s.home, "fold-fs"); !mounted(mount) {
 		definition, err := definitionPath()
 		if err == nil {
-			err = service.WindowsAdapter{}.Start(ctx, definition, mount)
+			err = startService(ctx, definition, mount)
 		}
 		if err != nil {
-			return err
+			fmt.Fprintf(s.Log, "the service did not start: %v\n", err)
 		}
 	}
 	err := s.run(ctx, commandProgram, "fs", "restore-all", "--apply")

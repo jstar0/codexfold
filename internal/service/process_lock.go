@@ -20,6 +20,9 @@ type ProcessLockStatus struct {
 	PID  int // 0 when a full disk had no room for it
 }
 
+// ErrProcessLockHeld means that another process is the service.
+var ErrProcessLockHeld = errors.New("filesystem service process lock is already held")
+
 func AcquireProcessLock(path string) (*ProcessLock, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute process lock path is required")
@@ -38,7 +41,7 @@ func AcquireProcessLock(path string) (*ProcessLock, error) {
 	}
 	if !locked {
 		_ = file.Close()
-		return nil, errors.New("filesystem service process lock is already held")
+		return nil, ErrProcessLockHeld
 	}
 	// Written over the last number, which needs no room on most disks.
 	_, writeErr := file.WriteAt(fmt.Appendf(nil, "%-19d\n", os.Getpid()), 0)

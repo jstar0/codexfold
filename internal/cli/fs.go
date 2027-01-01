@@ -581,7 +581,11 @@ func newFSBenchmarkCommand() *cobra.Command {
 	return command
 }
 
-func newFSServeCommand() *cobra.Command {
+func newFSServeCommand() *cobra.Command { return newFSServeCommandWith(nil) }
+
+// newFSServeCommandWith makes a service that does everything but mount and fold
+// when withoutMount is given, which it calls once it can write files back.
+func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 	var codexHome string
 	var storeDir string
 	var mountPoint string
@@ -654,7 +658,7 @@ func newFSServeCommand() *cobra.Command {
 					return err
 				}
 			}
-			if apply && canonicalNamespace {
+			if apply && canonicalNamespace && withoutMount == nil {
 				if err := sessionns.UnlinkRetiredMount(home); err != nil {
 					return fmt.Errorf("prepare the mount point: %w", err)
 				}
@@ -1550,7 +1554,11 @@ func newFSServeCommand() *cobra.Command {
 				})
 			}()
 			var mountErr error
-			if frontend == "native-fskit" {
+			if withoutMount != nil {
+				startClearing()
+				withoutMount()
+				<-ctx.Done()
+			} else if frontend == "native-fskit" {
 				mountErr = mountfs.ServeNativeFSKit(ctx, filesystem, mountfs.NativeFSKitServerOptions{
 					SocketPath: nativeFSKitSocket, ResourcePath: nativeFSKitResource,
 					StatusPath: service.FSKitStatusPath(nativeFSKitResource, "daemon"), MountPoint: mount,
@@ -2570,7 +2578,7 @@ func newFSRollbackCommand() *cobra.Command {
 	var targetPath string
 	var mountWait time.Duration
 	var storeBytes int64
-	var apply, canonicalNamespace bool
+	var apply, canonicalNamespace, withoutMount bool
 	var jsonOutput bool
 	command := &cobra.Command{
 		Use:   "rollback <session-id>",
@@ -2679,7 +2687,7 @@ func newFSRollbackCommand() *cobra.Command {
 					_, err = fmt.Fprintf(command.OutOrStdout(), "session=%s dry_run=%t routed=%t from=%s target=%s\n", result.SessionID, result.DryRun, result.Routed, result.From, result.Target.Path)
 					return err
 				}
-				if canonicalNamespace {
+				if canonicalNamespace && !withoutMount {
 					if err := mountHealthProbe(mount); err != nil {
 						return fmt.Errorf("canonical filesystem mount is not healthy: %w", err)
 					}
@@ -2867,6 +2875,8 @@ func newFSRollbackCommand() *cobra.Command {
 							}
 							if err := waitForMountAcknowledgement(command.Context(), store, state.SessionID, restored.Generation, freshRoute, recoveryWait); err != nil {
 								restoreErrors = append(restoreErrors, fmt.Errorf("wait for restored managed route: %w", err))
+							} else if withoutMount {
+								recordRestoreError(discardRollbackCopy(store, state.SessionID, nativeRoot, target))
 							} else if _, err := waitForTargetPrefix(command.Context(), freshMountedTarget, restoredVisible, recoveryWait); err != nil {
 								restoreErrors = append(restoreErrors, fmt.Errorf("verify restored managed route: %w", err))
 							} else {
@@ -2886,12 +2896,14 @@ func newFSRollbackCommand() *cobra.Command {
 						return fmt.Errorf("canonical retirement is committed and pending daemon completion: %w", err)
 					}
 					// The retired file is native again at the same route.
-					mountedTarget, routeErr := canonicalMountRoute(home, mount, current.RolloutPath)
-					if routeErr != nil {
-						return routeErr
+					restoredTarget := target.Path
+					if !withoutMount {
+						if restoredTarget, err = canonicalMountRoute(home, mount, current.RolloutPath); err != nil {
+							return err
+						}
 					}
-					if _, err := waitForTargetPrefix(command.Context(), mountedTarget, target, mountWait); err != nil {
-						return fmt.Errorf("canonical retirement committed but the mounted native file failed prefix verification: %w", err)
+					if _, err := waitForTargetPrefix(command.Context(), restoredTarget, target, mountWait); err != nil {
+						return fmt.Errorf("canonical retirement committed but the native file failed prefix verification: %w", err)
 					}
 					result.RetiredState = retiredState
 				} else {
@@ -2927,6 +2939,8 @@ func newFSRollbackCommand() *cobra.Command {
 	command.Flags().StringVar(&targetPath, "to", "", "Native rollback target outside the store; without it, the file is kept in the store")
 	command.Flags().Int64Var(&storeBytes, "store-bytes", 0, "What the store holds on disk, if the caller knows; measured when omitted")
 	_ = command.Flags().MarkHidden("store-bytes")
+	command.Flags().BoolVar(&withoutMount, "without-mount", false, "The service, or restore-all in its place, answers without a mount")
+	_ = command.Flags().MarkHidden("without-mount")
 	command.Flags().BoolVar(&apply, "apply", false, "Materialize current bytes and update the Codex route")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
