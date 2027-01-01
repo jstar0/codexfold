@@ -170,11 +170,11 @@ def main():
             states = service.counts()
             old = states[0] - (0 if MODE == "delete" else count - left)
             now, cpu = monotonic(), service.cpu()
-            if now >= report or (cleared is None and not left and not old):
+            if now >= report or (cleared is None and not old):
                 print(f"BENCH t={now-began:.0f} unfolded={left} old={old} originals={states[1]} loose={states[2]} "
                       f"service={100*(cpu[0]-previous[1])/(now-previous[0]):.0f}% children={100*(cpu[1]-previous[2])/(now-previous[0]):.0f}%", flush=True)
                 previous, report = (now, *cpu), now + (10 if now - began < 120 else 30)
-            if cleared is None and now - began > 10 and not left and not old:
+            if cleared is None and now - began > 10 and not old:
                 cleared = now - began
                 print(f"BENCH cleared in {cleared:.0f}s: service={cpu[0]-first[0]:.1f}s children={cpu[1]-first[1]:.1f}s "
                       f"per copy {1000*(sum(cpu)-sum(first))/count:.0f}ms", flush=True)

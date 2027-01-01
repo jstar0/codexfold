@@ -13,13 +13,12 @@ new = """						runtime.LockOSThread()
 """
 assert s.count(old) == 1
 s = s.replace(old, new)
-old = "	filesystem.SetReplacementFoldPacing(restAfterWork, stopped)\n"
+old = "filesystem.SetReplacementFoldPacing(restAfterWork, "
 assert s.count(old) == 1
-s = s.replace(old, """	filesystem.SetReplacementFoldPacing(func(ctx context.Context, worked time.Duration) {
+s = s.replace(old, """filesystem.SetReplacementFoldPacing(func(ctx context.Context, worked time.Duration) {
 		fmt.Fprintf(os.Stderr, "WHOLE ms=%d\\n", worked.Milliseconds())
 		restAfterWork(ctx, worked)
-	}, stopped)
-""")
+	}, """)
 s = s.replace('	"io"\n', '	"io"\n	"os"\n	"runtime"\n', 1)
 p.write_text(s, encoding="utf8", newline="\n")
 Path("internal/cli/bench_windows.go").write_text("""package cli
@@ -57,7 +56,7 @@ func benchThreadTime() time.Duration {
 
 p = Path("internal/cli/fs.go")
 s = p.read_text(encoding="utf8")
-old = "		purged, err := vfs.AdvanceSessionDeletion(store, deletion)\n"
+old = "	purged, err := vfs.AdvanceSessionDeletion(store, deletion)\n"
 assert s.count(old) == 1
 s = s.replace(old, """		runtime.LockOSThread()
 		began, busy, written := time.Now(), benchThreadTime(), vfs.BenchPurgeWrites.Load()

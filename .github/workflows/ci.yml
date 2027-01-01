@@ -12,9 +12,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [fast, pressure]
-        build: [before, after]
+        mode: [delete, replace]
+        build: [main, packing, list]
         round: [1, 2]
+        include:
+          - { os: windows-2025, mode: pressure, build: list, round: 1 }
+          - { os: windows-2025, mode: pressure, build: list, round: 2 }
+          - { os: ubuntu-26.04, mode: pressure, build: list, round: 1 }
+          - { os: ubuntu-26.04, mode: pressure, build: list, round: 2 }
     defaults: { run: { shell: bash } }
     env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
     steps:
@@ -22,7 +27,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ matrix.build == 'before' && '6ed0de4863cd76f0e6116295e9ebf702934ed8ca' || 'c1746f369d5b55315b3fb468aae64fec94d24a6f' }}
+          ref: ${{ matrix.build == 'main' && '1c77d639aaf4dff01d47333308325926e72f5437' || matrix.build == 'packing' && '406ebf0d54e8df33e17abfe08d221f392297cf06' || 'e9688515bd41f9e049b88aff61b7465c1bd1a15c' }}
           path: candidate
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
