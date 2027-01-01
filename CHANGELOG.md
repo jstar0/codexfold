@@ -6,12 +6,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
-### Changed
-
-- Turning every file back into an ordinary one no longer looks through the whole
-  store three times for each file, but once at the beginning. Free space is still
-  looked up for every file.
-
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
