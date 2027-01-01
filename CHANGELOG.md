@@ -6,6 +6,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+## [0.6.0-beta.5] - 2027-01-01
+
 ### Changed
 
 - Folding a replaced file no longer looks through the whole store three times.
@@ -1034,7 +1036,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - Initial local-first scan, fold, exact restore, and object-store release.
 
-[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.4...HEAD
+[Unreleased]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.5...HEAD
+[0.6.0-beta.5]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.4...v0.6.0-beta.5
 [0.6.0-beta.4]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.3...v0.6.0-beta.4
 [0.6.0-beta.3]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.2...v0.6.0-beta.3
 [0.6.0-beta.2]: https://github.com/jstar0/codexfold/compare/v0.6.0-beta.1...v0.6.0-beta.2
