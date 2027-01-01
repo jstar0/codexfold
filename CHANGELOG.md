@@ -31,14 +31,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   this by itself. When one remedy does not help, it goes on to the next stronger
   one and takes longer breaks. As long as a program has a session open, it never
   takes the folder away from it.
-
-### Fixed
-
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
   file back without the mount, whether or not the service runs, and so does
   **Uninstall** on Windows.
+- On macOS, commands waited for ever when the file system was mounted and did not
+  answer. Turning CodexFold off works then as well.
 
 ## [0.6.0-beta.5] - 2027-01-01
 

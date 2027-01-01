@@ -8,10 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/mountid"
 	"golang.org/x/sys/unix"
 )
+
+// mountAnswerTimeout is for a Mac that is very busy. A mount that works answers
+// within milliseconds.
+const mountAnswerTimeout = 10 * time.Second
+
+var errNotMountRoot = errors.New("path is not a mount root")
 
 func defaultMountProbe(path string) error {
 	stat, err := mountedAt(path)
@@ -21,7 +28,7 @@ func defaultMountProbe(path string) error {
 	if !validDarwinMountProvider(unix.ByteSliceToString(stat.Fstypename[:]), unix.ByteSliceToString(stat.Mntfromname[:])) {
 		return errors.New("mount root is not backed by CodexFold native FSKit or the supported FUSE-T fallback")
 	}
-	value, err := mountid.Read(path)
+	value, err := readMountIdentity(path)
 	if err != nil {
 		return fmt.Errorf("read CodexFold mount identity: %w", err)
 	}
@@ -34,9 +41,26 @@ func defaultMountProbe(path string) error {
 	return nil
 }
 
+func readMountIdentity(path string) ([]byte, error) {
+	// An ordinary folder needs no service to answer.
+	if present, err := MountPresent(path); err != nil {
+		return nil, err
+	} else if present {
+		if err := mountid.Answers(path, mountAnswerTimeout); err != nil {
+			return nil, err
+		}
+	}
+	return mountid.Read(path)
+}
+
 // mountedAt finds the mount whose root is path. It asks the system, not the
-// mount: the service checks its own mount too, see mountid.Own.
+// mount: the service checks its own mount too, see mountid.Own, and a mount that
+// hangs must not hold whoever asks.
 func mountedAt(path string) (unix.Statfs_t, error) {
+	return WithinTime(mountAnswerTimeout, func() (unix.Statfs_t, error) { return findMount(path) })
+}
+
+func findMount(path string) (unix.Statfs_t, error) {
 	count, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
 	if err != nil {
 		return unix.Statfs_t{}, err
@@ -61,23 +85,20 @@ func mountedAt(path string) (unix.Statfs_t, error) {
 		if err != nil {
 			return unix.Statfs_t{}, err
 		}
-		return mountedAt(target)
+		return findMount(target)
 	}
-	return unix.Statfs_t{}, errors.New("path is not a mount root")
+	return unix.Statfs_t{}, errNotMountRoot
 }
 
 // MountPresent reports whether path is currently the root of any mounted
 // filesystem. It deliberately does not require a healthy CodexFold identity:
 // update code must not treat a damaged but still-mounted filesystem as absent.
 func MountPresent(path string) (bool, error) {
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return false, nil
-		}
-		return false, err
+	_, err := mountedAt(path)
+	if errors.Is(err, errNotMountRoot) || errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	return canonicalMountPath(unix.ByteSliceToString(stat.Mntonname[:])) == canonicalMountPath(path), nil
+	return err == nil, err
 }
 
 func validDarwinMountProvider(filesystem string, mountedFrom string) bool {

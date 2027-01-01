@@ -3,10 +3,12 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestValidDarwinMountProviderAcceptsNativeFSKitAndFallbackOnly(t *testing.T) {
@@ -47,6 +49,12 @@ func TestMountedAtFindsMountRootsOnly(t *testing.T) {
 	}
 }
 
+func TestMountPresentFindsMountRoots(t *testing.T) {
+	if present, err := MountPresent("/dev"); err != nil || !present {
+		t.Fatalf("/dev: %t, %v", present, err)
+	}
+}
+
 func TestMountPresentRejectsOrdinaryDirectory(t *testing.T) {
 	path := t.TempDir()
 	present, err := MountPresent(path)
@@ -63,5 +71,17 @@ func TestMountPresentRejectsOrdinaryDirectory(t *testing.T) {
 	present, err = MountPresent(missing)
 	if err != nil || present {
 		t.Fatalf("missing path mount presence = %t, %v", present, err)
+	}
+}
+
+// Nothing can end a call that waits for an extension that hangs.
+func TestACallThatNeverReturnsIsLeftBehind(t *testing.T) {
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	if _, err := WithinTime(20*time.Millisecond, func() (int, error) { <-never; return 1, nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if value, err := WithinTime(time.Minute, func() (int, error) { return 1, os.ErrNotExist }); value != 1 || !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(value, err)
 	}
 }

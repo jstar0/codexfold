@@ -168,6 +168,10 @@ def open_file_keeps_the_mount():
         stopped = modules()
         extension_hangs()
         end = monotonic() + 4 * LIMIT
+        status, output = finish([PROGRAM, "fs", "namespace", "activate", "--apply", "--codex-home", WORK / "home",
+                                 "--mount", MOUNT, "--native-root", NATIVE], 30)
+        if not status or b"did not answer" not in output:
+            raise AssertionError(f"a command that looks at a hanging mount: {status} {output!r}")
         while monotonic() < end:
             if not mounted():
                 raise AssertionError("the mount was taken away under an open file")
