@@ -6,13 +6,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
-### Fixed
-
-- Turning CodexFold off could fail after many changes, with "the session has an
-  active writer" for files that no program had open, or with "not ready to
-  deactivate" although every file was back. Background cleanup held them. It now
-  makes way, as it does for programs.
-
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
