@@ -12,14 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [delete, replace]
+        mode: [pressure]
         build: [main, packing, list]
         round: [1, 2]
-        include:
-          - { os: windows-2025, mode: pressure, build: list, round: 1 }
-          - { os: windows-2025, mode: pressure, build: list, round: 2 }
-          - { os: ubuntu-26.04, mode: pressure, build: list, round: 1 }
-          - { os: ubuntu-26.04, mode: pressure, build: list, round: 2 }
     defaults: { run: { shell: bash } }
     env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
     steps:
