@@ -12,16 +12,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [minute]
-        build: [before, after]
+        mode: [hour]
+        build: [main]
     defaults: { run: { shell: bash } }
-    env: { MODE: "${{ matrix.mode }}", COUNT: "300" }
+    env: { MODE: "${{ matrix.mode }}", COUNT: "50" }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ matrix.build == 'before' && '6ed0de4863cd76f0e6116295e9ebf702934ed8ca' || '3077fe871b8788db6e0a1249c0eac139cf64efb2' }}
+          ref: 1c77d639aaf4dff01d47333308325926e72f5437
           path: candidate
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0

@@ -100,6 +100,26 @@ def summary(since):
     (BENCH / "children.list").write_text("\n".join(p.name for p in chosen))
 
 
+def real_hour(service, files, waiting, began):
+    """Default settings: the replaced files must wait an hour, and be folded after it."""
+    first = None
+    left = waiting()
+    while left and monotonic() - began < 80 * 60:
+        sleep(5)
+        now = waiting()
+        if now != left:
+            minutes = (monotonic() - began) / 60
+            first = first or minutes
+            print(f"BENCH after {minutes:.1f} minutes: {now} of {len(files)} still wait", flush=True)
+            left = now
+    compare(files, service.history)
+    service.check_store()
+    compare(files, service.history)
+    if left or first < 60:
+        raise AssertionError(f"first folded after {first} minutes, {left} left")
+    print(f"BENCH verified, first folded after {first:.1f} minutes", flush=True)
+
+
 def every_minute(service, files, content, waiting, began, first):
     """A program replaces 100 files every minute, for 15 minutes."""
     chosen = list(files)[:100]
@@ -186,6 +206,8 @@ def main():
                 fresh.write_bytes(files[path])
                 os.replace(fresh, path)
         print(f"BENCH made the old copies in {monotonic()-began:.1f}s", flush=True)
+        if MODE == "hour":
+            return real_hour(service, files, waiting, began)
         if MODE == "minute":
             return every_minute(service, files, content, waiting, began, first)
         cleared = None
