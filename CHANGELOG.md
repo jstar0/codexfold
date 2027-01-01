@@ -12,6 +12,18 @@ pre-1.0, so a minor version may contain compatibility changes.
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
   and an old copy to clear away every minute.
+- While many deleted or replaced files were cleared away, the service read every
+  session and every note about a deletion again for each half second of clearing.
+  That took more processor time than the clearing. It now goes on from the list it
+  has, and reads only the note of each one again.
+
+### Fixed
+
+- While many deleted or replaced files were being cleared away, rounds of folding
+  failed again and again, because a session went away while a pack was being built.
+  The log then said `no such file or directory`. Clearing now waits while a pack is
+  built or its superfluous pieces are removed, five minutes at most, and not at all
+  when the disk is nearly full.
 
 ### Fixed
 
