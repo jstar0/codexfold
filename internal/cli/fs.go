@@ -1523,8 +1523,8 @@ func newFSServeCommand() *cobra.Command {
 			}
 			runtimeMemoryMaintenanceDone := startRuntimeMemoryMaintenance(ctx, filesystem)
 			startDiagnosticProfiles(ctx, filepath.Join(store, "service", "logs"), command.ErrOrStderr())
-			namespaceMaintenanceDone := startNamespaceRetirement(ctx, filesystem, store, func() bool {
-				return resolveEnrollmentControl(flags, enrollmentInterval).Enabled
+			namespaceMaintenanceDone := startNamespaceRetirement(ctx, filesystem, store, func() enroll.Control {
+				return resolveEnrollmentControl(flags, enrollmentInterval)
 			}, command.ErrOrStderr())
 			var enrollmentRequestsDone <-chan struct{}
 			if canonicalNamespace {

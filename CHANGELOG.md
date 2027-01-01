@@ -6,6 +6,13 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Changed
+
+- A file that a program puts in the place of a folded one is folded after the same
+  idle time as any other file, an hour by default. Before, it was folded within
+  about ten seconds, so a program that replaces a file every minute caused a fold
+  and an old copy to clear away every minute.
+
 ## [0.6.0-beta.5] - 2027-01-01
 
 ### Changed
