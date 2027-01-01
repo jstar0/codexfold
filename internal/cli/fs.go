@@ -1320,7 +1320,12 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 						if _, mounted := known[state.SessionID]; exists && !mounted && !pendingRetirement {
 							// First mount of this entry: never shadow a native file
 							// that appeared after its route was published.
-							if demoted, err := filesystem.DemoteIfShadowing(state.SessionID); err != nil {
+							if cutOff, err := writeBackWasCutOff(ctx, store, nativeRoot, route, state); err != nil {
+								notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
+								continue
+							} else if cutOff {
+								// restore-all writes the copy again.
+							} else if demoted, err := filesystem.DemoteIfShadowing(state.SessionID); err != nil {
 								notLoaded = append(notLoaded, fmt.Errorf("load %s: %w", state.SessionID, err))
 								continue
 							} else if demoted {
@@ -2319,6 +2324,19 @@ func isRollbackCopy(ctx context.Context, store, nativeRoot, path string, state v
 		start, err = hashManagedSessionStart(ctx, managed, left.Bytes, true)
 	}
 	return start.SHA256 == left.SHA256, err
+}
+
+// writeBackWasCutOff reports whether the file at route is the copy that
+// restore-all wrote before it and the service ended, and not a new file.
+func writeBackWasCutOff(ctx context.Context, store, nativeRoot, route string, state vfs.SessionState) (bool, error) {
+	if !restoreAllInProgress(store) {
+		return false, nil
+	}
+	path := filepath.Join(nativeRoot, filepath.FromSlash(route))
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return isRollbackCopy(ctx, store, nativeRoot, path, state)
 }
 
 func createCanonicalRetirementRequestWithDeletionFence(store string, sessionID string, generation uint64, route string, target vfs.NativeFile) (request retirementControl, resultErr error) {

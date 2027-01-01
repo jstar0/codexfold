@@ -574,6 +574,52 @@ func TestRestoreAllWritesFilesBackWithoutAMount(t *testing.T) {
 	}
 }
 
+// The command was killed after it wrote the file and before it asked the service
+// to give the session up. The next one goes on. A file that somebody else put
+// there stays, and so does the session.
+func TestRestoreAllGoesOnAfterItWasKilled(t *testing.T) {
+	for name, changed := range map[string]bool{"its own copy": false, "another file": true} {
+		t.Run(name, func(t *testing.T) {
+			file := newFoldedFile(t, 1<<16)
+			file.write([]byte("written after folding\n"), len(file.content))
+			native := filepath.Join(file.home, "fold-native")
+			path := filepath.Join(native, filepath.FromSlash(file.route))
+			session, resolver, err := openManagedNamespaceSession(t.Context(), file.store, file.state())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := session.MaterializeCurrent(t.Context(), path, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(resolver.Close(), file.filesystem.CloseSessions()); err != nil {
+				t.Fatal(err)
+			}
+			want := file.content
+			if changed {
+				want = []byte("somebody else's")
+				if err := os.WriteFile(path, want, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writeJSONAtomically(restoreMarkerPath(file.store), map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+			setMountHealth(t, errors.New("nothing is mounted"))
+			runCommandsInProcess(t)
+			result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true)
+			if (err != nil) != changed || result.Ready == changed {
+				t.Fatalf("restore = %+v, %v", result, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the file has %d bytes, want %d, %v", len(got), len(want), err)
+			}
+			if states, err := vfs.DiscoverSessionStates(file.store); err != nil || (len(states) == 1) != changed {
+				t.Fatalf("sessions left = %d, %v", len(states), err)
+			}
+		})
+	}
+}
+
 // Without a mount, no service may start as long as files are written back.
 func TestOnlyOneServiceWhileFilesAreWrittenBackWithoutAMount(t *testing.T) {
 	file := newFoldedFile(t, 1<<16)
