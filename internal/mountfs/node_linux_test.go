@@ -153,6 +153,7 @@ func TestMountSharesOneWriterAmongPrograms(t *testing.T) {
 		if err != nil {
 			t.Fatalf("writer %d: %v", index, err)
 		}
+		defer file.Close()
 		files = append(files, file)
 	}
 	for round := range 20 {
@@ -174,6 +175,7 @@ func TestMountSharesOneWriterAmongPrograms(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %d right after a close: %v", round, err)
 		}
+		defer file.Close()
 		if _, err := file.WriteString("x"); err != nil {
 			t.Fatal(err)
 		}
@@ -327,6 +329,7 @@ func TestMountNeverConfusesTwoFiles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d: open a file that is there: %v", round, err)
 		}
+		defer file.Close()
 		if _, err := file.WriteString("appended\n"); err != nil {
 			t.Fatal(err)
 		}
@@ -393,6 +396,7 @@ func TestMountKeepsAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer file.Close()
 	if _, err := file.WriteString("content\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -449,46 +453,99 @@ func TestMountKeepsAttributes(t *testing.T) {
 	wantContent(t, filepath.Join(m.sessions, "link.jsonl"), "content\n")
 }
 
+var mappedContent = bytes.Repeat([]byte("0123456789abcdef"), 1024)
+
 func TestMountMapsFilesIntoMemory(t *testing.T) {
 	m := mountCanonical(t)
 	path := filepath.Join(m.sessions, "a.jsonl")
-	content := bytes.Repeat([]byte("0123456789abcdef"), 1024)
+	content := bytes.Clone(mappedContent)
 	write(t, path, string(content))
 	m.fold(t, "a", "/sessions/2026/a.jsonl")
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	otherProgram(t, "map", path)()
+	copy(content[5000:], "CHANGED")
+	wantContent(t, path, string(content))
+}
+
+// otherProgram does something with a file in a process of its own, as everyone
+// who uses the mount is one. It returns when the program has the file open;
+// finish tells it to go on and waits for its end.
+//
+// Two things must never happen in the process that is also the mount, because
+// Go does not know that the thread waits, and may stop the ones that would
+// answer it: reading a file of the mount as memory, and starting a program
+// while a file of the mount is open. The new program closes its copy first.
+func otherProgram(t *testing.T, what, path string) (finish func()) {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMountOtherProgram$", "-test.timeout=1m")
+	command.Env = append(os.Environ(), "CODEXFOLD_TEST_PROGRAM="+what, "CODEXFOLD_TEST_PATH="+path)
+	input, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	finish = sync.OnceFunc(func() {
+		_ = input.Close()
+		rest, _ := io.ReadAll(output)
+		if err := command.Wait(); err != nil {
+			t.Errorf("the other program: %v\n%s", err, rest)
+		}
+	})
+	started := make([]byte, len("open\n"))
+	if _, err := io.ReadFull(output, started); err != nil || string(started) != "open\n" {
+		finish()
+		t.Fatalf("the other program says %q: %v", started, err)
+	}
+	return finish
+}
+
+func TestMountOtherProgram(t *testing.T) {
+	what := os.Getenv("CODEXFOLD_TEST_PROGRAM")
+	if what == "" {
+		t.Skip("helper process")
+	}
+	file, err := os.OpenFile(os.Getenv("CODEXFOLD_TEST_PATH"), os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	memory, err := unix.Mmap(int(file.Fd()), 0, len(content), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	fmt.Println("open")
+	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+		t.Fatal(err)
+	}
+	if what != "map" {
+		return
+	}
+	memory, err := unix.Mmap(int(file.Fd()), 0, len(mappedContent), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(memory, content) {
+	if !bytes.Equal(memory, mappedContent) {
 		t.Fatal("mapped content differs")
 	}
 	copy(memory[5000:], "CHANGED")
-	copy(content[5000:], "CHANGED")
 	if err := errors.Join(unix.Msync(memory, unix.MS_SYNC), unix.Munmap(memory)); err != nil {
 		t.Fatal(err)
 	}
-	wantContent(t, path, string(content))
 }
 
 func TestMountEndsWhileAFileIsOpen(t *testing.T) {
 	m := mountCanonical(t)
 	path := filepath.Join(m.sessions, "a.jsonl")
 	write(t, path, "content\n")
-	file, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
+	closeFile := otherProgram(t, "hold", path)
+	defer closeFile()
 	started := time.Now()
 	m.stop()
 	if took := time.Since(started); took > 5*time.Second {
 		t.Fatalf("stopping took %s", took)
 	}
+	closeFile()
 	if err := os.WriteFile(filepath.Join(m.mount, "lost"), nil, 0o600); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the folder under the mount takes files: %v", err)
 	}
@@ -614,6 +671,10 @@ func actLikeAnOrdinaryFolder(t *testing.T, m mountedCanonical, worker string, ra
 			both(fmt.Sprintf("open %s %#x", next.name, flags), func(side int) (any, error) {
 				var err error
 				next.files[side], err = os.OpenFile(filepath.Join(roots[side], next.name), flags, 0o600)
+				if err == nil {
+					// Also after a failure: see otherProgram.
+					t.Cleanup(func() { _ = next.files[side].Close() })
+				}
 				return nil, err
 			})
 			if next.files[0] != nil {
@@ -720,12 +781,9 @@ func TestMountAnswersItsOwnProcessWithoutTheKernel(t *testing.T) {
 	}
 	// Taken away while a file is open, the mount still answers, but no path
 	// leads to it any more.
-	open, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	closeFile := otherProgram(t, "hold", path)
 	defer func() {
-		_ = open.Close()
+		closeFile()
 		<-done
 	}()
 	if err := unmount(mount); err != nil {

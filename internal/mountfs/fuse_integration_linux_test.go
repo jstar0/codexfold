@@ -368,8 +368,24 @@ func startRealFuse3Mount(t *testing.T, mountPoint string, filesystem *Filesystem
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	mountDone := make(chan error, 1)
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		mountDone <- Mount(ctx, HostOptions{MountPoint: mountPoint, Filesystem: filesystem, Foreground: true})
+	}()
+	// Go 1.26 and 1.27 sometimes stop the whole process until the next timer
+	// fires, or for a minute without one (golang/go#81759). The service always
+	// has a timer that fires every second, so the mount has one here too.
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ended:
+				return
+			case <-ticker.C:
+			}
+		}
 	}()
 	var stopOnce sync.Once
 	stop := func() {
