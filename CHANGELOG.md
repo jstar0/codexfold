@@ -6,12 +6,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
-### Fixed
-
-- On Windows a program that closed a folded file and opened it again for writing
-  could get an error, because CodexFold was still putting on the disk what had been
-  written. The open now waits for that, as on Linux.
-
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
