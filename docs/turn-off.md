@@ -6,7 +6,7 @@ On Windows, remove CodexFold under **Settings > Apps**: it writes every file bac
 
 ## Turn it off
 
-Close Codex first. On macOS, run `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` instead of `codexfold` in every command below.
+Close Codex first. On macOS, click the CodexFold icon and choose **… → Quit CodexFold menu bar**. This prevents macOS from relaunching it when the service stops. Then run `cd "$HOME/Library/Application Support/CodexFold"` and write `./codexfold` instead of `codexfold` in every command below.
 
 **First, write every file back.** You need as much free disk space as all your sessions take at their original size, because the folded copy stays until you remove it below. The App shows that size; without a desktop, run `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`. With many sessions this takes a while.
 
@@ -49,7 +49,7 @@ Skip the first line if you never installed the tray icon. Then delete the progra
 
 **macOS**
 
-Quit CodexFold in the menu bar, then delete:
+Once the menu bar app has quit and the session folders are back to normal, remove these files.
 
 - the files in `~/Library/LaunchAgents` with `codexfold` in their name
 - `~/Applications/CodexFoldFSKit.app`

@@ -43,24 +43,53 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 ## macOS
 
-需要 macOS 26 或更新、Xcode 26 或更新，以及 Go 1.26。Apple 只允许付费开发者给文件系统扩展签名，所以还要在 Xcode 里登录付费的开发者账号。没有账号的话，目前装不了：能直接下载的版本要等签名和公证。
+[下载 Mac 通用版](https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip) · [SHA-256 校验文件](https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip.sha256)
 
-1. 下载并编译。
+支持 macOS 26 及以上，Apple 芯片和 Intel 芯片的 Mac 用同一个 ZIP。App 已用 Developer ID 签名并通过 Apple 公证。用终端安装即可，无需 Xcode 或开发者账号。发布页上文件名带 `darwin` 的两个压缩包只有命令行工具。
+
+1. 备份 `~/.codex`，完全退出 Codex。下载上面的 ZIP 和校验文件，在终端进入这两个文件所在的目录。运行下面的命令，看到 `OK` 再继续。
 
    ```bash
-   git clone https://github.com/jstar0/codexfold && cd codexfold
-   ./scripts/build-macos.sh
+   shasum -a 256 -c codexfold_0.6.0-beta.5_macos_universal.zip.sha256
    ```
 
-2. 运行脚本最后打印的安装命令。如果系统询问，就在“系统设置 > 通用 > 登录项与扩展”里打开 CodexFold。
+2. 解压 ZIP。在终端进入包含 `CodexFoldFSKit.app` 的目录，运行下面的命令。它会把 App 装到 `~/Applications` 并启动后台服务。只双击 App 不会安装服务。
 
-3. 关掉 Codex，然后运行：
+   ```bash
+   app="$PWD/CodexFoldFSKit.app"
+   cli="$app/Contents/Helpers/codexfold"
+   "$cli" fs service install --apply --frontend native-fskit --canonical-namespace \
+     --binary "$HOME/Library/Application Support/CodexFold/codexfold" \
+     --binary-source "$cli" --fskit-app-source "$app"
+   ```
+
+3. 如果系统提示，请在「系统设置 → 通用 → 登录项与扩展」里启用 CodexFold。如果上一步因扩展未启用而中断，启用后重做第 2 步。安装成功后，保持 Codex 关闭，运行下面这条命令，让会话目录使用新文件系统。
 
    ```bash
    "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
    ```
 
-菜单栏里能看到省了多少，也能随时关掉自动折叠。
+检查服务状态，看到 `daemon=true` 和 `mount=true` 后再打开 Codex。
+
+```bash
+"$HOME/Library/Application Support/CodexFold/codexfold" fs service status
+```
+
+菜单栏里能看到省了多少空间，也能随时暂停自动折叠。
+
+<details>
+<summary>从源码编译</summary>
+
+自己给文件系统扩展签名需要付费的 Apple 开发者账号。安装 Xcode 26 或更新版本和 Go 1.26，在 Xcode 里登录开发者账号。
+
+```bash
+git clone https://github.com/jstar0/codexfold && cd codexfold
+./scripts/build-macos.sh
+```
+
+运行脚本最后打印的安装命令，再按上面的第 3 步操作。
+
+</details>
 
 这些文档里的 `codexfold` 命令，在 macOS 上先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再写成 `./codexfold`。Linux 上提示找不到 `codexfold` 的话，重新登录一次，或者写成 `~/.local/bin/codexfold`。
 
@@ -114,7 +143,7 @@ codexfold fs service status
 更新前要完全退出 Codex，否则命令会拒绝执行。已经折叠的会话不用转换格式。换上新版后如果起不来，会自动换回旧版。如果有会话读出来全是零或已经打不开，先保留所有文件，看看[更新后能恢复哪些内容](releases/v0.6.0-beta.4.md)。
 
 - **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，用新的替换 `~/.local/bin/codexfold-app`，再运行 `codexfold-app install`。
-- **macOS**：在源码文件夹里运行 `git pull && ./scripts/build-macos.sh`，再运行它打印的安装命令。
+- **macOS**：先从菜单栏的「…」选择「退出 CodexFold 菜单栏」。使用下载版时，按 [macOS 安装步骤](#macos)校验并安装新包。已自行编译的用户可在源码目录运行 `git pull && ./scripts/build-macos.sh`，再运行脚本打印的安装命令。安装程序只允许用更高的构建号替换内容不同的 App。如果已经装了自行编译的 127 版，请保留原版，等下一版再切换。
 - **Windows**：打开新的安装程序，点**更新**。不用安装程序的话，把新版解压到另一个文件夹，在那里运行 `.\codexfold.exe fs service update-binary .\codexfold.exe --apply`。它会把 `codexfold-service.exe` 一起换掉，所以两个程序要放在一起。
 
 ## 它往系统里加了什么

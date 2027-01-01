@@ -7,7 +7,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | | What works | How to install |
 |---|---|---|
 | **Linux** | Folded sessions are read and written in place. Tray icon and window | Download |
-| **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | Build from source, with a paid Apple developer account |
+| **macOS 26 and later** | Folded sessions are read and written in place. Menu bar and window | [Signed and notarized ZIP](install.md#macos). Install from Terminal |
 | **Windows 11** | Folded sessions are read and written in place. Tray icon and window | Download, one file. It is not signed yet, so Windows warns |
 
 **The last write on a full disk in v0.6.0-beta.4**. On December 29, [tests on ext4, NTFS and HFS+](https://github.com/jstar0/codexfold/actions/runs/52519563150) appended 8,200 bytes to a folded file and to a file already unfolded for writing. The disk filled up and the writer was killed before it could record the change. All 106,504 bytes could be read with no space left. Truncating, renaming and removing the file were refused.
@@ -56,6 +56,10 @@ Every platform is still a preview. This page says what has been tested on each s
 
 ## macOS
 
+**The signed Mac download (build 127)**. On January 1, 2027, [four fresh GitHub runners](https://github.com/jstar0/codexfold/actions/runs/53157124327) installed the published ZIP on macOS 26.7.3 and 27.0.1. Each checked the checksum, signature and notarization ticket, installed the app and service, activated the mount, read and appended to a generated file, then quit the menu bar app, restored the folder and compared the bytes. One run per OS used the defaults. The other shortened the idle time and checked that the file had folded before the append. All four passed. These were Apple silicon runners with System Integrity Protection disabled.
+
+[One earlier install on macOS 26](https://github.com/jstar0/codexfold/actions/runs/53156791650/job/164608094880) timed out waiting for the mount. Both services were running. The cause is still unknown. If installation fails, leave the session folders as they are and [check the service](troubleshooting.md) before activating. To stop the service, [quit the menu bar app first](turn-off.md#turn-it-off). Otherwise macOS may relaunch it during shutdown.
+
 **Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
 **Tested on every change, on macOS 26 and 27**: CI builds the App without the signature of a paid developer, mounts it and writes, overwrites, truncates, renames, deletes and lists files through it, also while another program has them open.
@@ -70,7 +74,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
 
-**Not tested**: everyday use on macOS 26, a first installation on another Mac, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
+**Not tested**: everyday use on macOS 26, a clean install with System Integrity Protection enabled, an upgrade to this signed ZIP, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
 
 ## Windows
 

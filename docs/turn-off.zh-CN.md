@@ -6,7 +6,7 @@ Windows 上在**设置 > 应用**里卸载 CodexFold 就行，它会写回每个
 
 ## 停用
 
-先关掉 Codex。macOS 先运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把下面每条开头的 `codexfold` 换成 `./codexfold`。
+先关掉 Codex。在 Mac 上，点菜单栏里的 CodexFold 图标，选择「… → 退出 CodexFold 菜单栏」。这样停服务时，系统就不会把菜单栏程序重新拉起。然后运行 `cd "$HOME/Library/Application Support/CodexFold"`，再把下面每条开头的 `codexfold` 换成 `./codexfold`。
 
 **第一步，写回所有文件。** 可用空间要不少于所有会话原来的大小，因为折好的那一份要到后面“删除”那一步才删。原来多大，App 里有；没有桌面就运行 `du -shcL --apparent-size ~/.codex/sessions ~/.codex/archived_sessions`。会话多的话要等一会儿。
 
@@ -49,7 +49,7 @@ rm -r ~/.codex/fold-store ~/.codex/fold-native
 
 **macOS**
 
-先在菜单栏里退出 CodexFold，然后删掉：
+确认已退出 CodexFold 菜单栏并完成上面的停用步骤，再删除以下文件。
 
 - `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件
 - `~/Applications/CodexFoldFSKit.app`

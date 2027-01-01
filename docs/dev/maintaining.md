@@ -65,11 +65,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   A Windows deletion that returns during a kill and leaves all the old
   bytes is counted separately. A successful truncate must give exactly
   the requested bytes.
-- macOS 26 and 27 run the same writers and kills. There is no App to
-  download, so they build the App and the command from the selected
-  revision and mount it without a signature. GitHub's machines allow
-  that. Installing, updating and removing the App has to be tried on a
-  Mac with a signed one.
+- macOS 26 and 27 run the same writers and kills. This workflow builds
+  the App and the command from the selected revision and mounts them
+  without a distribution signature. Test the signed ZIP separately on
+  a clean Mac, including installation, update and removal.
 - On Linux and macOS there is also a session compressed the way Codex does
   it, next to an ordinary file with the same content. The test waits until
   its content is only in the store. It must read back the same through more
@@ -97,7 +96,7 @@ warnings from the service with the release evidence.
 4. Merge, then tag that commit on `main` as `v<version>`. The workflow builds the archives, `checksums.txt` and the release from the notes.
 5. Check an archive against `checksums.txt`, start the program inside it, and look at the release page before making it public.
 
-Never attach a locally signed App. A download needs a Developer ID signature, notarization and a test on a clean Mac.
+Never attach an Apple Development build. A public Mac app needs a Developer ID signature, notarization and a test on a clean Mac. For a ZIP added after the release workflow ran, upload its own `.zip.sha256` file and link both files in the release notes. Verify the public download and its stapled ticket.
 
 When an update goes wrong on a real machine, keep the evidence, go back to the last version that worked, compare whole files, and leave folding off until the cause is known.
 
