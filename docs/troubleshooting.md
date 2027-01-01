@@ -20,7 +20,7 @@ codexfold fs service start --apply
 
 If the folder is still empty:
 
-- **macOS**: a system update can turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
+- **macOS**: CodexFold keeps repairing this by itself, which takes up to about ten minutes when something hangs. If it does not help, close Codex, which lets go of the folder, or restart the Mac. A system update can also turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
 - **Linux and Windows**: look at the log, `~/.codex/fold-store/service/logs/stderr.log`.
 
 ## Nothing gets folded

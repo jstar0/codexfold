@@ -23,7 +23,7 @@ type FSNativeSupervisorResult struct {
 
 func newFSNativeSupervisorCommand() *cobra.Command {
 	var resourcePath, mountPoint, fskitType string
-	var interval, probeTimeout, recoveryTimeout time.Duration
+	var interval, probeTimeout, recoveryTimeout, silenceLimit time.Duration
 	var apply, jsonOutput bool
 	command := &cobra.Command{
 		Use:   "supervise",
@@ -60,13 +60,15 @@ func newFSNativeSupervisorCommand() *cobra.Command {
 				return err
 			}
 			defer processLock.Close()
+			event := func(message string) {
+				_, _ = fmt.Fprintf(command.ErrOrStderr(), "native-fskit supervisor: %s\n", message)
+			}
 			return service.RunNativeFSKitSupervisor(command.Context(), service.NativeFSKitSupervisorOptions{
 				ResourcePath: result.ResourcePath, MountPoint: result.MountPoint, FSKitType: result.FSKitType,
 				Interval: result.Interval, ProbeTimeout: result.ProbeTimeout, RecoveryTimeout: result.Recovery,
+				SilenceLimit: silenceLimit, Repairs: newFSKitRepairs(result.ResourcePath, event),
 				StatusPath: service.FSKitStatusPath(result.ResourcePath, "supervisor"),
-				Event: func(message string) {
-					_, _ = fmt.Fprintf(command.ErrOrStderr(), "native-fskit supervisor: %s\n", message)
-				},
+				Event:      event,
 			})
 		},
 	}
@@ -76,6 +78,7 @@ func newFSNativeSupervisorCommand() *cobra.Command {
 	command.Flags().DurationVar(&interval, "interval", time.Second, "Health reconciliation interval")
 	command.Flags().DurationVar(&probeTimeout, "probe-timeout", 2*time.Second, "Maximum duration of one mount health probe")
 	command.Flags().DurationVar(&recoveryTimeout, "recovery-timeout", 15*time.Second, "Maximum duration of one mount or unmount recovery")
+	command.Flags().DurationVar(&silenceLimit, "silence-limit", 3*time.Minute, "How long the backend or the mount may go without an answer before it is restarted")
 	command.Flags().BoolVar(&apply, "apply", false, "Run the native FSKit mount supervisor")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output for dry-run")
 	return command

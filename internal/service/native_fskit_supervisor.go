@@ -67,9 +67,13 @@ type NativeFSKitSupervisorOptions struct {
 	// SilenceTimeout is how long probes may run out of time in a row before
 	// that counts as an outage.
 	SilenceTimeout time.Duration
-	StatusPath     string
-	Operations     NativeFSKitOperations
-	Event          func(string)
+	// SilenceLimit is how long the backend or the mount may go without an
+	// answer before Repairs are used on it. Defaults to three minutes.
+	SilenceLimit time.Duration
+	StatusPath   string
+	Operations   NativeFSKitOperations
+	Repairs      NativeFSKitRepairs
+	Event        func(string)
 }
 
 type nativeFSKitSupervisorStatusTracker struct {
@@ -289,10 +293,11 @@ func reconcileNativeFSKitContinuously(
 	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()
 	observed := &nativeFSKitMountObservation{validFor: options.MountObservationInterval}
+	repairer := newNativeFSKitRepairer(options, operations)
 	var silentSince time.Time
 	for {
 		started := time.Now()
-		err := reconcileNativeFSKit(ctx, options, operations, observed)
+		err := reconcileNativeFSKit(ctx, options, operations, observed, repairer)
 		if !ranOutOfTime(err) {
 			silentSince = time.Time{}
 		} else if silentSince.IsZero() {
@@ -325,8 +330,14 @@ func reconcileNativeFSKitContinuously(
 				return
 			}
 		}
-		if err != nil && observation.state != "" && options.Event != nil {
+		var failure *nativeFSKitFailure
+		waiting := errors.As(err, &failure) && failure.repeated
+		if err != nil && observation.state != "" && !waiting && options.Event != nil {
 			options.Event(err.Error())
+		}
+		if repairer.observe(ctx, err) {
+			observed.invalidate()
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -398,6 +409,7 @@ func reconcileNativeFSKit(
 	options NativeFSKitSupervisorOptions,
 	operations NativeFSKitOperations,
 	observed *nativeFSKitMountObservation,
+	repairer *nativeFSKitRepairer,
 ) error {
 	now := time.Now()
 	if observed.usable(now) {
@@ -437,7 +449,7 @@ func reconcileNativeFSKit(
 			if daemonErr == nil {
 				return ErrNativeFSKitMountProbeInconclusive
 			}
-			return fmt.Errorf("FSKit daemon unavailable: %w", daemonErr)
+			return backendFailure(fmt.Errorf("FSKit daemon unavailable: %w", daemonErr))
 		}
 		return fmt.Errorf("probe native FSKit mount before reconciliation: %w", mountErr)
 	}
@@ -450,21 +462,30 @@ func reconcileNativeFSKit(
 	}
 	if daemonErr != nil {
 		if mountState.Owned {
-			return errors.Join(mountErr, fmt.Errorf("FSKit backend is recovering while the owned mount remains available: %w", daemonErr))
+			return backendFailure(fmt.Errorf("FSKit backend is recovering while the owned mount remains available: %w", daemonErr))
 		}
-		return errors.Join(mountErr, fmt.Errorf("FSKit daemon unavailable: %w", daemonErr))
+		return backendFailure(fmt.Errorf("FSKit daemon unavailable: %w", daemonErr))
 	}
 	if mountState.Owned && !mountState.Healthy {
-		return errors.Join(mountErr, errors.New("owned FSKit mount is waiting for frontend recovery"))
+		return errors.New("owned FSKit mount is waiting for frontend recovery")
 	}
 	if mountState.Owned && mountState.Healthy {
 		return nil
 	}
-	if err := operations.Mount(ctx, options.ResourcePath, options.MountPoint); err != nil {
-		return fmt.Errorf("mount native FSKit volume: %w", err)
-	}
-	return waitForNativeFSKitMount(ctx, options, operations)
+	return repairer.mounted(mountNativeFSKit(ctx, options, operations, repairer))
 }
+
+func mountNativeFSKit(ctx context.Context, options NativeFSKitSupervisorOptions, operations NativeFSKitOperations, repairer *nativeFSKitRepairer) error {
+	if err := repairer.mount(ctx, options.ResourcePath); err != nil {
+		return err
+	}
+	if err := waitForNativeFSKitMount(ctx, options, operations); err != nil {
+		return &nativeFSKitFailure{error: err}
+	}
+	return nil
+}
+
+func backendFailure(err error) error { return &nativeFSKitFailure{error: err, backend: true} }
 
 func waitForNativeFSKitMount(ctx context.Context, options NativeFSKitSupervisorOptions, operations NativeFSKitOperations) error {
 	deadline := time.NewTimer(options.RecoveryTimeout)

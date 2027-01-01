@@ -63,6 +63,15 @@ struct CodexFoldFSKitHost {
             try Data("ok\n".utf8).write(to: probe, options: .atomic)
             try FileManager.default.removeItem(at: probe)
             return 0
+        case "--other-copies":
+            // Every App that macOS knows under this identifier, except this one.
+            guard let identifier = Bundle.main.bundleIdentifier else { throw POSIXError(.ENOENT) }
+            let installed = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+            for copy in NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier)
+            where copy.resolvingSymlinksInPath().path != installed {
+                print(copy.path)
+            }
+            return 0
         case "--configure-residency":
             let encoder = JSONEncoder()
             encoder.keyEncodingStrategy = .convertToSnakeCase

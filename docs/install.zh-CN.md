@@ -157,6 +157,6 @@ codexfold fs service status
 | 折好的内容 | `~/.codex/fold-store` | 同左 | 同左 |
 | 还没折的文件 | `~/.codex/fold-native` | 同左 | 同左 |
 | 挂载点 | `~/.codex/fold-fs` | 同左 | 同左 |
-| 驱动和系统设置 | 没有 | 没有 | WinFsp（原来没有才装）、它的设置 `MountUseMountmgrFromFSD`（原来关着才改），以及记着原来情况的 `HKLM\SOFTWARE\CodexFold` |
+| 驱动和系统设置 | 没有 | 系统有一份名单，从中挑选启动哪个扩展；CodexFold 会把自己的其他副本从名单里去掉，副本本身不动 | WinFsp（原来没有才装）、它的设置 `MountUseMountmgrFromFSD`（原来关着才改），以及记着原来情况的 `HKLM\SOFTWARE\CodexFold` |
 
 CodexFold 以你自己的身份运行，不需要管理员权限；Windows 上只有 WinFsp 和它的设置需要。上面的 `sudo` 只用来装系统软件包，或者让服务在你退出登录后继续运行。想撤掉这一切，看[停用和删除](turn-off.zh-CN.md)。

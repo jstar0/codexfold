@@ -80,6 +80,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: ./scripts/test-macos-mount.sh
+      - run: python3 -u scripts/test-macos-repair.py "$HOME/codexfold-mount-test/codexfold"
 
   release-config:
     name: release-config

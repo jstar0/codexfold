@@ -68,6 +68,20 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **The release tests, on January 1, 2027**, with the code of v0.6.0-beta.5 and an App without a paid signature: [on macOS 26 and 27](https://github.com/jstar0/codexfold/actions/runs/53095693992), four programs changed 200 generated files for ten minutes while the service was killed 29 times on each system, 23,431 operations in all. After that the service still had about 600 old copies of replaced files to clear, with folding every two seconds instead of every five minutes. It used about half a processor core for it and had cleared about half of them when the measurement ended after 15 minutes. Every file was right before and after CodexFold was turned off. Installing, updating and removing the App were not part of it.
 
+**Broken on purpose, on January 1, 2027**, after v0.6.0-beta.5: on GitHub's machines with macOS 26 and 27 and an App without a paid signature, CodexFold had to repair a mount by itself. CI does this again on every change. Each time was measured [once on each system before](https://github.com/jstar0/codexfold/actions/runs/53155598798) and [once after the change](https://github.com/jstar0/codexfold/actions/runs/53157077526).
+
+| | Before | Now |
+|---|---|---|
+| The mount is taken away, or its extension is killed | Back after 0.4 to 6.2 seconds | The same |
+| macOS has another copy of the App whose extension it cannot start | macOS 27: gone for good. macOS 26: back after 4.2 seconds | Back after 2.4 and 2.9 seconds |
+| The App is no longer registered | Gone for good | Back after 11.3 seconds |
+| The service hangs | Gone for good | Back after 35 seconds |
+| The extension hangs | Gone for good | Back after 50 and 55 seconds |
+| The service hangs, a copy is there, the App is not registered and the mount is taken away, all at once | Gone for good | Back after 24 and 28 seconds |
+| The extension hangs while a program has a file open | | The mount stays as it is, and everything written is there when the extension goes on |
+
+"Gone for good" means that nothing had changed after a minute. In this test, a part that hangs was noticed after 18 seconds. In everyday use that takes three minutes, and a hanging extension about six.
+
 **Compressed sessions, on December 30, 2026**, on the same kind of machines: the real Codex CLI 0.177.3 compressed a session itself, with a local program standing in for the model, and CodexFold stored the file about ten minutes later. Folding ran every two seconds instead of every five minutes. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52784406390), the stored file was folded a second time within seconds and its content was gone. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52784367543), the file was still the same 90 seconds later, and Codex went on with the session. The service was not killed or restarted in this test.
 
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.

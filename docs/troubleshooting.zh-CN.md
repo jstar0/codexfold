@@ -20,7 +20,7 @@ codexfold fs service start --apply
 
 还是空的话：
 
-- **macOS**：系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
+- **macOS**：CodexFold 会一直自己修，有程序卡死时最多要十分钟左右。还不行的话，退出 Codex，让它放开文件夹，或者重启 Mac。另外，系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
 - **Linux 和 Windows**：看日志 `~/.codex/fold-store/service/logs/stderr.log`。
 
 ## 一直没在折
