@@ -80,3 +80,57 @@ func TestOpenWaitsForAProgramThatDoesNotShare(t *testing.T) {
 		t.Fatalf("open of a file that stays in use = %d, want %d", result, -fuse.EBUSY)
 	}
 }
+
+// A program that closes a file goes on before the filesystem has put on the
+// disk what was written. If it then opens the file again, that must not fail,
+// however long the disk takes.
+func TestOpenWaitsForTheWriterThatIsBeingClosed(t *testing.T) {
+	fixture, _ := mountFixture(t)
+	core := NewCanonical()
+	native := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(native, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	core.SetNativeRoot(native)
+	const name = "/sessions/folded.jsonl"
+	if err := core.AddSessionAt("session", name, fixture.sessions["session"]); err != nil {
+		t.Fatal(err)
+	}
+	host := &windowsHost{core: core}
+	result, first := host.Open(name, fuse.O_RDWR)
+	if result != 0 {
+		t.Fatalf("open = %d", result)
+	}
+
+	disk := core.handles[first]
+	disk.mu.Lock()
+	closed := make(chan int, 1)
+	go func() { closed <- host.Release(name, first) }()
+	for {
+		core.mu.RLock()
+		_, open := core.handles[first]
+		core.mu.RUnlock()
+		if !open {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Longer than an open waits for a writer that stays.
+	time.AfterFunc(1500*time.Millisecond, disk.mu.Unlock)
+	result, second := host.Open(name, fuse.O_RDWR)
+	if result != 0 {
+		t.Fatalf("open after a close that takes long = %d, want it to wait", result)
+	}
+	if result := <-closed; result != 0 {
+		t.Fatalf("close = %d", result)
+	}
+	if result, _ := host.Open(name, fuse.O_RDWR); result != -fuse.EBUSY {
+		t.Fatalf("open of a file that stays in use = %d, want %d", result, -fuse.EBUSY)
+	}
+	if result := host.Release(name, second); result != 0 {
+		t.Fatalf("close = %d", result)
+	}
+	if len(core.closingWriters) != 0 {
+		t.Fatalf("writers still closing: %v", core.closingWriters)
+	}
+}
