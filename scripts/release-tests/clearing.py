@@ -100,6 +100,32 @@ def summary(since):
     (BENCH / "children.list").write_text("\n".join(p.name for p in chosen))
 
 
+def every_minute(service, files, content, waiting, began, first):
+    """A program replaces 100 files every minute, for 15 minutes."""
+    chosen = list(files)[:100]
+    most = 0
+    for minute in range(15):
+        for path in chosen:
+            files[path] = content()
+            fresh = path.with_suffix(".tmp")
+            fresh.write_bytes(files[path])
+            os.replace(fresh, path)
+        while monotonic() < began + 60 * (minute + 1):
+            sleep(2)
+            left = waiting()
+            most = max(most, service.counts()[0] - (len(files) - left))
+        cpu = service.cpu()
+        print(f"BENCH minute {minute+1}: unfolded={left} old={service.counts()[0]-(len(files)-left)} "
+              f"service={cpu[0]-first[0]:.1f}s children={cpu[1]-first[1]:.1f}s", flush=True)
+    folds = sum(line.startswith("TIMING ok=true") for line in service.lines)
+    print(f"BENCH 15 minutes: folds={folds} most_old={most} service={cpu[0]-first[0]:.1f}s children={cpu[1]-first[1]:.1f}s")
+    report_profile(service)
+    compare(files, service.history)
+    service.check_store()
+    compare(files, service.history)
+    print("BENCH verified", flush=True)
+
+
 def main():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("only on a disposable GitHub runner")
@@ -150,7 +176,7 @@ def main():
         sleep(1.5)
         began, first = monotonic(), service.cpu()
         since = time()
-        for path in list(files):
+        for path in list(files) if MODE != "minute" else ():
             if MODE == "delete":
                 path.unlink()
                 files[path] = None
@@ -160,6 +186,8 @@ def main():
                 fresh.write_bytes(files[path])
                 os.replace(fresh, path)
         print(f"BENCH made the old copies in {monotonic()-began:.1f}s", flush=True)
+        if MODE == "minute":
+            return every_minute(service, files, content, waiting, began, first)
         cleared = None
         previous = (began, *first)
         report = began + 10
