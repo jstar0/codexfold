@@ -98,6 +98,54 @@ func TestReplacementsAreFoldedAfterTheEnrollmentCycle(t *testing.T) {
 	}
 }
 
+// Turning CodexFold off ends only when the records of replaced files are gone.
+// Background cleanup holds the writer of every session, and must make way.
+func TestTheRecordOfAReplacedFileGoesSoonWhileEverythingIsRestored(t *testing.T) {
+	filesystem, store, native, _ := namespaceReplacementFixture(t)
+	if err := os.WriteFile(filepath.Join(native, "sessions", ".next"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errno := filesystem.Rename("/sessions/.next", "/sessions/rollout.jsonl.bak"); errno != 0 {
+		t.Fatal(errno)
+	}
+	cleanup, err := storage.AcquireManagedSessionDeletionGuard(t.Context(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := startNamespaceRetirement(ctx, filesystem, store, func() bool { return false }, io.Discard)
+	defer func() { cancel(); <-done }()
+	go hurryWhileRestoring(ctx, store, filesystem, make(chan struct{}))
+	select {
+	case <-cleanup.Context().Done():
+		t.Fatal("cleanup was interrupted although nothing is restored")
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if err := writeJSONAtomically(restoreMarkerPath(store), map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cleanup.Context().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup was not asked to make way")
+	}
+	if err := cleanup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The next regular pass would come only after ten seconds.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if deletions, err := vfs.DiscoverSessionDeletions(store); err != nil {
+			t.Fatal(err)
+		} else if len(deletions) != 0 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("the record of the replaced file is still there")
+		}
+	}
+}
+
 func TestRestBetweenFolds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, test := range []struct{ worked, want time.Duration }{

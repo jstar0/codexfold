@@ -2700,7 +2700,9 @@ func newFSRollbackCommand() *cobra.Command {
 					return err
 				}
 				defer resolver.Close()
-				rollbackLease, err := managed.OpenWriter()
+				// Background cleanup holds the writer of every session, for minutes
+				// after many changes. It makes way for this as for a program.
+				rollbackLease, err := managed.OpenForegroundWriter()
 				if errors.Is(err, vfs.ErrWriterBusy) {
 					return errors.New("cannot rollback while the session has an active writer")
 				}

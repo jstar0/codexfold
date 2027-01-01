@@ -34,7 +34,9 @@ func startNamespaceRetirement(ctx context.Context, filesystem *mountfs.Filesyste
 				}
 			}
 			var err error
-			if second%10 == 0 || filesystem.DeletionsWaiting() {
+			// While everything is restored, a person waits for the last record of
+			// a replaced file to go. Each try may meet other work in the store.
+			if second%10 == 0 || filesystem.DeletionsWaiting() || restoreAllInProgress(store) {
 				// A cleanup that cannot run yet (a file that changed and is
 				// preserved) must not hold up the rest.
 				if cleanupErr := filesystem.RetryNativeCleanups(); cleanupErr != nil && cleanupErr.Error() != previousCleanup {

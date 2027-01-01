@@ -61,6 +61,9 @@ type FSRestoreAllResult struct {
 
 // hurryWhileRestoring wakes the service while files are written back. A file is
 // done only when the service has noticed it, which would take up to ten seconds.
+//
+// Until the restore ends it also stops background cleanup, which may hold the
+// writer of every session for minutes. What it would clean up goes anyway.
 func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.Filesystem, wake chan<- struct{}) {
 	pause := time.Second
 	for {
@@ -70,7 +73,12 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 		case <-time.After(pause):
 		}
 		pause = time.Second
-		if !restoreAllInProgress(store) || !filesystem.HasManagedFiles() {
+		if !restoreAllInProgress(store) {
+			continue
+		}
+		// If this fails, restoring only takes longer.
+		_, _ = storage.RequestForegroundAccess(store)
+		if !filesystem.HasManagedFiles() {
 			continue
 		}
 		pause = 100 * time.Millisecond
