@@ -1817,21 +1817,22 @@ func reconcileManagedSessionDeletionSetRemembering(
 // session that is not loaded yet waits for the pass.
 const deletionClearingShare = 500 * time.Millisecond
 
-// deletionClearingRetry is when a pass that found old pack generations being
-// removed is followed by the next one.
+// deletionClearingRetry is when a pass that had to let other work go first is
+// followed by the next one.
 const deletionClearingRetry = time.Second
 
 // deletionClearing allows replays until the share of time is used up, and at
 // least until one session is cleared: one that cannot be cleared must not keep
 // the others waiting. Without a share it allows none.
 //
-// It also allows none while old pack generations are being removed. That needs
-// a proof over every manifest, and each session cleared meanwhile takes one
-// away and voids it, so with many sessions to clear no old generation would
-// ever go.
+// It also allows none while a pack is built or old pack generations are removed.
+// Both need every manifest from beginning to end, and each session cleared
+// meanwhile takes one away, so with many sessions to clear neither would ever
+// finish. When that takes long, clearing gets its turn after packingTurn.
 //
-// When the lock cannot be made, clearing goes on without it. A voided proof only
-// keeps an old generation for longer, and on a full disk clearing makes room.
+// When there is little room on the disk, or the lock cannot be made, clearing
+// goes on without it, because it makes room. The other work only has to begin
+// again.
 type deletionClearing struct {
 	store   string
 	share   time.Duration
@@ -1851,15 +1852,26 @@ func (c *deletionClearing) allows(purged int) bool {
 	if c.started.IsZero() {
 		lock, err := acquireClearingLock(c.store, generationRemovalLock)
 		if errors.Is(err, storage.ErrOperationLockHeld) {
-			c.refused = true
-			return false
-		}
-		if err != nil {
+			if !spaceIsShort(c.store) {
+				c.refused = true
+				return false
+			}
+		} else if err != nil {
 			c.err = fmt.Errorf("clear deleted sessions without a lock: %w", err)
 		}
 		c.lock, c.started = lock, time.Now()
 	}
 	return purged == 0 || time.Since(c.started) < c.share
+}
+
+// spaceIsShort reports whether the disk has too little room to begin folding.
+func spaceIsShort(store string) bool {
+	limits, err := storage.LoadLimits(store)
+	if err != nil {
+		return false
+	}
+	available, err := availableStoreBytes(store)
+	return err == nil && available < limits.FreeSpaceReserveBytes
 }
 
 // rest is how long nothing is cleared after this pass. Clearing shares the

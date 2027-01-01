@@ -112,12 +112,34 @@ var runEnrollmentStorageGC = func(ctx context.Context, store string) (storage.St
 	return collectOldGenerations(ctx, store)
 }
 
-// generationRemovalLock is held while old pack generations are removed, and
-// while the mount clears deleted sessions.
+// generationRemovalLock is held while the mount clears deleted sessions, and by
+// work that fails or is in vain when a session is cleared under it: removing old
+// pack generations, building a pack, and removing what a pack made superfluous.
 const generationRemovalLock = "generation-removal"
 
 // generationRemovalLockWait outlasts one pass of clearing deleted sessions.
 const generationRemovalLockWait = 15 * time.Second
+
+// packingTurn is how long one step of packing keeps clearing away. A pack of a
+// large store can take much longer. It may then be lost to a cleared session and
+// be built again, but what was deleted does not take up space for all that time.
+var packingTurn = 5 * time.Minute
+
+// keepClearingAway makes the mount wait with clearing deleted sessions until the
+// returned function is called, or until packingTurn is over. Without the lock, as
+// when a full disk has no room for it, packing goes on: it notices a session that
+// is gone, and stops.
+func keepClearingAway(store string) func() {
+	lock, err := storage.AcquireOperationLockWithin(store, generationRemovalLock, generationRemovalLockWait)
+	if err != nil {
+		return func() {}
+	}
+	turn := time.AfterFunc(packingTurn, func() { _ = lock.Close() })
+	return func() {
+		turn.Stop()
+		_ = lock.Close()
+	}
+}
 
 func collectOldGenerations(ctx context.Context, store string) (storage.StorageGCResult, error) {
 	lock, err := storage.AcquireOperationLockWithin(store, generationRemovalLock, generationRemovalLockWait)

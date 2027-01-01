@@ -82,7 +82,7 @@ A name that cannot be proven stays unresolved: it is not mounted, not treated as
 5. **Pack.** The round's new pieces go into a pack, and the pack is read back.
 6. **Remove the original**, once the whole file has been rebuilt from the packs alone: [retirement](retirement.md). There is no fixed waiting period, because time proves nothing.
 
-Folding and packing run in child processes at low CPU and disk priority (`taskpolicy -c utility`, or `ionice -c3` and `nice 19`) with two threads. The daemon keeps its normal priority because it also serves files. Turning folding off, or running low on space, stops the child, which removes what it wrote.
+Folding and packing run in child processes at low CPU and disk priority (`taskpolicy -c utility`, or `ionice -c3` and `nice 19`) with two threads. The daemon keeps its normal priority because it also serves files. Turning folding off, or running low on space, stops the child, which removes what it wrote. Packing needs every folded file from beginning to end, so deleted files are cleared away before or after it. If it takes longer than five minutes, or the disk is nearly full, clearing goes first and packing starts again later.
 
 A round reads back only what no earlier step has. `service/cache/pack-proof.json` names the files that already matched, and deleting it is always safe. `fs doctor` ignores it and reads everything.
 
