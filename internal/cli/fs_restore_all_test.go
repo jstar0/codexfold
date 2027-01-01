@@ -17,6 +17,7 @@ import (
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
 
@@ -397,5 +398,45 @@ func TestPlainReason(t *testing.T) {
 		if got := plainReason(reason); got != want {
 			t.Errorf("plainReason(%q) = %q, want %q", reason, got, want)
 		}
+	}
+}
+
+// Background cleanup holds the writer of every session for as long as it runs.
+// It must make way when a file is written back, or turning CodexFold off fails.
+func TestWritingAFileBackMakesCleanupGiveWay(t *testing.T) {
+	home, store, native := fsFixture(t, true)
+	original, err := hashPath(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed, resolver, err := openManagedSession(t.Context(), store, vfs.SessionState{SessionID: "session", ManifestPath: fold.ManifestPath(store, "session"), NativeSnapshot: original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(managed.Close(), resolver.Close()); err != nil {
+		t.Fatal(err)
+	}
+	cleanup, err := storage.AcquireManagedSessionDeletionGuard(t.Context(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		<-cleanup.Context().Done()
+		ended <- cleanup.Close()
+	}()
+	target := filepath.Join(home, "back.jsonl")
+	command := NewRootCommand()
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	command.SetArgs([]string{"fs", "rollback", "session", "--codex-home", home, "--store", store, "--to", target, "--apply"})
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if back, err := hashPath(target); err != nil || back.SHA256 != original.SHA256 {
+		t.Fatalf("written back: %+v %v", back, err)
 	}
 }
