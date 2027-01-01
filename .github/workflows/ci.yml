@@ -5,15 +5,16 @@ permissions:
   contents: read
 jobs:
   clear:
-    name: ${{ matrix.os }} ${{ matrix.mode }} ${{ matrix.round }}
+    name: ${{ matrix.os }} ${{ matrix.mode }} ${{ matrix.build }} ${{ matrix.round }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [delete, replace, fast]
-        round: [3]
+        mode: [fast, pressure]
+        build: [before, after]
+        round: [1, 2]
     defaults: { run: { shell: bash } }
     env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
     steps:
@@ -21,7 +22,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 6ed0de4863cd76f0e6116295e9ebf702934ed8ca
+          ref: ${{ matrix.build == 'before' && '6ed0de4863cd76f0e6116295e9ebf702934ed8ca' || 'c1746f369d5b55315b3fb468aae64fec94d24a6f' }}
           path: candidate
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
@@ -56,5 +57,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: profile-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.round }}
+          name: profile-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.build }}-${{ matrix.round }}
           path: bench-out/service.pprof
