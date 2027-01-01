@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/service"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 )
@@ -209,6 +211,7 @@ func TestServiceHurriesOnlyWhileFilesAreWrittenBack(t *testing.T) {
 // not end the restore while others still come back, and one that never comes
 // back must not keep it going forever.
 func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
+	setMountHealth(t, nil)
 	home := t.TempDir()
 	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
 	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
@@ -254,6 +257,7 @@ func TestRestoreAllGoesOnWhileFilesComeBack(t *testing.T) {
 // The service answers all files that wait for it in one round, so a round must
 // not go by for each of them.
 func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
+	setMountHealth(t, nil)
 	home := t.TempDir()
 	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
 	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
@@ -376,6 +380,7 @@ func TestOneFileIsWrittenBackAtATime(t *testing.T) {
 // Many deletions may be waiting, one after another. Turning off goes on as long
 // as they become fewer.
 func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
+	setMountHealth(t, nil)
 	oldRunner, oldPause, oldClock := runEnrollmentCommand, restorePause, deletionClock
 	t.Cleanup(func() { runEnrollmentCommand, restorePause, deletionClock = oldRunner, oldPause, oldClock })
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
@@ -421,6 +426,7 @@ func TestRestoreAllWaitsWhileDeletionsBecomeFewer(t *testing.T) {
 // The service takes a deleted file away in steps. Turning off waits for that
 // instead of asking for another try, but not forever.
 func TestRestoreAllWaitsForADeletionUnderWay(t *testing.T) {
+	setMountHealth(t, nil)
 	oldRunner, oldPatience, oldPause := runEnrollmentCommand, restorePatience, restorePause
 	t.Cleanup(func() { runEnrollmentCommand, restorePatience, restorePause = oldRunner, oldPatience, oldPause })
 	runEnrollmentCommand = func(context.Context, []string) error { return nil }
@@ -495,5 +501,147 @@ func TestWritingAFileBackMakesCleanupGiveWay(t *testing.T) {
 	}
 	if back, err := hashPath(target); err != nil || back.SHA256 != original.SHA256 {
 		t.Fatalf("written back: %+v %v", back, err)
+	}
+}
+
+// setMountHealth replaces the look at the mount.
+func setMountHealth(t *testing.T, err error) {
+	t.Helper()
+	old := mountHealthProbe
+	t.Cleanup(func() { mountHealthProbe = old })
+	mountHealthProbe = func(string) error { return err }
+}
+
+// runCommandsInProcess runs what would be a child process in this one.
+func runCommandsInProcess(t *testing.T) {
+	t.Helper()
+	old := runEnrollmentCommand
+	t.Cleanup(func() { runEnrollmentCommand = old })
+	runEnrollmentCommand = func(ctx context.Context, args []string) error {
+		root := NewRootCommand()
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs(args)
+		return root.ExecuteContext(ctx)
+	}
+}
+
+// The way out has to work when nothing can be mounted, and when the service
+// does not run at all.
+func TestRestoreAllWritesFilesBackWithoutAMount(t *testing.T) {
+	file := newFoldedFile(t, 1<<20)
+	file.write([]byte("{\"written\":\"after folding\"}\n"), len(file.content))
+	if err := file.filesystem.CloseSessions(); err != nil {
+		t.Fatal(err)
+	}
+	setMountHealth(t, errors.New("nothing is mounted"))
+	runCommandsInProcess(t)
+	native := filepath.Join(file.home, "fold-native")
+
+	// A service that runs, whatever its mount does, answers itself.
+	lock, err := service.AcquireProcessLock(filepath.Join(file.store, "fs", "service.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldPatience := mountPatience
+	t.Cleanup(func() { mountPatience = oldPatience })
+	mountPatience = 200 * time.Millisecond
+	owner := &mountlessService{home: file.home, store: file.store, mount: filepath.Join(file.home, "fold-fs"), nativeRoot: native}
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || owner.ended != nil {
+		t.Fatalf("a second service was started: %t, %v", withoutMount, err)
+	}
+	// It tries to mount, fails, and lets go of its lock before the next try.
+	mountPatience = time.Minute
+	time.AfterFunc(300*time.Millisecond, func() { _ = lock.Close() })
+
+	result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true)
+	if err != nil || !result.Ready || len(result.Restored) != 1 || len(result.Failed) != 0 {
+		t.Fatalf("restore = %+v, %v", result, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(native, filepath.FromSlash(file.route))); err != nil || !bytes.Equal(got, file.content) {
+		t.Fatalf("written back: %d bytes, want %d, %v", len(got), len(file.content), err)
+	}
+	// The next service may start.
+	if lock, err = service.AcquireProcessLock(filepath.Join(file.store, "fs", "service.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Running it again finds nothing to do.
+	if result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true); err != nil || !result.Ready {
+		t.Fatalf("restore again = %+v, %v", result, err)
+	}
+}
+
+// The command was killed after it wrote the file and before it asked the service
+// to give the session up. The next one goes on. A file that somebody else put
+// there stays, and so does the session.
+func TestRestoreAllGoesOnAfterItWasKilled(t *testing.T) {
+	for name, changed := range map[string]bool{"its own copy": false, "another file": true} {
+		t.Run(name, func(t *testing.T) {
+			file := newFoldedFile(t, 1<<16)
+			file.write([]byte("written after folding\n"), len(file.content))
+			native := filepath.Join(file.home, "fold-native")
+			path := filepath.Join(native, filepath.FromSlash(file.route))
+			session, resolver, err := openManagedNamespaceSession(t.Context(), file.store, file.state())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := session.MaterializeCurrent(t.Context(), path, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(resolver.Close(), file.filesystem.CloseSessions()); err != nil {
+				t.Fatal(err)
+			}
+			want := file.content
+			if changed {
+				want = []byte("somebody else's")
+				if err := os.WriteFile(path, want, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writeJSONAtomically(restoreMarkerPath(file.store), map[string]string{}); err != nil {
+				t.Fatal(err)
+			}
+			setMountHealth(t, errors.New("nothing is mounted"))
+			runCommandsInProcess(t)
+			result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true)
+			if (err != nil) != changed || result.Ready == changed {
+				t.Fatalf("restore = %+v, %v", result, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("the file has %d bytes, want %d, %v", len(got), len(want), err)
+			}
+			if states, err := vfs.DiscoverSessionStates(file.store); err != nil || (len(states) == 1) != changed {
+				t.Fatalf("sessions left = %d, %v", len(states), err)
+			}
+		})
+	}
+}
+
+// Without a mount, no service may start as long as files are written back.
+func TestOnlyOneServiceWhileFilesAreWrittenBackWithoutAMount(t *testing.T) {
+	file := newFoldedFile(t, 1<<16)
+	if err := file.filesystem.CloseSessions(); err != nil {
+		t.Fatal(err)
+	}
+	setMountHealth(t, errors.New("nothing is mounted"))
+	owner := &mountlessService{home: file.home, store: file.store, mount: filepath.Join(file.home, "fold-fs"), nativeRoot: filepath.Join(file.home, "fold-native")}
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || owner.ended == nil {
+		t.Fatalf("no service was started: %t, %v", withoutMount, err)
+	}
+	setMountHealth(t, nil) // the mount would come back now
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount {
+		t.Fatalf("the session changed hands: %t, %v", withoutMount, err)
+	}
+	if _, err := service.AcquireProcessLock(filepath.Join(file.store, "fs", "service.lock")); !errors.Is(err, service.ErrProcessLockHeld) {
+		t.Fatalf("a second service could start: %v", err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || withoutMount {
+		t.Fatalf("a healthy mount was not used: %t, %v", withoutMount, err)
 	}
 }

@@ -162,6 +162,24 @@ func TestRemoveFinishesWhatWasCutOff(t *testing.T) {
 		}
 		isRemoved(t, s)
 	})
+	// WinFsp is broken or gone, which is a reason to remove CodexFold.
+	t.Run("nothing can be mounted", func(t *testing.T) {
+		s, calls := newPlayed(t)
+		start, started := startService, 0
+		t.Cleanup(func() { startService = start })
+		startService = func(context.Context, string, string) error {
+			started++
+			return errors.New("WinFsp is not there")
+		}
+		mounted = func(string) bool { return false }
+		if err := s.takeAway(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{callAsk, callRecover, callRestore, callDeactivate, callAsk}; started != 1 || !slices.Equal(calls(), want) {
+			t.Fatalf("started %d times, calls = %q", started, calls())
+		}
+		isRemoved(t, s)
+	})
 	// Turning off moved the first folder, then the computer went off.
 	t.Run("turning off", func(t *testing.T) {
 		s, calls := newPlayed(t)

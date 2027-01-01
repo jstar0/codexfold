@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -22,6 +24,7 @@ import (
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
+	"github.com/jstar0/codexfold/internal/service"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/spf13/cobra"
@@ -160,6 +163,13 @@ func newFSRestoreAllCommand() *cobra.Command {
 
 func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, apply bool) (FSRestoreAllResult, error) {
 	result := FSRestoreAllResult{DryRun: !apply}
+	owner := &mountlessService{home: home, store: store, mount: mount, nativeRoot: nativeRoot}
+	defer func() { _ = owner.Close() }()
+	if apply {
+		if _, err := owner.takeOver(ctx); err != nil {
+			return result, err
+		}
+	}
 	snapshot, err := mountfs.ManagedNamespaceSnapshotFromStore(store)
 	if err != nil {
 		return result, err
@@ -243,11 +253,18 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				}
 			}
 			tries++
+			withoutMount, err := owner.takeOver(ctx)
+			if err != nil {
+				return result, err
+			}
 			// Measured once for all of them: folding is paused, so the store does
 			// not grow. Without it every rollback measures the store itself.
 			var known []string
+			if withoutMount {
+				known = append(known, "--without-mount")
+			}
 			if inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true}); err == nil {
-				known = []string{"--store-bytes", strconv.FormatInt(inventory.TotalPhysicalBytes, 10)}
+				known = append(known, "--store-bytes", strconv.FormatInt(inventory.TotalPhysicalBytes, 10))
 			}
 			next := make(chan string)
 			var mu sync.Mutex
@@ -372,6 +389,85 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 		return result, fmt.Errorf("not ready to deactivate: %d managed state(s), %d named file(s), %d deletion(s) and %d native step(s) left; keep `fs serve` running and retry", result.ManagedLeft, namedLeft, result.Hidden, nativeWork)
 	}
 	return result, nil
+}
+
+// mountlessService does the part of the service in writing files back when its
+// mount does not come up. It holds the lock of the service, so the two never own
+// a session at the same time, and both end with the process that holds it.
+type mountlessService struct {
+	home, store, mount, nativeRoot string
+
+	cancel context.CancelFunc
+	ended  chan error
+}
+
+// mountPatience is how long a service that holds its lock may take to mount.
+var mountPatience = 30 * time.Second
+
+// takeOver reports whether files have to be written back without the mount. It
+// starts the missing service unless another one runs, which then answers itself.
+func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
+	for began := time.Now(); ; {
+		if m.ended != nil {
+			select {
+			case err := <-m.ended:
+				m.ended = nil
+				return false, fmt.Errorf("write files back without the mount: %w", cmp.Or(err, ctx.Err(), errors.New("the service ended")))
+			default:
+				return true, nil
+			}
+		}
+		if mountHealthProbe(m.mount) == nil {
+			return false, nil
+		}
+		err := m.start(ctx)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, service.ErrProcessLockHeld) {
+			return false, fmt.Errorf("write files back without the mount: %w", err)
+		}
+		// It is starting, or it tries to mount again and again and lets go of
+		// its lock in between.
+		if time.Since(began) > mountPatience {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (m *mountlessService) start(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	ready, ended := make(chan struct{}), make(chan error, 1)
+	command := newFSServeCommandWith(func() { close(ready) })
+	command.SetArgs([]string{"--apply", "--canonical-namespace", "--codex-home", m.home, "--store", m.store, "--mount", m.mount, "--native-root", m.nativeRoot})
+	command.SetOut(io.Discard)
+	command.SetErr(os.Stderr)
+	command.SilenceUsage, command.SilenceErrors = true, true
+	go func() { ended <- command.ExecuteContext(ctx) }()
+	select {
+	case err := <-ended:
+		cancel()
+		return err
+	case <-ready:
+		m.cancel, m.ended = cancel, ended
+		return nil
+	}
+}
+
+// Close ends the service and lets go of its lock.
+func (m *mountlessService) Close() error {
+	if m.ended == nil {
+		return nil
+	}
+	m.cancel()
+	err := <-m.ended
+	m.ended = nil
+	return err
 }
 
 // plainReason leaves out the command that failed, and says what a full disk means.

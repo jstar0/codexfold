@@ -33,6 +33,14 @@ pre-1.0, so a minor version may contain compatibility changes.
   built or its superfluous pieces are removed, five minutes at most, and not at all
   when the disk is nearly full.
 
+### Fixed
+
+- Turning CodexFold off failed when its file system could not be mounted, for
+  example without access to `/dev/fuse` or after WinFsp was removed, and the
+  session folders went on leading nowhere. `fs restore-all --apply` now writes every
+  file back without the mount, whether or not the service runs, and so does
+  **Uninstall** on Windows.
+
 ## [0.6.0-beta.5] - 2027-01-01
 
 ### Changed
