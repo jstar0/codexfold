@@ -6,12 +6,6 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
-### Changed
-
-- When many folded sessions were deleted or replaced, the service cleared what was
-  left of them without a break and could use a whole processor core. It now rests
-  twice as long as it worked, up to ten seconds, as it does when it folds.
-
 ## [0.6.0-beta.4] - 2026-12-31
 
 ### Added
