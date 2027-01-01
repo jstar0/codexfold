@@ -48,15 +48,25 @@ def healthy():
         return False
 
 
+def partial(path):
+    """What a killed write-back left next to the file it was writing."""
+    if CASE == "killed" and path.name.startswith(".materialize-"):
+        print("left behind:", path.name, path.stat().st_size)
+        return True
+    return False
+
+
 def compare(where=home):
     for path, expected in files.items():
         actual = (where / path).read_bytes()
         assert actual == expected, (path, len(actual), len(expected))
     for directory in {p.parent for p in files}:
-        assert {p.name for p in files if p.parent == directory} == set(os.listdir(where / directory)), directory
+        assert {p.name for p in files if p.parent == directory} == {n for n in os.listdir(where / directory) if not partial(where / directory / n)}, directory
 
 
 def service_pid():
+    if not WINDOWS:
+        return int(subprocess.check_output(["systemctl", "--user", "show", "-P", "MainPID", "com.codexfold.fs.service"], text=True))
     out = subprocess.run([str(binary), "fs", "service", "status", "--json"], capture_output=True, text=True).stdout
     import re
     found = re.search(r'"daemon_pid":\s*(\d+)', out)
@@ -139,11 +149,19 @@ else:
 
 if CASE == "killed":
     # The command is killed again and again, its children stay or go as they like.
-    for n in range(12):
-        process = subprocess.Popen([str(binary), "fs", "restore-all", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for n in range(25):
+        process = subprocess.Popen([str(binary), "fs", "restore-all", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         sleep(rng.uniform(0.2, 6))
         ended = process.poll()
-        process.kill()
+        if n % 2 == 0:
+            process.kill()  # its children go on
+        elif WINDOWS:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+        else:
+            try:
+                os.killpg(process.pid, 9)
+            except ProcessLookupError:
+                pass
         process.wait()
         print(f"kill {n}: ended before={ended} folded left={states()}", flush=True)
         if not states():
@@ -176,7 +194,7 @@ if back:
 fold("fs", "service", "stop", "--apply")
 fold("fs", "namespace", "deactivate", "--apply")
 for name in ("sessions", "archived_sessions"):
-    assert (home / name).is_dir() and not (home / name).is_symlink() and not os.path.isjunction(home / name)
+    assert (home / name).is_dir() and not (home / name).is_symlink() and os.path.realpath(home / name) == str(home / name)
 compare()
 for path in gone:
     assert not (home / path).exists()
