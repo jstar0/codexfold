@@ -6,6 +6,14 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- While many deleted or replaced files were being cleared away, rounds of folding
+  failed again and again, because a session went away while a pack was being built.
+  The log then said `no such file or directory`. Clearing now waits while a pack is
+  built or its superfluous pieces are removed, five minutes at most, and not at all
+  when the disk is nearly full.
+
 ## [0.6.0-beta.5] - 2027-01-01
 
 ### Changed

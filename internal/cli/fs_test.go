@@ -5564,6 +5564,80 @@ func TestClearingDeletionsAndRemovingOldGenerationsTakeTurns(t *testing.T) {
 	}
 }
 
+// Packing needs every session from beginning to end. It may take long, and
+// clearing must not wait for all of it.
+func TestClearingDeletionsWaitsForPackingButNotForever(t *testing.T) {
+	previousTurn, previousAvailable := packingTurn, availableStoreBytes
+	t.Cleanup(func() { packingTurn, availableStoreBytes = previousTurn, previousAvailable })
+	free := int64(1 << 40)
+	availableStoreBytes = func(string) (int64, error) { return free, nil }
+	store := t.TempDir()
+	allowed := func() bool {
+		clearing := &deletionClearing{store: store, share: time.Hour}
+		defer func() {
+			if err := clearing.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		return clearing.allows(0)
+	}
+	done := keepClearingAway(store)
+	if allowed() {
+		t.Fatal("a session was cleared while a pack was being built")
+	}
+	free = 1
+	if !allowed() {
+		t.Fatal("clearing does not make room on a full disk")
+	}
+	if free = 1 << 40; allowed() {
+		t.Fatal("clearing on a full disk let others in for good")
+	}
+	done()
+	if !allowed() {
+		t.Fatal("clearing did not go on after the pack was built")
+	}
+	packingTurn = 50 * time.Millisecond
+	done = keepClearingAway(store)
+	for end := time.Now().Add(5 * time.Second); !allowed(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("clearing never got its turn")
+		}
+	}
+	done()
+}
+
+// The commands themselves keep clearing away, not only the service that runs them.
+func TestPackingWaitsForTheSessionThatIsBeingCleared(t *testing.T) {
+	for _, arguments := range [][]string{{"build"}, {"retire-loose", "--apply"}} {
+		t.Run(arguments[0], func(t *testing.T) {
+			home := t.TempDir()
+			store := filepath.Join(home, "fold-store")
+			lock, err := storage.AcquireOperationLock(store, generationRemovalLock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				root := NewRootCommand()
+				root.SetOut(io.Discard)
+				root.SetErr(io.Discard)
+				root.SetArgs(append(append([]string{"pack"}, arguments...), "--codex-home", home, "--store", store))
+				_ = root.Execute()
+			}()
+			select {
+			case <-done:
+				t.Error("packing did not wait")
+			case <-time.After(200 * time.Millisecond):
+			}
+			if err := lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+		})
+	}
+}
+
 // On a full disk the lock file may not be created, and clearing deleted
 // sessions is what makes room there.
 func TestClearingDeletionsGoesOnWhenTheLockCannotBeMade(t *testing.T) {

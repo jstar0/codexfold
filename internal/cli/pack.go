@@ -34,7 +34,11 @@ func newPackRetireLooseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := pack.RetireLoose(command.Context(), resolveFoldStore(home, storeDir), pack.RetireLooseOptions{Apply: apply, Workers: workers, Paced: paced})
+			store := resolveFoldStore(home, storeDir)
+			if apply {
+				defer keepClearingAway(store)()
+			}
+			result, err := pack.RetireLoose(command.Context(), store, pack.RetireLooseOptions{Apply: apply, Workers: workers, Paced: paced})
 			if err != nil {
 				return err
 			}
@@ -69,7 +73,9 @@ func newPackBuildCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			result, err := pack.Build(command.Context(), resolveFoldStore(home, storeDir), options)
+			store := resolveFoldStore(home, storeDir)
+			defer keepClearingAway(store)()
+			result, err := pack.Build(command.Context(), store, options)
 			if err != nil {
 				return err
 			}
