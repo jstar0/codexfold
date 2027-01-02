@@ -113,7 +113,7 @@ func TestReviewARenameOnAFullDisk(t *testing.T) {
 	open, _ := m.create(sessions, "log", createNew, 0)
 	m.write(open, 0, []byte("the open file"), 2)
 	free := fill(t, folder)
-	for n := range 100 { // what was left of the last block
+	for n := range 300 { // what was left of the last block
 		m.create(sessions, fmt.Sprintf("other-%d", n), createNew, 0)
 	}
 	if status := m.rename(sessions, "log", sessions, "log.old"); status != 0 {
@@ -301,6 +301,25 @@ func TestReviewARequestOfTheLastConnection(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if data, _ := os.ReadFile(filepath.Join(m.native, "sessions", "f")); string(data) != "two" {
 		t.Errorf("the file has %q", data)
+	}
+	m.stop()
+}
+
+// 8. Killed after the rename and before the table says so. macOS asks again.
+func TestReviewKilledAfterARename(t *testing.T) {
+	m := start(t)
+	sessions := m.sessions()
+	open, _ := m.create(sessions, "a", createNew, 0)
+	m.write(open, 0, []byte("content"), 2)
+	m.stop()
+	if err := os.Rename(filepath.Join(m.native, "sessions", "a"), filepath.Join(m.native, "sessions", "b")); err != nil {
+		t.Fatal(err)
+	}
+	m.run(t)
+	sessions = m.sessions()
+	t.Logf("once more: %d", m.rename(sessions, "a", sessions, "b"))
+	if _, status := m.read(open, 0, 10); status != 0 {
+		t.Errorf("the open file does not work any more: %d", status)
 	}
 	m.stop()
 }
