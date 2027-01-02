@@ -14,8 +14,10 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm]
         cases:
-          - slow_disk
-          - slow_disk --limit=180
+          - again_and_again
+          - open_file
+          - large_writes
+          - open_file --limit=180
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1

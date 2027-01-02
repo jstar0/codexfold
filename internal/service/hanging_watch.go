@@ -75,6 +75,7 @@ func (w *HangingWatch) Run(ctx context.Context) {
 	if w.Limit <= 0 {
 		w.Limit = defaultSilenceLimit
 	}
+	defer w.forgetQuestion()
 	for {
 		pause := w.look(ctx)
 		select {
