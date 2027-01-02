@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -31,12 +33,19 @@ const identity = "the identity of this mount"
 type client struct {
 	t          testing.TB
 	connection net.Conn
-	id         uint32
+	id         uint32 // of the last request
+	repeat     bool   // sends the next one with the same number
 }
+
+// lastID counts for the whole system, as in macOS.
+var lastID atomic.Uint32
 
 func (c *client) call(program, procedure uint32, arguments func(*encoder)) *decoder {
 	c.t.Helper()
-	c.id++
+	if !c.repeat {
+		c.id = lastID.Add(1)
+	}
+	c.repeat = false
 	request := &encoder{data: make([]byte, 4)}
 	for _, value := range []uint32{c.id, 0, 2, program, version3, procedure, 1, 0, 0, 0} {
 		request.uint32(value)
@@ -617,28 +626,205 @@ func TestAFileIsPutInAPlaceThatHasToBeFree(t *testing.T) {
 // worked if the second one is told the plain truth.
 func TestTheSecondOfTwoProgramsDoesNotHearThatItWorked(t *testing.T) {
 	m := start(t)
-	again := func() (folder, move uint32) {
-		sessions := m.sessions()
-		_, folder = m.mkdir(sessions, "lock")
-		return folder, m.rename(sessions, "gone", sessions, "mine")
-	}
 	sessions := m.sessions()
 	if _, status := m.mkdir(sessions, "lock"); status != 0 {
 		t.Fatal(status)
 	}
-	// Right after macOS connected, it may be its own request once more.
-	if folder, move := again(); folder != 17 || move != 2 {
-		t.Errorf("asked again: %d, %d", folder, move)
+	for _, when := range []string{"at once", "right after a restart"} {
+		if _, status := m.mkdir(sessions, "lock"); status != 13 {
+			t.Errorf("%s: a folder that another program made: %d", when, status)
+		}
+		if status := m.rename(sessions, "gone", sessions, "mine"); status != 13 {
+			t.Errorf("%s: a file that another program took: %d", when, status)
+		}
+		m.stop()
+		m.run(t)
 	}
-	before := repeatsEnd
-	defer func() { repeatsEnd = before }()
+}
+
+// macOS sends a request again if the service ended before it got the reply. It gets
+// the same reply, and nothing is done twice.
+func TestARequestThatComesAgainIsNotDoneTwice(t *testing.T) {
+	m := start(t)
+	sessions := m.sessions()
+	restart := func() {
+		id := m.id
+		m.stop()
+		m.run(t)
+		m.id, m.repeat = id, true
+	}
+	folder, status := m.mkdir(sessions, "lock")
+	if status != 0 {
+		t.Fatal(status)
+	}
+	restart()
+	if again, status := m.mkdir(sessions, "lock"); status != 0 || !bytes.Equal(folder, again) {
+		t.Errorf("a folder: %d", status)
+	}
+	if _, status := m.mkdir(sessions, "lock"); status != 13 {
+		t.Fatal(status)
+	}
+	restart()
+	if _, status := m.mkdir(sessions, "lock"); status != 13 {
+		t.Errorf("a folder of another program: %d", status)
+	}
+	file, status := m.create(sessions, "new", createMarked, 7)
+	if status != 0 {
+		t.Fatal(status)
+	}
+	restart()
+	if again, status := m.create(sessions, "new", createMarked, 7); status != 0 || !bytes.Equal(file, again) {
+		t.Errorf("a file: %d", status)
+	}
+	m.write(file, 0, []byte("first"), 0)
+	if status := m.rename(sessions, "new", sessions, "place"); status != 0 {
+		t.Fatal(status)
+	}
+	// Another program makes a file of the old name before the request comes again.
+	if err := os.WriteFile(filepath.Join(m.native, "sessions", "new"), []byte("second"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if status := m.rename(sessions, "new", sessions, "place"); status != 0 {
+		t.Errorf("a rename: %d", status)
+	}
+	if data, err := os.ReadFile(filepath.Join(m.native, "sessions", "place")); string(data) != "first" {
+		t.Errorf("the rename was done twice: %q, %v", data, err)
+	}
+
+	// The service ended in the middle: nobody knows whether it was done.
 	m.stop()
-	repeatsEnd = 0
+	n, err := openNames(m.options.NamesPath, m.options.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := lastID.Add(1)
+	if reply, again := n.begin(id); reply != nil || again {
+		t.Fatal(reply, again)
+	}
+	n.close()
 	m.run(t)
-	if folder, move := again(); folder != 13 || move != 13 {
-		t.Errorf("another program was faster: %d, %d", folder, move)
+	m.id, m.repeat = id, true
+	if _, status := m.mkdir(sessions, "lock"); status != 17 {
+		t.Errorf("macOS has to take it for its own: %d", status)
 	}
+}
+
+func TestTheTableStaysShort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "names")
+	n, err := openNames(path, func(message string) { t.Error(message) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := n.handle(n.id("/a0"))
+	for i := range 4000 {
+		settled := n.uncertain(fmt.Sprintf("/a%d", i))
+		n.renamed(fmt.Sprintf("/a%d", i), fmt.Sprintf("/a%d", i+1))
+		settled()
+		n.begin(uint32(i))
+		n.end(uint32(i), []byte("0123456789"))
+	}
+	n.close()
+	data, err := os.ReadFile(path)
+	if lines := bytes.Count(data, []byte("\n")); err != nil || lines > 3000 {
+		t.Errorf("%d lines, %v", lines, err)
+	}
+	if n, err = openNames(path, func(message string) { t.Error(message) }); err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	if _, name, _ := n.find(a); name != "/a4000" {
+		t.Errorf("the file is at %q", name)
+	}
+	if reply, _ := n.begin(3999); string(reply) != "0123456789" {
+		t.Errorf("the reply is %q", reply)
+	}
+	if reply, again := n.begin(1); reply != nil || again {
+		t.Errorf("an old request: %q, %t", reply, again)
+	}
+}
+
+// A reader that opened the old file while a writer put another one in its place must
+// not stay.
+func TestAReaderDoesNotKeepTheFileBeforeAWriter(t *testing.T) {
+	m := start(t)
+	sessions := m.sessions()
+	file, _ := m.create(sessions, "a", createNew, 0)
+	m.write(file, 0, []byte("old"), 0)
 	m.stop()
+	slow := &slowReader{opened: make(chan struct{}), goOn: make(chan struct{})}
+	m.around = func(files Files) Files { slow.Files = files; return slow }
+	m.run(t)
+	sessions = m.sessions()
+	place := filepath.Join(m.native, "sessions", "a")
+	slow.replace = func() {
+		if err := errors.Join(os.WriteFile(place+".new", []byte("old"), 0o600), os.Rename(place+".new", place)); err != nil {
+			t.Error(err)
+		}
+	}
+	slow.armed.Store(true)
+	reader := &client{t: t, connection: dial(t, m.options.SocketPath)}
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		reader.read(file, 0, 10)
+	}()
+	<-slow.opened
+	if _, status := m.write(file, 0, []byte("new"), 2); status != 0 {
+		t.Fatal(status)
+	}
+	close(slow.goOn)
+	<-read
+	if data, status := m.read(file, 0, 10); status != 0 || string(data) != "new" {
+		t.Errorf("after a confirmed write: %d, %q", status, data)
+	}
+}
+
+// slowReader lets a writer replace the file after a reader opened it, and before the
+// reader goes on.
+type slowReader struct {
+	Files
+	armed        atomic.Bool
+	opened, goOn chan struct{}
+	replace      func()
+}
+
+func (s *slowReader) Open(name string, flags int) (uint64, syscall.Errno) {
+	if flags&(os.O_WRONLY|os.O_RDWR) != 0 {
+		if s.replace != nil {
+			s.replace()
+		}
+		return s.Files.Open(name, flags)
+	}
+	handle, errno := s.Files.Open(name, flags)
+	if s.armed.Swap(false) {
+		close(s.opened)
+		<-s.goOn
+	}
+	return handle, errno
+}
+
+// Renaming between two names of one file does nothing, and both stay.
+func TestTwoNamesOfOneFileStay(t *testing.T) {
+	m := start(t)
+	sessions := m.sessions()
+	file, _ := m.create(sessions, "a", createNew, 0)
+	m.write(file, 0, []byte("content"), 0)
+	if err := os.Link(filepath.Join(m.native, "sessions", "a"), filepath.Join(m.native, "sessions", "b")); err != nil {
+		t.Fatal(err)
+	}
+	other, _, status := m.lookup(sessions, "b")
+	if status != 0 {
+		t.Fatal(status)
+	}
+	if status := m.rename(sessions, "a", sessions, "b"); status != 0 {
+		t.Fatal(status)
+	}
+	for name, handle := range map[string][]byte{"a": file, "b": other} {
+		if data, status := m.read(handle, 0, 100); status != 0 || string(data) != "content" {
+			t.Errorf("%s: %d, %q", name, status, data)
+		}
+	}
 }
 
 // busy refuses to delete for a while, or to open for writing.

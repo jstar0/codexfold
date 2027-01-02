@@ -34,6 +34,8 @@ type openFiles struct {
 	files Files
 	mu    sync.Mutex
 	open  map[openKey]*openFile
+	// written counts how often a file was opened for writing.
+	written uint64
 }
 
 // use calls with for file id, which is at path, with an open handle.
@@ -68,13 +70,16 @@ func (o *openFiles) acquire(key openKey, path string) (*openFile, syscall.Errno)
 		if key.write {
 			flags = os.O_WRONLY
 		}
+		written := o.written
 		o.mu.Unlock()
 		handle, errno := o.files.Open(path, flags)
 		o.mu.Lock()
 		if errno != 0 {
 			return nil, errno
 		}
-		if o.open[key] != nil { // another request was faster
+		// Another request was faster, or somebody began to write in the meantime and
+		// put another file in its place.
+		if o.open[key] != nil || !key.write && o.written != written {
 			o.mu.Unlock()
 			o.files.Release(handle)
 			o.mu.Lock()
@@ -83,6 +88,7 @@ func (o *openFiles) acquire(key openKey, path string) (*openFile, syscall.Errno)
 		file := &openFile{key: key, handle: handle, users: 1, closed: make(chan struct{})}
 		o.open[key] = file
 		if key.write {
+			o.written++
 			// Opening for writing may put another file in its place.
 			if reader := o.open[openKey{key.id, false}]; reader != nil {
 				o.dropLocked(reader)
