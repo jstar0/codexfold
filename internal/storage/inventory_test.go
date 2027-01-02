@@ -426,3 +426,119 @@ func writeBytesFile(t *testing.T, path string, data []byte) string {
 	}
 	return path
 }
+
+// atLook does something when the scan asks for the nth time whether to go on,
+// which it does before each file.
+type atLook struct {
+	context.Context
+	looks *int
+	n     int
+	then  func()
+}
+
+func (c atLook) Err() error {
+	if *c.looks++; *c.looks == c.n {
+		c.then()
+	}
+	return c.Context.Err()
+}
+
+// Clearing away a deleted session moves its folder while the store is read.
+func TestScanWhileADeletedSessionIsCleared(t *testing.T) {
+	for _, moment := range []string{"before its manifest is read", "before its state is read", "before its manifest is checked", "before its file is measured"} {
+		for _, change := range []string{"deleted", "deleted, and its manifest stays", "no record", "record of another session", "record of another kind", "its folder is there"} {
+			t.Run(moment+"/"+change, func(t *testing.T) {
+				store := t.TempDir()
+				const id, other = "file-b", "file-c"
+				var active string
+				var manifest string
+				for _, name := range []string{other, id} {
+					manifest = writeJSONFile(t, filepath.Join(store, "manifests", name+".json"), manifestFixture(name, "", 64))
+					active = filepath.Join(store, "fs", "sessions", name)
+					delta := writeSizedFile(t, filepath.Join(active, "delta.jsonl"), 13)
+					backing := writeSizedFile(t, filepath.Join(active, "backing-00000000000000000002.jsonl"), 44)
+					writeJSONFile(t, filepath.Join(active, "state.json"), stateFixture(t, name, manifest, 64, delta, backing, ""))
+				}
+				clear := func() {
+					record := map[string]any{"kind": "codexfold-managed-session-deletion", "session_id": id, "manifest_path": manifest}
+					switch change {
+					case "record of another session":
+						record["session_id"] = other
+					case "record of another kind":
+						record["kind"] = "something"
+					}
+					if change != "no record" {
+						writeJSONFile(t, filepath.Join(store, "fs", "deletions", id+".json"), record)
+					}
+					if change == "its folder is there" {
+						for _, name := range []string{"state.json", "backing-00000000000000000002.jsonl"} {
+							if err := os.Remove(filepath.Join(active, name)); err != nil {
+								t.Fatal(err)
+							}
+						}
+						return
+					}
+					gone := filepath.Join(store, "fs", "deleted", id, "token")
+					if err := os.MkdirAll(gone, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(active, filepath.Join(gone, "session")); err != nil {
+						t.Fatal(err)
+					}
+					if change == "deleted" {
+						if err := os.Rename(manifest, filepath.Join(gone, "manifest.json")); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				options := Options{StoreDir: store}
+				s, ok, err := prepareScanner(t.Context(), options)
+				if err != nil || !ok {
+					t.Fatalf("prepare scanner: %v, %v", ok, err)
+				}
+				switch moment {
+				case "before its manifest is read": // the first time is for the folder
+					if change == "deleted, and its manifest stays" || change == "its folder is there" {
+						t.Skip("then nothing is missing")
+					}
+					s.ctx = atLook{t.Context(), new(int), 2, func() {
+						clear()
+						if change != "deleted" {
+							_ = os.Remove(manifest)
+						}
+					}}
+					s.primaryManifests = map[string]manifestRecord{}
+					err = s.loadManifests()
+				case "before its state is read":
+					s.ctx = atLook{t.Context(), new(int), 1, clear}
+					s.managedStates, s.backings = map[string]stateRecord{}, map[string]struct{}{}
+					err = s.loadStatesAndJournals()
+				default:
+					clear()
+				}
+				if err == nil && moment == "before its manifest is checked" {
+					err = s.validateManagedReferences()
+				}
+				if err == nil {
+					err = s.calculateLogicalBytes()
+				}
+				if change != "deleted" && change != "deleted, and its manifest stays" {
+					if !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("a missing file was not reported: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := errors.Join(s.walkStore(), s.addExternalReferences()); err != nil {
+					t.Fatal(err)
+				}
+				fresh, err := Scan(t.Context(), options)
+				if err != nil || !reflect.DeepEqual(s.result, fresh) {
+					t.Fatalf("%+v, fresh %+v, err %v", s.result, fresh, err)
+				}
+			})
+		}
+	}
+}
