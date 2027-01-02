@@ -99,6 +99,25 @@ def numbers():
     return told.get("logical_bytes", 0), told.get("physical_bytes", 0)
 
 
+def folded():
+    return json.loads((CODEX / "fold-store/enrollment/status.json").read_text())["managed_count"]
+
+
+def an_hour_later(sessions):
+    """Stands in for the hour in which CodexFold watches that a session does not change."""
+    seen, policy = (CODEX / "fold-store/enrollment" / name for name in ("observations.json", "policy.json"))
+    watched = lambda: json.loads(seen.read_text())["observations"] if seen.exists() else {}
+    wait_for("CodexFold has looked at the sessions", lambda: len(watched()) >= sessions, 420)
+    sleep(5)
+    notes = {name: note | {"stable_since_unix_nano": note["stable_since_unix_nano"] - 3600 * 10**9} for name, note in watched().items()}
+    settings = json.loads(policy.read_text()) if policy.exists() else {
+        "version": 1, "enabled": True, "stable_for": "1h0m0s", "archived_only": False, "batch_size": 0}
+    for path, content in ((seen, {"version": 1, "observations": notes}), (policy, settings | {"interval": "30s"})):
+        changed = path.with_suffix(".new")
+        changed.write_text(json.dumps(content))
+        changed.replace(path)
+
+
 def main():
     files = made_up_sessions()
     assert not PROGRAM.exists() and not is_set_up()
@@ -126,11 +145,18 @@ def main():
     name = "sessions/2027/01/01/new.jsonl"
     files[name] = b"made-up and new\n" * 200
     (CODEX / name).write_bytes(files[name])
-    wait_for("the old sessions are folded", lambda: numbers()[0] > 0, 420)
+    wait_for("the sessions are counted", lambda: numbers()[0] > 0, 60)
+    sleep(4)
+    assert "No folded sessions yet" in press("nothing of that name"), "the window does not say that nothing is folded yet"
+    picture("4-nothing-yet")
+    an_hour_later(len(files) - 1)
+    wait_for("the old sessions are folded", lambda: folded() == len(files) - 1, 600)
     compare(files)
-    wait_for("that saves space", lambda: numbers()[1] < numbers()[0], 900)
+    wait_for("that saves space", lambda: numbers()[1] < numbers()[0], 120)
     print("   before and after, in bytes:", *numbers(), flush=True)
-    picture("4-folded")
+    sleep(4)
+    assert "Space saved" in press("nothing of that name"), "the window does not say what was saved"
+    picture("5-folded")
     compare(files)
 
     step("update the App where it is")

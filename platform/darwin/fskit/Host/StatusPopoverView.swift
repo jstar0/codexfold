@@ -18,7 +18,7 @@ struct StatusPopoverView: View {
             if store.isRuntimeUnconnected {
                 Text(L10n.text(.unconnectedTitle)).font(.system(size: 13, weight: .medium)).padding(16).help(L10n.text(.unconnectedDetail))
             } else {
-                if let m = store.storageMetrics { if m.logicalBytes > 0 { storage(m) } else { nothing } } else { quiet(L10n.text(.noComponents)).padding(16) }
+                if let m = store.storageMetrics { if m.nothingFolded { nothing } else { storage(m) } } else { quiet(L10n.text(.noComponents)).padding(16) }
                 Divider().padding(.horizontal, 16).padding(.bottom, 5)
                 if store.overallHealth == .recovering || store.overallHealth == .failed { trouble } else if store.spare != nil { spare }
                 if store.overallHealth == .unknown, store.storageMetrics != nil { row(L10n.text(.components)) { quiet(L10n.text(.statusUnknown)) }.help(store.summary) }
@@ -49,7 +49,7 @@ struct StatusPopoverView: View {
         }.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 13).accessibilityElement(children: .combine)
     }
 
-    /// Zero of zero says nothing. When it will be more does.
+    /// A zero says nothing. When it will be more does.
     private var nothing: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L10n.text(.nothingFolded)).font(.system(size: 13, weight: .medium))

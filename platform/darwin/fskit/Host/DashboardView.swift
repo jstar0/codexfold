@@ -18,7 +18,7 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if page == .overview, let m = store.storageMetrics, m.logicalBytes > 0 { FoldHero(metrics: m).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 2) }
+            if page == .overview, let m = store.storageMetrics, !m.nothingFolded { FoldHero(metrics: m).padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 2) }
             // One range for the whole page, so it sits above everything it changes.
             if page == .records {
                 Picker("", selection: $range) { ForEach(HistoryRange.allCases) { Text($0.title).tag($0) } }
@@ -51,7 +51,7 @@ struct DashboardView: View {
 
     @ViewBuilder private var overview: some View {
         if store.overallHealth == .recovering || store.overallHealth == .failed { Section { trouble } } else if store.spare != nil { Section { spare } }
-        if store.storageMetrics?.logicalBytes == 0 {
+        if store.storageMetrics?.nothingFolded == true {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text(.nothingFolded)).fontWeight(.medium)

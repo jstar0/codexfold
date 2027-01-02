@@ -139,6 +139,9 @@ struct StorageMetrics: Equatable {
 
     var savedBytes: Int64 { max(0, logicalBytes - physicalBytes) }
 
+    /// Also true when there are many sessions, all of them still as they were. The sizes count those as well.
+    var nothingFolded: Bool { savedBytes == 0 && (managedSessions ?? 0) == 0 }
+
     var savingsFraction: Double {
         guard logicalBytes > 0 else { return 0 }
         return min(1, Double(savedBytes) / Double(logicalBytes))
@@ -2420,7 +2423,7 @@ final class StatusStore: ObservableObject {
     }
 
     var menuBarTitle: String {
-        guard let storageMetrics, storageMetrics.logicalBytes > 0 else { return "" }
+        guard let storageMetrics, !storageMetrics.nothingFolded else { return "" }
         return "↓\(Int((storageMetrics.savingsFraction * 100).rounded()))%"
     }
 

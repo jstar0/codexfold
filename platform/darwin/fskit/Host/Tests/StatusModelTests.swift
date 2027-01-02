@@ -1310,6 +1310,17 @@ final class StatusHistoryTests: XCTestCase {
         XCTAssertNotNil(store.currentIncident, "a lasting failure was never reported")
     }
 
+    /// After setting up nothing is folded for a while, whether there are sessions or not, and zero says nothing.
+    func testNothingIsSaidToBeSavedBeforeAnythingIsFolded() {
+        func nothingFolded(_ before: Int64, _ now: Int64, _ sessions: Int?) -> Bool {
+            StorageMetrics(managedSessions: sessions, logicalBytes: before, physicalBytes: now).nothingFolded
+        }
+        XCTAssertTrue(nothingFolded(0, 274_432, nil))
+        XCTAssertTrue(nothingFolded(11_445_351, 11_812_864, 0), "sessions that are still as they were")
+        XCTAssertFalse(nothingFolded(11_445_351, 11_812_864, 1))
+        XCTAssertFalse(nothingFolded(400, 100, 0), "files that Codex compressed were folded")
+    }
+
     func testStatusStoreReadsPublishedStorageAndPersistsAHistoryPoint() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("codexfold-storage-history-\(UUID().uuidString)", isDirectory: true)
