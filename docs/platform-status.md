@@ -75,6 +75,15 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
+**A disk that is really full, on January 2, 2027**, after v0.6.0-beta.5: [on GitHub's machines](https://github.com/jstar0/codexfold/actions/runs/53297816238) with Ubuntu 22.04 and 26.04, twice each, on a volume of its own with 200 generated files. Another program took every byte that became free, while four programs went on appending, overwriting, replacing, truncating and deleting. Times in which CodexFold waits before it folds were shortened.
+
+| | Result |
+|---|---|
+| Three minutes without any room | What did not fit was refused. Everything that programs were told is written was there, and every file could be read |
+| Killing the service 13 or 14 times and stopping it once, still without room | Back after 0.2 to 2.3 seconds. Every file opens at once and is complete. [Before](https://github.com/jstar0/codexfold/actions/runs/53294011569), no folded file could be opened after the 7th kill |
+| Room again | Everything is folded after 10 to 12 seconds, by itself |
+| One more minute of changes with kills, then checking the store and turning off | Files unchanged |
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
 **Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
@@ -169,6 +178,7 @@ Not tested: a question or message that macOS itself may show about a network vol
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
 | Deleting folded files on a completely full disk, with four programs that go on writing, for three minutes, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53290076579), the first deletion seemed to work and the file stayed. [Now](https://github.com/jstar0/codexfold/actions/runs/53291966070), 980 deletions were refused for want of space, and the 165 files that programs were told are deleted were gone |
+| Killing the service 11 or 12 times and stopping it once on that disk, twice on Windows Server 2025, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53291966070), the service did not start any more. [Now](https://github.com/jstar0/codexfold/actions/runs/53297816238) every file opens and is complete, and once there is room everything is folded after 33 to 40 seconds. In both runs Windows once refused the mount until 1 MB was free, see the known limits |
 | Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
 | Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
 | Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |
@@ -216,6 +226,7 @@ On Windows Server, a [test with a missing object](https://github.com/jstar0/code
 **Known limits**
 
 - In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. From v0.6.0-beta.4 the service can open it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
+- Windows keeps a list of the mounts on each disk and only takes one out when the service ends in an orderly way. If the service was killed several times and the disk is completely full, the list cannot grow, and Windows refuses the next mount. The sessions then cannot be opened until there is a little room; CodexFold mounts by itself again at that moment. Nothing is lost.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
 - Up to v0.6.0-beta.4, the folder with the sessions can freeze when another program deletes many files in it at the same moment. With up to four processors, four files are enough. It stays silent until the service is ended. For [the same reason](https://github.com/jstar0/codexfold/issues/78#issuecomment-8262381728) a service that was ended by force could stay behind and keep the next one from starting. Installed normally, it was gone within a second in the tests. From v0.6.0-beta.5 neither happens any more.
 - From v0.6.0-beta.5, the time of a file or folder that a program holds open may be older than its last change when another program asks for it by path. Sizes and folder listings are right at once, and the time is right after closing.

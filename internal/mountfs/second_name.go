@@ -41,7 +41,7 @@ func (f *Filesystem) Link(oldName, newName string) syscall.Errno {
 		return errnoFor(err)
 	}
 	if takesPlace {
-		return f.importNative(oldPath, newPath, linkNative)
+		return f.importNative(oldPath, newPath, linkNative, true)
 	}
 	if err := linkNative(source, target); err != nil {
 		return errnoFor(err)
