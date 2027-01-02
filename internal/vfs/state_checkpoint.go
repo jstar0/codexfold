@@ -163,14 +163,11 @@ func publishSessionStateAtLocked(path string, temporaryPath string, state Sessio
 			return err
 		}
 	}
-	if err := writeImmutableStateCheckpoint(metadataDirectory, checkpointName, checkpointData); err != nil {
-		return err
-	}
 	catalog := sessionStateCatalog{
 		Version: sessionStateCatalogVersion, SessionID: state.SessionID, Generation: state.Generation,
 		Sequence: checkpoint.Sequence, StateSHA256: stateSHA256, Checkpoint: checkpointName, CheckpointSHA256: checkpointSHA256,
 	}
-	if err := writeStateCatalog(metadataDirectory, catalog); err != nil {
+	if err := publishStateCheckpoint(metadataDirectory, catalog, checkpointData); err != nil {
 		return err
 	}
 	return commitPublishedSessionState(path, temporaryPath, state)
@@ -254,7 +251,11 @@ func refreshSessionStateCheckpointWithActiveIdentityLocked(path string, state Se
 	}
 	checkpointSHA256 := digestStateBytes(checkpointData)
 	checkpointName := stateCheckpointFilename(state.Generation, checkpoint.Sequence, checkpointSHA256)
-	if err := writeImmutableStateCheckpoint(directory, checkpointName, checkpointData); err != nil {
+	if err := publishStateCheckpoint(directory, sessionStateCatalog{
+		Version: sessionStateCatalogVersion, SessionID: state.SessionID,
+		Generation: state.Generation, Sequence: checkpoint.Sequence, StateSHA256: stateSHA256,
+		Checkpoint: checkpointName, CheckpointSHA256: checkpointSHA256,
+	}, checkpointData); err != nil {
 		if !pinned && activeIdentity == nil && checkpointDiskFull(err) {
 			// Do not read through an interrupted publication or unexplained
 			// data. Only the identity of the active file may have changed.
@@ -266,13 +267,6 @@ func refreshSessionStateCheckpointWithActiveIdentityLocked(path string, state Se
 				}
 			}
 		}
-		return err
-	}
-	if err := writeStateCatalog(directory, sessionStateCatalog{
-		Version: sessionStateCatalogVersion, SessionID: state.SessionID,
-		Generation: state.Generation, Sequence: checkpoint.Sequence, StateSHA256: stateSHA256,
-		Checkpoint: checkpointName, CheckpointSHA256: checkpointSHA256,
-	}); err != nil {
 		return err
 	}
 	oldCheckpointPath := filepath.Join(directory, stateGenerationsDirectoryName, chain.catalog.Checkpoint)
@@ -1106,6 +1100,33 @@ func ensureStateCheckpointDirectory(parent string, directory string) error {
 	return nil
 }
 
+// publishStateCheckpoint writes the checkpoint and makes it the current one. If
+// the disk has room for the checkpoint and not for the catalog that names it,
+// the checkpoint is taken back. One checkpoint too many makes the history
+// ambiguous: the file could not be deleted any more, nor opened after a crash,
+// until there is room to set that checkpoint aside.
+func publishStateCheckpoint(metadataDirectory string, catalog sessionStateCatalog, data []byte) error {
+	path := filepath.Join(metadataDirectory, stateGenerationsDirectoryName, catalog.Checkpoint)
+	_, beforeErr := os.Lstat(path)
+	if err := writeImmutableStateCheckpoint(metadataDirectory, catalog.Checkpoint, data); err != nil {
+		return err
+	}
+	err := writeStateCatalog(metadataDirectory, catalog)
+	if err == nil || !errors.Is(beforeErr, os.ErrNotExist) {
+		return err
+	}
+	current, loadErr := loadStateCatalog(metadataDirectory)
+	if loadErr != nil || current.Checkpoint == catalog.Checkpoint {
+		return err
+	}
+	if removeErr := os.Remove(path); removeErr != nil {
+		return errors.Join(err, removeErr)
+	}
+	return errors.Join(err, syncStateDirectory(filepath.Dir(path)))
+}
+
+var writeCatalogData = (*os.File).Write
+
 func writeStateCatalog(metadataDirectory string, catalog sessionStateCatalog) error {
 	data, err := json.MarshalIndent(catalog, "", "  ")
 	if err != nil {
@@ -1122,7 +1143,7 @@ func writeStateCatalog(metadataDirectory string, catalog sessionStateCatalog) er
 		_ = temporary.Close()
 		return err
 	}
-	if _, err := temporary.Write(data); err != nil {
+	if _, err := writeCatalogData(temporary, data); err != nil {
 		_ = temporary.Close()
 		return fmt.Errorf("write session state catalog: %w", err)
 	}

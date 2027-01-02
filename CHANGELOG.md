@@ -101,6 +101,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   hangs.
 - Without a mount, `fs restore-all --apply` waited up to 30 seconds for the service
   in every round. Now it does so once.
+- On a full disk, a folded file could no longer be deleted after a write that did not
+  fit, although deleting others worked. The program was told of an input/output error.
+  After a crash, such a file could not be read either until there was room. Nothing was
+  lost.
 - A session that Codex had compressed (`.zst`) was emptied when its content went
   into the store, also when the file had a second name, such as a hard link in a
   backup. Under that name it then read as zeros. Such files are now left as they
