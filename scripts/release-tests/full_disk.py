@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import random
 import shutil
-import struct
 import sys
 import threading
 from time import monotonic, sleep
@@ -38,9 +37,9 @@ class Hog:
         if WINDOWS:
             self.file.truncate(size)
         elif sys.platform == "darwin":
-            import fcntl  # F_PREALLOCATE, F_ALLOCATEALL from the end of the file
-            fcntl.fcntl(self.file.fileno(), 42, struct.pack("=Iiqqq", 4, 3, 0, size, 0))
-            self.file.truncate(size)
+            # macOS refuses to reserve that much at once.
+            while free() > leave + (4 << 20):
+                self.file.write(b"h" * (4 << 20))
         else:
             os.posix_fallocate(self.file.fileno(), 0, size)
         self.file.seek(0, 2)
