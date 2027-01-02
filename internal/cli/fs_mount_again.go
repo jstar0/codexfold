@@ -27,7 +27,7 @@ type mountKeeper struct {
 	// mount calls ready when the files can be used, and returns when the mount is
 	// gone.
 	mount func(ctx context.Context, ready func()) error
-	// gone is called after each mount, before the next one.
+	// gone is called after each attempt, before the next one.
 	gone func()
 	// recordPath is there from the time a process gave up until a mount has lasted.
 	recordPath string
@@ -55,7 +55,6 @@ func (k *mountKeeper) run(ctx context.Context) error {
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
-		k.gone()
 		if lasted.Load() {
 			failures, said, allowed = 0, "", mountAttemptsAtFirst
 		}
@@ -69,6 +68,7 @@ func (k *mountKeeper) run(ctx context.Context) error {
 			said = text
 			k.event(fmt.Sprintf("there is no mount, and the service tries again until there is one: %v", err))
 		}
+		k.gone()
 		select {
 		case <-ctx.Done():
 			return nil
