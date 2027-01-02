@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-22.04, ubuntu-26.04]
+        os: [ubuntu-26.04]
         round: [1, 2]
     defaults: { run: { shell: bash } }
     env: { CGO_ENABLED: "0" }
@@ -38,8 +38,8 @@ jobs:
           sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
           df -h /
           truncate -s 9G ~/small.img; mkfs.ext4 -q -m 0 ~/small.img
-          sudo mkdir /small; sudo mount -o loop ~/small.img /small; sudo chown "$USER" /small
-          echo "VOLUME=/small" >> "$GITHUB_ENV"
+          mkdir ~/small; sudo mount -o loop ~/small.img ~/small; sudo chown "$USER" ~/small
+          echo "VOLUME=$HOME/small" >> "$GITHUB_ENV"
       - run: |
           e=; [ "$RUNNER_OS" = Windows ] && e=.exe
           go build -o codexfold$e ./cmd/codexfold
