@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/mountfs"
 )
 
 // keeping runs a mountKeeper in a world where waiting takes no time. mounts says for
@@ -108,6 +111,17 @@ func TestANewProcessTriesWhenTheMountStaysAway(t *testing.T) {
 			t.Errorf("a while later: %d attempts", len(later.attempts))
 		}
 	})
+}
+
+func TestAProcessThatMustNotMountAgainEnds(t *testing.T) {
+	attempts := 0
+	keeper := &mountKeeper{mount: func(context.Context, func()) error {
+		attempts++
+		return fmt.Errorf("%w: the mount ended while it was starting", mountfs.ErrNeedsNewProcess)
+	}}
+	if err := keeper.run(t.Context()); !errors.Is(err, mountfs.ErrNeedsNewProcess) || attempts != 1 {
+		t.Errorf("%v after %d attempts", err, attempts)
+	}
 }
 
 func TestTheServiceStopsWhileItWaitsForTheMount(t *testing.T) {

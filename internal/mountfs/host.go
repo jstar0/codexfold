@@ -9,6 +9,9 @@ import (
 
 var ErrPrerequisite = errors.New("this program was built without a mount")
 
+// ErrNeedsNewProcess means that this process must not mount again.
+var ErrNeedsNewProcess = errors.New("only a new process can mount again")
+
 type HostOptions struct {
 	MountPoint        string
 	StorageRoot       string

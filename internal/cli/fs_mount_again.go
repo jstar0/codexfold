@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/jstar0/codexfold/internal/mountfs"
 )
 
 const (
@@ -52,7 +55,7 @@ func (k *mountKeeper) run(ctx context.Context) error {
 		if timer != nil {
 			timer.Stop()
 		}
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || errors.Is(err, mountfs.ErrNeedsNewProcess) {
 			return err
 		}
 		if lasted.Load() {
