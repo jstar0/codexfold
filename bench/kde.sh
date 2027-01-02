@@ -38,9 +38,9 @@ open; shot first-window 10; tray
 key tab tab tab; shot tab 1; key ret; shot after-enter 5; shot setting-up 25; shot set-up 40
 tray
 session 'export | grep XDG; for one in ~/.config/plasmarc ~/.config/kdedefaults/plasmarc /etc/xdg/plasmarc /usr/share/kde-settings/kde-profile/default/xdg/plasmarc; do echo "-- $one"; cat $one; done; ls /usr/share/plasma/desktoptheme; grep -A8 "Colors:Window\]" /usr/share/plasma/desktoptheme/*/colors | grep Normal; ls /usr/share/plasma/look-and-feel' || true
-session 'setsid -f busctl --user monitor --match "interface=org.kde.kconfig.notify" > ~/changes.txt 2>&1 < /dev/null'
-for style in default breeze-light breeze-dark; do session "plasma-apply-desktoptheme $style"; shot "style-$style" 4; done
-for theme in org.kde.breeze.desktop org.kde.breezedark.desktop org.kde.breezetwilight.desktop; do session "plasma-apply-lookandfeel -a $theme"; shot "theme-$theme" 8; done
+session 'systemd-run --user --collect --quiet -p StandardOutput=file:$HOME/changes.txt busctl --user monitor --match "interface='"'"'org.kde.kconfig.notify'"'"'"' || echo "changes are not watched"
+for style in default breeze-light breeze-dark; do session "plasma-apply-desktoptheme $style" || true; shot "style-$style" 4; done
+for theme in org.kde.breeze.desktop org.kde.breezedark.desktop org.kde.breezetwilight.desktop; do session "plasma-apply-lookandfeel -a $theme" || true; shot "theme-$theme" 8; done
 session 'grep -a "Path=\|STRING" ~/changes.txt | head -40; tail -5 ~/.config/plasmarc ~/.config/kdedefaults/plasmarc' || true
 session 'ls ~/.local/bin; ls -l ~/.codex | head; cat ~/.config/autostart/codexfold.desktop; python3 repo/bench/machine.py same "after the window"'
 crashes "after turning it on"

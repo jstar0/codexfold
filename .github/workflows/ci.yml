@@ -16,11 +16,11 @@ jobs:
           - name: Fedora 45
             image: https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
             sum: 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
-            packages: sudo dnf -y install fuse3 nodejs npm python3 diffutils audit policycoreutils-python-utils
+            packages: sudo dnf -y install gcc fuse3 nodejs npm python3 diffutils audit policycoreutils-python-utils
           - name: Arch
             image: https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
             sum: 0862202617c569ddc585f8fb3376d99ff779ba95f5237b1eda6f23d9f8e0d8a5
-            packages: sudo pacman -Syu --noconfirm --needed fuse3 nodejs npm python diffutils
+            packages: sudo pacman -Syu --noconfirm --needed gcc fuse3 nodejs npm python diffutils
     defaults: { run: { shell: bash } }
     env: { CGO_ENABLED: "0" }
     steps:
