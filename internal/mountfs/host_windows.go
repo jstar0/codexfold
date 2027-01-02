@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,7 +169,7 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		return err
 	}
 	if !mounted {
-		return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
+		return mountFailure(filepath.Dir(options.MountPoint))
 	}
 	// Ctrl+Break is how the service is asked to end. Once a mount was up, WinFsp
 	// keeps it from this program and only ends the mount. So that is no error, and
@@ -181,6 +182,22 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 }
 
 const windowsFilesystemName = "CodexFold"
+
+// mountFailure says why there is no mount, which WinFsp does not. For every
+// mount Windows writes a line into a file of its own on the disk with the mount
+// point, and only an orderly end takes the line out again. So after some kills
+// that file has to grow, and on a full disk it cannot.
+func mountFailure(disk string) error {
+	name, err := windows.UTF16PtrFromString(disk)
+	if err != nil {
+		return err
+	}
+	var available, total, free uint64
+	if windows.GetDiskFreeSpaceEx(name, &available, &total, &free) == nil && free < 64<<10 {
+		return fmt.Errorf("Windows cannot register the mount while the disk is full; no file is lost, and the sessions can be opened again when there is room: %w", windows.ERROR_DISK_FULL)
+	}
+	return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
+}
 
 // ownerOnlySecurity gives the mount the access a user profile has: the user,
 // the system and administrators. WinFsp would otherwise derive it from the
