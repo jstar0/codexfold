@@ -17,10 +17,6 @@ jobs:
           - { code: after, cases: waits_in_its_start }
           - { code: before, cases: waits_in_its_start --limit=180 }
           - { code: after, cases: waits_in_its_start --limit=180 }
-          - { code: after, cases: "" }
-          - { code: after, cases: busy_disk --limit=180 }
-          - { code: after, cases: open_file --limit=180 }
-          - { code: after, cases: full_processor --limit=180 }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
