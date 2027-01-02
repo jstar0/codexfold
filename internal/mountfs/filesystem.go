@@ -207,6 +207,7 @@ type Filesystem struct {
 	activeIO                   atomic.Int64
 	lastIO                     atomic.Int64
 	deletionPublisher          func(vfs.SessionState, string) error
+	deletionRoom               func(sessionID string) error
 	pendingManagedUnlinks      map[string]string
 	publishingManagedDeletions map[string]struct{}
 	deletedManagedSessions     map[string]struct{}
@@ -775,6 +776,14 @@ func (f *Filesystem) SetOwnedSessionLoader(loader func(string) (*vfs.Session, io
 func (f *Filesystem) SetSessionDeletionPublisher(publisher func(vfs.SessionState, string) error) {
 	f.mu.Lock()
 	f.deletionPublisher = publisher
+	f.mu.Unlock()
+}
+
+// SetSessionDeletionRoom installs what makes sure that the publisher will not
+// fail for want of space on the disk.
+func (f *Filesystem) SetSessionDeletionRoom(room func(sessionID string) error) {
+	f.mu.Lock()
+	f.deletionRoom = room
 	f.mu.Unlock()
 }
 
@@ -2009,6 +2018,37 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 	}
 	f.mu.Unlock()
 	f.bumpNamespaceVersion()
+	return 0
+}
+
+// CanUnlink tells whether Unlink would fail, and deletes nothing. Windows asks
+// for this, because a program hears nothing of what happens to its deletion.
+func (f *Filesystem) CanUnlink(name string) syscall.Errno {
+	if !f.canonical {
+		return syscall.EPERM
+	}
+	cleaned := cleanPath(name)
+	f.mu.RLock()
+	sessionID, managed := f.paths[cleaned]
+	_, pending := f.pendingManagedUnlinks[cleaned]
+	session, publisher, room := f.sessions[sessionID], f.deletionPublisher, f.deletionRoom
+	f.mu.RUnlock()
+	if !managed {
+		_, errno := f.Getattr(cleaned)
+		return errno
+	}
+	if pending {
+		return 0
+	}
+	if publisher == nil || session == nil || fskitOpenUnlinkPath(cleaned) {
+		return syscall.EPERM
+	}
+	if err := session.DeferredRecovery(); err != nil {
+		return errnoFor(err)
+	}
+	if room != nil {
+		return errnoFor(room(sessionID))
+	}
 	return 0
 }
 
