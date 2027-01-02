@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -1708,6 +1709,21 @@ func (f *Filesystem) Release(handleID uint64) syscall.Errno {
 	// nothing left to do for it.
 	f.markSyncedLocked(handle)
 	return errnoFor(handle.close())
+}
+
+// ReleaseAll closes every file that programs had open. It is for the time after a
+// mount is gone, when nobody is left to close them.
+func (f *Filesystem) ReleaseAll() error {
+	f.mu.RLock()
+	open := slices.Collect(maps.Keys(f.handles))
+	f.mu.RUnlock()
+	var failed error
+	for _, handle := range open {
+		if errno := f.Release(handle); errno != 0 && errno != syscall.EBADF {
+			failed = errno
+		}
+	}
+	return failed
 }
 
 // writerClosesLocked records that the writer of a session is being closed,

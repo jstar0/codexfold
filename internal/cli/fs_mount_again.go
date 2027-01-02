@@ -1,0 +1,90 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	// A new process may help where trying again does not, for example after WinFsp
+	// was installed. It reads the whole store first, so the next ones try longer.
+	mountAttemptsAtFirst = 6
+	mountAttemptsLater   = 30
+	// A mount that is there this long has come up.
+	mountLasts = 10 * time.Second
+)
+
+// mountKeeper mounts again when that failed or when the mount went away. The
+// service keeps what it has read from the store.
+type mountKeeper struct {
+	// mount calls ready when the files can be used, and returns when the mount is
+	// gone.
+	mount func(ctx context.Context, ready func()) error
+	// gone is called after each mount, before the next one.
+	gone func()
+	// recordPath is there from the time a process gave up until a mount has lasted.
+	recordPath string
+	event      func(string)
+}
+
+func (k *mountKeeper) run(ctx context.Context) error {
+	allowed := mountAttemptsAtFirst
+	if _, err := os.Lstat(k.recordPath); err == nil {
+		allowed = mountAttemptsLater
+	}
+	said := ""
+	for failures := 0; ; {
+		var lasted atomic.Bool
+		var timer *time.Timer
+		err := k.mount(ctx, func() {
+			timer = time.AfterFunc(mountLasts, func() {
+				lasted.Store(true)
+				_ = os.Remove(k.recordPath)
+			})
+		})
+		if timer != nil {
+			timer.Stop()
+		}
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		k.gone()
+		if lasted.Load() {
+			failures, said, allowed = 0, "", mountAttemptsAtFirst
+		}
+		if failures++; failures >= allowed {
+			if recordErr := k.remember(); recordErr != nil {
+				k.event(fmt.Sprintf("remember that the mount did not come up: %v", recordErr))
+			}
+			return fmt.Errorf("the mount did not come up in %d attempts, a new process tries next: %w", failures, err)
+		}
+		if text := err.Error(); text != said {
+			said = text
+			k.event(fmt.Sprintf("there is no mount, and the service tries again until there is one: %v", err))
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(mountPause(failures)):
+		}
+	}
+}
+
+// mountPause is 1, 2, 4, 8 and then 10 seconds.
+func mountPause(failures int) time.Duration {
+	return min(time.Second<<min(failures-1, 4), 10*time.Second)
+}
+
+func (k *mountKeeper) remember() error {
+	data, err := json.Marshal(struct {
+		Last time.Time `json:"last"`
+	}{time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(k.recordPath, append(data, '\n'), 0o600)
+}
