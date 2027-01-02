@@ -1472,6 +1472,27 @@ final class StatusStoreIntegrationTests: XCTestCase {
         }
     }
 
+    /// On a new Mac there is nothing but what the App itself has written.
+    func testTheAppsOwnFilesAreNoSignOfAService() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codexfold-new-mac-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["incident-presenter.lock", "ui-history-v1.json"] {
+            try Data("{}".utf8).write(to: root.appendingPathComponent(name))
+        }
+
+        await MainActor.run {
+            var current = Date(timeIntervalSince1970: 5_900)
+            let store = StatusStore(appGroupURL: root, monitorDaemonStatus: true, alertsBeforeRuntimeObserved: false, now: { current })
+            store.onIncident = { XCTFail("\($0)") }
+            store.refresh()
+            current.addTimeInterval(30)
+            store.refresh()
+            XCTAssertEqual(store.overallHealth, .unknown)
+            XCTAssertTrue(store.isRuntimeUnconnected)
+        }
+    }
+
     func testStandaloneMenuBarLaunchDoesNotReportMissingRuntimeAsAnIncident() async throws {
         let root = try managedStatusFixtureRoot()
         defer { try? FileManager.default.removeItem(at: root) }

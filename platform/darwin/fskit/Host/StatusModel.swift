@@ -2435,7 +2435,7 @@ final class StatusStore: ObservableObject {
 
     var statusDirectoryURL: URL? {
         guard let appGroupURL else { return nil }
-        return statusDirectories(appGroupURL: appGroupURL).first
+        return statusDirectories(appGroupURL: appGroupURL).first ?? appGroupURL
     }
 
     func start() {
@@ -2855,11 +2855,6 @@ final class StatusStore: ObservableObject {
            FileManager.default.fileExists(atPath: resourceStatus.path, isDirectory: &isDirectory),
            isDirectory.boolValue {
             directories.append(resourceStatus)
-        }
-        if directories.isEmpty {
-            // Preserve the legacy layout where status JSON lived directly in
-            // the scoped app-group root.
-            directories.append(appGroupURL)
         }
         return directories
     }

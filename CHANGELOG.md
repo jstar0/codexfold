@@ -43,6 +43,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the App said that something needs attention ten seconds after it was first
+  opened, although CodexFold had not been set up yet.
+- On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold
+  FSKit.
 - On macOS, an update that did not say where the App is put a second one into
   `~/Applications` when the first was elsewhere. It now replaces the one in use.
 - A round of folding failed when a deleted session was cleared away in the moment

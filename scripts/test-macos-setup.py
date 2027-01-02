@@ -22,6 +22,7 @@ HOME = Path.home()
 APP = Path("/Applications/CodexFoldFSKit.app")
 NEW = HOME / "Downloads/CodexFoldFSKit.app"
 CODEX = HOME / ".codex"
+GROUP = HOME / "Library/Group Containers/group.vip.jstar.codexfold"
 SUPPORT = HOME / "Library/Application Support/CodexFold"
 PROGRAM = SUPPORT / "codexfold"
 PICTURES = Path(os.environ.get("PICTURES", HOME / "setup-pictures"))
@@ -93,7 +94,7 @@ def is_set_up():
 
 def numbers():
     """How large the folded sessions were, and what CodexFold takes up now."""
-    written = HOME / "Library/Group Containers/group.vip.jstar.codexfold/status/storage.json"
+    written = GROUP / "status/storage.json"
     told = json.loads(written.read_text()) if written.exists() else {}
     return told.get("logical_bytes", 0), told.get("physical_bytes", 0)
 
@@ -112,6 +113,7 @@ def main():
     wait_for("the button", lambda: press("Enable CodexFold") == "pressed")
     sleep(1)
     picture("2-working")
+    assert not (GROUP / "incident-acknowledgement.json").exists(), "the App reports a fault before CodexFold was set up"
     wait_for("CodexFold is set up", is_set_up, 240)
     sleep(3)
     picture("3-done")
