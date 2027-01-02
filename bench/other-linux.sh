@@ -59,7 +59,7 @@ guest 'set -e; c=~/.local/bin/codexfold; $c fs restore-all --apply | tail -12; $
 restart; guest 'python3 repo/bench/machine.py same "restarted after the removal"; systemctl --user list-units --all | grep -i codexfold || echo "RESULT nothing of CodexFold runs"; mount | grep -i fold || true'
 
 say "kills while four programs write, ten minutes"
-guest 'export TMPDIR=~/work && cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; tail -60 "$vm/pressure.log"; }
+guest 'export TMPDIR=~/work PATH=$HOME/go/bin:$PATH GOTOOLCHAIN=local && cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; tail -60 "$vm/pressure.log"; }
 tail -12 "$vm/pressure.log"
 
 if guest 'command -v getenforce >/dev/null'; then
@@ -67,8 +67,11 @@ if guest 'command -v getenforce >/dev/null'; then
   for role in staff_u user_u; do
     say "a person whom SELinux confines: $role"
     guest "sudo useradd -m -Z $role p-$role && sudo mkdir -p ~p-$role/.ssh ~p-$role/new ~p-$role/repo && sudo cp .ssh/authorized_keys ~p-$role/.ssh/ && sudo cp new/codexfold ~p-$role/new/ && sudo cp -r repo/bench ~p-$role/repo/ && sudo chown -R p-$role: ~p-$role && sudo restorecon -R ~p-$role"
-    as=p-$role guest 'id -Z; python3 repo/bench/machine.py make; new/codexfold setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=16; echo "exit $?"; python3 repo/bench/machine.py same "confined, turned on"; python3 repo/bench/machine.py folded; kill -KILL $(systemctl --user show -P MainPID com.codexfold.fs.service); python3 repo/bench/machine.py same "confined, killed"; ps -eZ | grep codexfold' 2>&1 | sed "s/RESULT/RESULT $role/" || true
-    guest "sudo ausearch -m avc,user_avc,selinux_err -i 2>&1 | grep -i 'codexfold\|fuse' | tail -12" || true
+    as=p-$role guest 'id -Z; python3 repo/bench/machine.py make; new/codexfold setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=16; echo "exit $?"; python3 repo/bench/machine.py same "confined, turned on"; [ -L ~/.codex/sessions ] && python3 repo/bench/machine.py folded && kill -KILL $(systemctl --user show -P MainPID com.codexfold.fs.service); python3 repo/bench/machine.py same "confined, killed"; ps -eZ | grep codexfold' 2>&1 | sed "s/RESULT/RESULT $role/" || true
+    guest "sudo ausearch -m avc,user_avc,selinux_err -i 2>&1 | grep -v '^----' | grep denied | tail -12 | cut -c1-400" || true
+    say "$role again, with the labels that the policy names"
+    as=p-$role guest 'restorecon -Rv ~/.config ~/.local 2>&1 | tail -6; new/codexfold setup start --apply --codex-compression-off --install-argument=--enrollment-interval=2s --install-argument=--enrollment-stable-for=1s --install-argument=--enrollment-batch-size=16; echo "exit $?"; python3 repo/bench/machine.py same "confined, labels set"; [ -L ~/.codex/sessions ] && python3 repo/bench/machine.py folded; systemctl --user status com.codexfold.fs.service 2>&1 | head -12; ps -eZ | grep codexfold; find ~/.config ~/.local -name "*codexfold*"' 2>&1 | sed "s/RESULT/RESULT $role/" || true
+    guest "sudo ausearch -m avc,user_avc,selinux_err -ts recent -i 2>&1 | grep denied | tail -12 | cut -c1-400" || true
   done
 fi
 say "done"
