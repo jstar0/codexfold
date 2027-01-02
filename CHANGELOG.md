@@ -19,6 +19,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- A round of folding failed when a deleted session was cleared away in the moment
+  in which the list of sessions was read, and nothing was folded until the next one.
 - While many deleted or replaced files were being cleared away, rounds of folding
   failed again and again, because a session went away while a pack was being built.
   The log then said `no such file or directory`. Clearing now waits while a pack is

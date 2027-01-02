@@ -272,6 +272,44 @@ func TestDiscoverSessionStatesIsolatesIncompleteAndInvalidSessions(t *testing.T)
 	}
 }
 
+func TestASessionThatIsClearedWhileTheListIsReadIsNoProblem(t *testing.T) {
+	root := t.TempDir()
+	sessions := filepath.Join(root, "fs", "sessions")
+	for _, name := range []string{"cleared", "lost", "moved"} {
+		if err := os.MkdirAll(filepath.Join(sessions, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sessions, name, "state.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states, issues, err := discoverSessionStatesDetailed(root, func(path string) (SessionState, error) {
+		switch directory := filepath.Dir(path); filepath.Base(directory) {
+		case "cleared":
+			if err := os.RemoveAll(directory); err != nil {
+				t.Error(err)
+			}
+		case "lost": // only its state is gone
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+		case "moved": // gone, and damaged in another way before
+			if err := os.RemoveAll(directory); err != nil {
+				t.Error(err)
+			}
+			return SessionState{}, errors.New("damaged")
+		}
+		_, err := os.Stat(path)
+		return SessionState{}, err
+	})
+	if err != nil || len(states) != 0 {
+		t.Fatalf("%v, %v", states, err)
+	}
+	if len(issues) != 2 || issues[0].SessionID != "lost" || issues[1].SessionID != "moved" {
+		t.Fatalf("%v", issues)
+	}
+}
+
 func TestSessionStateIssuesErrorIdentifiesMissingEntry(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "fs", "sessions", "one"), 0o700); err != nil {
