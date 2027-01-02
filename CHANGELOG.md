@@ -49,6 +49,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   into the store, also when the file had a second name, such as a hard link in a
   backup. Under that name it then read as zeros. Such files are now left as they
   are, and those that were emptied before get their bytes back by themselves.
+- On a full disk, a folded file could not be read from the moment a program tried to
+  write to it until there was room again. This happened to files that had been folded
+  shortly before. Nothing was lost. Reading now uses what was put in place when the
+  file was folded, and needs no room any more.
 
 ## [0.6.0-beta.5] - 2027-01-01
 
