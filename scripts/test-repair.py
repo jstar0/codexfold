@@ -357,6 +357,27 @@ def slow_disk():
         raise AssertionError("it does not work afterwards")
 
 
+def slow_start():
+    """Each access takes 0.1 s, and nothing is in memory any more."""
+    run("systemctl", "--user", "stop", UNIT)
+    run("sync")
+    run("sudo", "sysctl", "vm.drop_caches=3")
+    disk_is("slow")
+    try:
+        begin = monotonic()
+        run("systemctl", "--user", "start", "--no-block", UNIT)
+        until("a service", service)
+        pid = service()
+        until("the mount", lambda: mounted() or service() != pid, 1200)
+        if service() != pid:
+            raise AssertionError("the service was ended")
+        print(f"slow_start: not ended, a mount after {monotonic() - begin:.0f} s", flush=True)
+    finally:
+        disk_is("fast")
+    if not repaired("slow_start, afterwards", 120):
+        raise AssertionError("it does not work afterwards")
+
+
 def mount_slow_disk():
     WORK.mkdir()
     image = Path.home() / "codexfold-slow.img"
@@ -372,7 +393,7 @@ def mount_slow_disk():
 
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
-    if CHOSEN == ["slow_disk"]:
+    if CHOSEN in (["slow_disk"], ["slow_start"]):
         mount_slow_disk()
     (HOME / DAY).mkdir(parents=True)
     (EXPECTED / DAY).mkdir(parents=True)
@@ -405,8 +426,8 @@ def main():
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk)):
+    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk, slow_start) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk, slow_start)):
             continue
         try:
             case()
