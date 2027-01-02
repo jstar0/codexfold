@@ -17,6 +17,11 @@ jobs:
             image: https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
             sum: 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
             packages: sudo dnf -y install gcc fuse3 nodejs npm python3 diffutils audit policycoreutils-python-utils
+          - name: Fedora 45 before
+            before: yes
+            image: https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+            sum: 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+            packages: sudo dnf -y install gcc fuse3 python3
           - name: Arch
             image: https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
             sum: 0862202617c569ddc585f8fb3376d99ff779ba95f5237b1eda6f23d9f8e0d8a5
@@ -28,12 +33,16 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@v7.0.0
         with: { go-version-file: go.mod, cache: true }
+      - if: matrix.before
+        run: |
+          sed -i 's/if name != "security.selinux" {/if true {/' internal/vfs/session_deletion_object_linux.go
+          git diff --stat; git diff --quiet && exit 1 || true
       - run: |
           mkdir old new
           curl -fsSL https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_linux_x86_64.tar.gz | tar -xz -C old
           for name in codexfold codexfold-app; do CGO_ENABLED=1 go build -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=today" -o new/$name ./cmd/$name; done
           ls -l old new
-      - run: bash bench/other-linux.sh "${{ matrix.image }}" ${{ matrix.sum }} "${{ matrix.packages }}"
+      - run: bash bench/pressure.sh "${{ matrix.image }}" ${{ matrix.sum }} "${{ matrix.packages }}"
   kde:
     if: github.ref_name == 'bench/kde'
     name: KDE
