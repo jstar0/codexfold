@@ -60,6 +60,8 @@ class Hog:
 
 
 slow = []
+# The temporary files that each of the four writers left behind. Only that writer touches them.
+scratch = [{}, {}, {}, {}]
 errors = Counter()
 recover = pressure.recover_read
 change = pressure.change
@@ -94,10 +96,10 @@ pressure.recover_read, pressure.change = timed_recover, counted_change
 
 def exercise(service, files, seconds, kills):
     """pressure.exercise, where the kills are a choice."""
-    stopped, failures, extras, end = threading.Event(), [], [], monotonic() + seconds
+    stopped, failures, end = threading.Event(), [], monotonic() + seconds
 
     def writer(index, paths):
-        rng, path, leftovers = random.Random(service.kills * 1000 + index + seconds), None, {}
+        rng, path, leftovers = random.Random(service.kills * 1000 + index + seconds), None, scratch[index]
         try:
             while not stopped.is_set() and monotonic() < end:
                 if not service.ready.wait(1):
@@ -109,10 +111,8 @@ def exercise(service, files, seconds, kills):
             failures.append(error)
             stopped.set()
             print("Recent operations", path, *service.history.get(path, ()), sep="\n", flush=True)
-        finally:
-            extras.append(leftovers)
 
-    workers = [threading.Thread(target=writer, args=(i, list(files)[i::4]), daemon=True) for i in range(4)]
+    workers = [threading.Thread(target=writer, args=(i, [p for p in files if p.suffix != ".tmp"][i::4]), daemon=True) for i in range(4)]
     for worker in workers:
         worker.start()
     rng = random.Random(77)
@@ -129,7 +129,9 @@ def exercise(service, files, seconds, kills):
             raise TimeoutError("writer did not finish")
     if failures:
         raise failures[0]
-    for leftovers in extras:
+    for path in [p for p in files if p.suffix == ".tmp"]:
+        del files[path]
+    for leftovers in scratch:
         files.update(leftovers)
 
 

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04]
+        os: [windows-2025, ubuntu-22.04, ubuntu-26.04]
         round: [1, 2]
     defaults: { run: { shell: bash } }
     env: { CGO_ENABLED: "0" }

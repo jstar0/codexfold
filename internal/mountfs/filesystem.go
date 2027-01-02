@@ -2677,6 +2677,7 @@ func errnoFor(err error) syscall.Errno {
 	case errors.Is(err, context.Canceled):
 		return syscall.EINTR
 	default:
+		fmt.Fprintln(os.Stderr, "EIO because of", err)
 		return syscall.EIO
 	}
 }
