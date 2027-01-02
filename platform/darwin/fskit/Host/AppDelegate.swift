@@ -25,7 +25,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         statusStore = store
         store.onChange = { [weak self] in self?.updateStatusItem() }
         if let runtimeRootURL {
-            let coordinator = IncidentPresentationCoordinator(appGroupURL: runtimeRootURL, statusStore: store)
+            let coordinator = IncidentPresentationCoordinator(appGroupURL: runtimeRootURL, statusStore: store, openDashboard: { [weak self] in self?.openDashboard() })
             incidentCoordinator = coordinator
             coordinator.start()
         }
@@ -151,7 +151,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private func updateStatusItem() {
         guard let store = statusStore, let button = statusItem?.button else { return }
-        button.image = FoldMark.statusImage(for: store.overallHealth)
+        button.image = FoldMark.statusImage(for: store.menuBarHealth)
         button.title = store.menuBarTitle
         button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
         button.toolTip = store.storageMetrics.map {

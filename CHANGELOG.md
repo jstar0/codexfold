@@ -12,11 +12,15 @@ pre-1.0, so a minor version may contain compatibility changes.
   CodexFold, whatever the reason is. When every remedy has failed for a minute,
   CodexFold mounts them through the NFS client that is part of macOS. This needs no
   administrator, and nothing goes over the network. It is a last resort:
-  `fs service status` says since when it is in use and why, and CodexFold goes back
-  to the extension by itself when that works again.
+  the App says so once and shows it while it lasts, with the reason in its
+  diagnostics and in `fs service status`, and CodexFold goes back to the extension by
+  itself when that works again.
 
 ### Changed
 
+- On macOS, the App no longer says that something needs attention while CodexFold is
+  still repairing it. Only when sessions could not be opened for five minutes does it
+  say so, that nothing is lost, and what helps.
 - A file that a program puts in the place of a folded one is folded after the same
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
