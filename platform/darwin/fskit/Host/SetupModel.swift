@@ -63,14 +63,19 @@ final class SetupModel: ObservableObject {
     private let run: ([String]) async -> Data?
     private let extensionIsAllowed: () async -> Bool?
     private let announce: (String) -> Void
+    /// How long macOS may take to notice the App, and since when it has not answered.
+    private let patience: Duration
+    private var silentSince: ContinuousClock.Instant?
     private var watch: Task<Void, Never>?
     private var hasSettings = false
 
     init(
         run: @escaping ([String]) async -> Data? = HelperCommand.run,
         extensionIsAllowed: @escaping () async -> Bool? = FileSystemExtension.isAllowed,
-        announce: @escaping (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+        announce: @escaping (String) -> Void = { AccessibilityNotification.Announcement($0).post() },
+        patience: Duration = .seconds(10)
     ) {
+        self.patience = patience
         self.run = run
         self.extensionIsAllowed = extensionIsAllowed
         self.announce = announce
@@ -124,7 +129,9 @@ final class SetupModel: ObservableObject {
         let isAllowed = await allowed
         // Setting up may have begun in the meantime.
         guard state.phase != .working, state.phase != .done else { return }
-        move(\.allowExtension, to: isAllowed.map { $0 ? .done : .missing } ?? .checking, .setupExtension, .setupExtensionDone)
+        if isAllowed != nil { silentSince = nil } else if silentSince == nil { silentSince = .now }
+        let untold = silentSince.map { .now - $0 >= patience } ?? false
+        move(\.allowExtension, to: isAllowed.map { $0 ? .done : .missing } ?? (untold ? .untold : .checking), .setupExtension, .setupExtensionDone)
         guard let status else { state.quitCodex = .checking; return }
         state.codexIn = status.codex_in ?? []
         move(\.quitCodex, to: ["open": .missing, "closed": .done][status.codex] ?? .checking, .setupQuitCodex, .setupCodexClosed)

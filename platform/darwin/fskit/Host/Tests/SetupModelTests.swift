@@ -62,6 +62,24 @@ final class SetupModelTests: XCTestCase {
         XCTAssertFalse(model.state.canStart)
     }
 
+    /// Otherwise the window would wait for an answer that never comes.
+    func testASystemThatDoesNotAnswerKeepsNobodyFromGoingOn() async {
+        let computer = Computer()
+        let model = SetupModel(run: { computer.run($0) }, extensionIsAllowed: { computer.allowed }, announce: { _ in }, patience: .milliseconds(50))
+        computer.allowed = nil
+        computer.close()
+        await model.look()
+        XCTAssertFalse(model.state.canStart)
+        try? await Task.sleep(for: .milliseconds(60))
+        await model.look()
+        XCTAssertEqual(model.state.allowExtension, .untold)
+        XCTAssertTrue(model.state.canStart)
+        computer.allowed = false
+        await model.look()
+        XCTAssertEqual(model.state.allowExtension, .missing)
+        XCTAssertFalse(model.state.canStart)
+    }
+
     func testAFailedCountIsNotAnEmptyFolder() async {
         let computer = Computer(), model = model(computer)
         computer.count = nil

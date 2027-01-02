@@ -22,7 +22,8 @@ struct SetupState {
         }
     }
     /// A step only a person can do. It keeps its row once it is done, so nothing jumps around.
-    enum Step { case notNeeded, checking, missing, done }
+    /// Untold means that the system does not answer. That keeps nobody from going on.
+    enum Step { case notNeeded, checking, untold, missing, done }
 
     var sessionBytes: Int64?
     var fileCount: Int?
@@ -48,7 +49,7 @@ struct SetupState {
 
     var canStart: Bool {
         guard phase != .working, phase != .done else { return false }
-        return [allowExtension, quitCodex].allSatisfy { $0 == .notNeeded || $0 == .done }
+        return [allowExtension, quitCodex].allSatisfy { [.notNeeded, .untold, .done].contains($0) }
     }
 }
 
@@ -120,7 +121,7 @@ struct SetupView<Strip: View>: View {
 
     private var extensionRow: some View {
         LabeledContent {
-            Group { if state.allowExtension == .missing { Button(L10n.text(.setupOpenSettings), action: openSettings) } else { status(state.allowExtension, .setupExtensionDone, "") } }.frame(minHeight: 26)
+            Group { if [.missing, .untold].contains(state.allowExtension) { Button(L10n.text(.setupOpenSettings), action: openSettings) } else { status(state.allowExtension, .setupExtensionDone, "") } }.frame(minHeight: 26)
         } label: { Text(L10n.text(.setupExtension)) }.help(L10n.text(.setupExtensionHelp))
     }
 
@@ -138,7 +139,7 @@ struct SetupView<Strip: View>: View {
         case .done: Label(L10n.text(done), systemImage: "checkmark").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
         case .missing: Text(missing).foregroundStyle(.secondary)
         case .checking: ProgressView().controlSize(.small)
-        case .notNeeded: EmptyView()
+        case .notNeeded, .untold: EmptyView()
         }
     }
 
