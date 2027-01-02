@@ -21,9 +21,11 @@ func TestHelperServiceThatWaitsInItsStart(t *testing.T) {
 	if folder == "" {
 		t.Skip("only a helper")
 	}
-	if _, err := AcquireProcessLock(filepath.Join(folder, "service.lock")); err != nil {
+	lock, err := AcquireProcessLock(filepath.Join(folder, "service.lock"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	defer lock.Close()
 	reads := os.Getenv("CODEXFOLD_TEST_READS") != ""
 	if err := os.WriteFile(filepath.Join(folder, "ready"), make([]byte, 1000), 0o600); err != nil {
 		t.Fatal(err)
