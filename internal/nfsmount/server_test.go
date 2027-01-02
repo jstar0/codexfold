@@ -1,3 +1,7 @@
+// Only macOS mounts this way. Linux tests it as well.
+
+//go:build !windows
+
 package nfsmount
 
 import (
