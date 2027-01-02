@@ -1,0 +1,56 @@
+name: Bench setup
+on: { push: { branches: [bench/mac-setup] } }
+permissions: { contents: read }
+jobs:
+  window:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: |
+          go build -o "$PWD/../codexfold" ./cmd/codexfold
+          ./scripts/install-unsigned-macos-app.sh . "$PWD/../codexfold" /Applications
+      - run: PICTURES="$PWD/pictures" python3 -u scripts/test-macos-setup.py
+      - if: always()
+        run: |
+          log show --last 12m --style compact --predicate 'process == "fskitd" OR process == "fskit_agent" OR process == "CodexFoldFSKit" OR process == "CodexFoldFSKitModule"' > pictures/log.txt 2>&1 || true
+          cp ~/.codex/fold-store/fs/logs/*.log ~/.codex/fold-store/fs/status/*.json pictures/ 2>/dev/null || true
+          find ~/.codex -name "*.log" -size +0 | head; tail -60 $(find ~/.codex -name "stderr.log") || true
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "window-${{ matrix.os }}", path: pictures, retention-days: 3 }
+  signed:
+    strategy: { fail-fast: false, matrix: { number: [1, 2, 3] } }
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - run: |
+          curl -fsSL -o r.zip https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip
+          ditto -x -k r.zip .
+          mkdir -p "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" pictures
+          printf 'A test session\n' > "$HOME/.codex/sessions/example.bin"
+          app="$PWD/CodexFoldFSKit.app"; cli="$app/Contents/Helpers/codexfold"; bin="$HOME/Library/Application Support/CodexFold/codexfold"
+          failed=0
+          for round in 1 2 3 4 5 6; do
+            start=$(date +%s)
+            if "$cli" fs service install --apply --frontend native-fskit --canonical-namespace --binary "$bin" --binary-source "$cli" --fskit-app-source "$app" > out.txt 2>&1; then
+              echo "round $round: mounted after $(( $(date +%s) - start )) s"
+            else
+              failed=1; echo "round $round: FAILED after $(( $(date +%s) - start )) s"; cat out.txt
+              tail -40 "$HOME/.codex/fold-store/fs/logs/"*.log 2>/dev/null || find "$HOME/.codex" -name '*.log'
+              log show --last 3m --style compact --predicate 'process == "fskitd" OR process == "fskit_agent" OR process == "extensionkitservice" OR process == "pkd" OR process == "amfid" OR process == "syspolicyd" OR process CONTAINS "CodexFold"' > pictures/round-$round.txt 2>&1 || true
+            fi
+            "$bin" fs service stop --apply > /dev/null 2>&1 || "$cli" fs service stop --apply || true
+            osascript -e 'tell application id "vip.jstar.codexfold.fskitprofileprobe" to quit' || true
+            pkill -9 -f CodexFoldFSKit || true
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$HOME/Applications/CodexFoldFSKit.app" || true
+            rm -rf "$HOME/Applications/CodexFoldFSKit.app" "$HOME/Library/Application Support/CodexFold" "$HOME/.codex/fold-store" "$HOME"/Library/LaunchAgents/*codexfold*
+            sleep 2
+          done
+          exit $failed
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "signed-${{ matrix.number }}", path: pictures, retention-days: 3 }
