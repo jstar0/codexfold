@@ -151,7 +151,7 @@ class Service:
                        "nosuid,intr,mutejukebox,rdirplus,rsize=1048576,wsize=1048576,actimeo=1,sync")
             run("/sbin/mount_nfs", "-o", options, f"<{socket}>:/", self.mount)
         else:
-            run("mount", "-F", "-t", "codexfoldnative", self.resource, self.mount)
+            run("mount", "-F", "-o", "nobrowse", "-t", "codexfoldnative", self.resource, self.mount)
         self.mounted = True
 
     def show_errors(self, process):
