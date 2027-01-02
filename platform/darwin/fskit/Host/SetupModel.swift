@@ -40,7 +40,10 @@ enum FileSystemExtension {
     }
 
     static func openSettings() {
-        if !FSClient.shared.openFileSystemExtensionsSettings() { SMAppService.openSystemSettingsLoginItems() }
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *), FSClient.shared.openFileSystemExtensionsSettings() { return }
+        #endif
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     /// macOS loads the extension from where the App is, so the App has to be in a place where it stays.
