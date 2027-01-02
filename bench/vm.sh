@@ -25,7 +25,7 @@ EOF
   sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m "${MEMORY:-8192}" -daemonize \
     -drive file="$vm/disk.qcow2",if=virtio,cache=none -drive file="$vm/seed.img",if=virtio,format=raw \
     -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 \
-    -device virtio-vga,xres=1280,yres=800 -display none -device virtio-tablet -serial "file:$vm/serial.log" -monitor "unix:$vm/monitor,server,nowait"
+    -device virtio-vga,xres=1280,yres=800 -display none -device virtio-tablet -serial "file:$vm/serial.log" -monitor "unix:$vm/monitor,server,nowait" -qmp "unix:$vm/qmp,server,nowait"
   wait_guest
   guest 'sudo cloud-init status --wait >/dev/null; true'
 }

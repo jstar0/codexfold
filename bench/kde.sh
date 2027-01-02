@@ -52,8 +52,8 @@ session 'systemd-run --user --collect --quiet ~/.local/bin/codexfold-app'; shot 
 session 'item=$(busctl --user list | grep -o "org.kde.StatusNotifierItem-[0-9]*-1" | head -1); busctl --user call $item /StatusNotifierItem/Menu com.canonical.dbusmenu GetLayout iias 0 -- -1 0'
 say "remove the app"
 # The symbol is the one left of the loudspeaker. A click with the right button opens its menu.
-pointer() { monitor "mouse_move $(( $1 * 32767 / 1280 )) $(( $2 * 32767 / 800 ))"; sleep 0.5; monitor "mouse_button $3"; sleep 0.2; monitor "mouse_button 0"; }
-pointer 1012 769 2; shot menu 2; key esc; pointer 1012 769 4; shot menu-other-button 2; key esc
+pointer() { sudo python3 bench/pointer.py "$vm/qmp" "$@"; }
+pointer 1012 769 right; shot menu 2; key esc; key alt-f4; sleep 2; pointer 1012 769 left; shot symbol-clicked 6
 session 'python3 repo/bench/machine.py same "after the menu"' || true
 session '~/.local/bin/codexfold-app remove'; restart; ready; shot removed 3; tray
 guest 'sudo ausearch -m avc,user_avc,selinux_err -i 2>&1 | grep -i "codexfold\|fuse" | tail -20 || true'
