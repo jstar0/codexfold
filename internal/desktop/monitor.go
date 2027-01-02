@@ -91,6 +91,12 @@ type snapshot struct {
 	Free    int64
 }
 
+// nothingFolded is also true when there are many sessions, all of them still as
+// they were. The sizes count those as well.
+func (s snapshot) nothingFolded() bool {
+	return s.Sizes != nil && s.Sizes.Saved() == 0 && (s.Sessions == nil || *s.Sessions == 0)
+}
+
 type part struct {
 	Name   string // a word: frontend, managed or daemon
 	Health Health
