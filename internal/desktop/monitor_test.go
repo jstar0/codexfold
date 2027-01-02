@@ -127,37 +127,65 @@ func TestNothingInstalled(t *testing.T) {
 	}
 }
 
-// One report of trouble is not a failure yet; a lasting one is told once.
-func TestLastingTroubleIsToldOnce(t *testing.T) {
-	b := newBench(t)
-	b.healthy()
-	b.answer(false)
-	busy := func() { b.sessions("healthy", 1) }
-	if state := b.pass(5*time.Second, busy); state.Health != Recovering || state.Problem != "service" || b.told != 0 {
-		t.Fatalf("%v %q, told %d times", state.Health, state.Problem, b.told)
-	}
-	if state := b.pass(10*time.Minute, busy); state.Health != Failed || b.told != 1 {
-		t.Fatalf("%v, told %d times", state.Health, b.told)
-	}
-	b.answer(true)
-	if state := b.pass(time.Minute, busy); state.Health != Healthy {
-		t.Fatal(state.Health)
-	}
-	if incidents := b.monitor.history.Incidents; len(incidents) != 1 || incidents[0].Recovered == 0 {
-		t.Fatalf("%+v", incidents)
+// CodexFold repairs itself first. Only when that has not helped for five minutes
+// is it a failure, and told once. A service that is silent is no different.
+func TestTroubleIsToldOnceAfterFiveMinutes(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		b := newBench(t)
+		b.healthy()
+		b.answer(false)
+		report := func() { b.sessions("healthy", 1) }
+		if silent {
+			b.monitor.answer, report = nil, nil
+		}
+		if state := b.pass(4*time.Minute+50*time.Second, report); state.Health != Recovering || state.blocked() || state.Problem != "service" || b.told != 0 {
+			t.Fatalf("silent %t: %v %q, told %d times", silent, state.Health, state.Problem, b.told)
+		}
+		if state := b.pass(10*time.Minute, report); state.Health != Failed || !state.blocked() || b.told != 1 {
+			t.Fatalf("silent %t: %v, told %d times", silent, state.Health, b.told)
+		}
+		b.answer(true)
+		if state := b.pass(time.Minute, func() { b.sessions("healthy", 1) }); state.Health != Healthy {
+			t.Fatal(state.Health)
+		}
+		if incidents := b.monitor.history.Incidents; len(incidents) != 1 || incidents[0].Recovered == 0 {
+			t.Fatalf("%+v", incidents)
+		}
 	}
 }
 
-// A busy computer makes a healthy service late.
-func TestSilenceTakesTwoMinutes(t *testing.T) {
+// A repair that helps in time is never told.
+func TestARepairIsNotTold(t *testing.T) {
 	b := newBench(t)
 	b.healthy()
-	b.monitor.answer = nil
-	if state := b.pass(100*time.Second, nil); state.Health != Recovering || b.told != 0 {
-		t.Fatalf("%v, told %d times", state.Health, b.told)
+	for range 5 {
+		b.pass(4*time.Minute, nil)
+		if state := b.pass(time.Minute, func() { b.sessions("healthy", 1) }); state.Health != Healthy || b.told != 0 {
+			t.Fatalf("%v, told %d times", state.Health, b.told)
+		}
 	}
-	if state := b.pass(time.Minute, nil); state.Health != Failed || b.told != 1 {
-		t.Fatalf("%v, told %d times", state.Health, b.told)
+}
+
+// Something needs attention only when a person can do something about it.
+func TestNeedsAttentionOnlyOnAFullDisk(t *testing.T) {
+	language, states := Language{Tag: "en"}, examples()
+	both := states["failed"]
+	both.Problem = "disk"
+	states["disk and failed"] = both
+	for name, state := range states {
+		shown, err := json.Marshal([]any{language.view(state).Trouble, language.view(state).Status, language.menu(state), language.tooltip(state)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Contains(strings.ToLower(string(shown)), "attention"); said != (name == "disk") {
+			t.Errorf("%s: %s", name, shown)
+		}
+	}
+	if title, text := language.notice(states["failed"]); title != "Sessions unavailable" || text != "Nothing is lost. Please restart your computer." {
+		t.Errorf("%q, %q", title, text)
+	}
+	if title, text := language.notice(states["disk"]); title != "CodexFold needs attention" || text != language.text("diskSpaceExhausted") {
+		t.Errorf("%q, %q", title, text)
 	}
 }
 
@@ -188,6 +216,22 @@ func TestFullDisk(t *testing.T) {
 	b.free = diskRecovered
 	if state := b.pass(20*time.Second, busy); state.Health != Healthy {
 		t.Fatal(state.Health)
+	}
+}
+
+// A disk that gets full during a repair is said soon, and the repair goes on.
+func TestFullDiskDuringARepair(t *testing.T) {
+	b := newBench(t)
+	b.healthy()
+	b.answer(false)
+	busy := func() { b.sessions("healthy", 1) }
+	b.pass(time.Minute, busy)
+	b.free = diskCritical - 1
+	if state := b.pass(5*time.Second, busy); state.Health != Recovering {
+		t.Fatal(state.Health)
+	}
+	if state := b.pass(20*time.Second, busy); state.Problem != "disk" || state.Health != Failed || state.blocked() || b.told != 1 {
+		t.Fatalf("%v %q, blocked %t, told %d times", state.Health, state.Problem, state.blocked(), b.told)
 	}
 }
 

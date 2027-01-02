@@ -41,7 +41,10 @@ type troubleView struct {
 	Health  string `json:"health"`
 	Line    string `json:"line"`
 	Advice  string `json:"advice"`
-	Details string `json:"details"`
+	Details string `json:"details,omitempty"`
+	// Export offers the diagnostics, and More is a second line of advice.
+	Export bool   `json:"export,omitempty"`
+	More   string `json:"more,omitempty"`
 }
 
 type foldView struct {
@@ -79,7 +82,19 @@ type partView struct {
 	Detail string `json:"detail"`
 }
 
-var healthWords = [...]string{Healthy: "statusHealthy", Unknown: "statusUnknown", Recovering: "statusRecovering", Failed: "statusAttention"}
+var partWords = [...]string{Healthy: "statusHealthy", Unknown: "statusUnknown", Recovering: "statusRecovering", Failed: "blockedPart"}
+
+// status is the state as a whole in a few words.
+func (l Language) status(state snapshot) string {
+	switch {
+	case state.blocked():
+		return l.text("blockedTitle")
+	case state.Health == Failed:
+		return l.text("statusAttention")
+	default:
+		return l.text(partWords[state.Health])
+	}
+}
 
 func (l Language) view(state snapshot) view {
 	shown := view{Lang: l.Tag, Locale: l.Locale, Words: wordTables[l.Tag], Fold: l.fold(state)}
@@ -101,9 +116,9 @@ func (l Language) view(state snapshot) view {
 		shown.Empty = &emptyView{Title: l.text("nothingFolded"), Detail: l.whenFoldingBegins(state.Settings)}
 	}
 	shown.Trouble = l.trouble(state)
-	status := &statusView{Health: state.Health.String(), Text: l.text(healthWords[state.Health])}
+	status := &statusView{Health: state.Health.String(), Text: l.status(state)}
 	for _, one := range state.Parts {
-		status.Parts = append(status.Parts, partView{l.text(one.Name), one.Health.String(), l.text(healthWords[one.Health]), one.Detail})
+		status.Parts = append(status.Parts, partView{l.text(one.Name), one.Health.String(), l.text(partWords[one.Health]), one.Detail})
 	}
 	shown.Status = status
 	return shown
@@ -136,13 +151,21 @@ func (l Language) speeds(read, written *float64) (string, string) {
 	return rateText(*read), rateText(*written)
 }
 
+// notice is what a person is told once, when a failure begins.
+func (l Language) notice(state snapshot) (title, text string) {
+	if state.Problem == "disk" {
+		return l.text("incidentTitle"), l.line(state)
+	}
+	return l.text("blockedTitle"), l.text("blockedBody")
+}
+
 // line says in a few words what is wrong.
 func (l Language) line(state snapshot) string {
 	switch {
 	case state.Problem == "disk":
 		return l.text("diskSpaceExhausted")
 	case state.Health == Failed:
-		return l.text("statusSummaryAttention")
+		return l.text("blockedTitle")
 	default:
 		return l.text("statusSummaryRecovering")
 	}
@@ -153,10 +176,12 @@ func (l Language) trouble(state snapshot) *troubleView {
 		return nil
 	}
 	shown := &troubleView{Health: state.Health.String(), Line: l.line(state)}
-	switch state.Problem {
-	case "disk":
+	switch {
+	case state.Problem == "disk":
 		shown.Advice, shown.Details = l.text("diskSpaceFreeRecommendation"), l.text("diskSpaceImpact")
-	case "sessions":
+	case state.Health == Failed:
+		shown.Advice, shown.More, shown.Export = l.text("blockedBody"), l.text("blockedDetail"), true
+	case state.Problem == "sessions":
 		shown.Advice = l.text("managedStatusChannelWaitRecommendation")
 		shown.Details = l.text("managedStatusChannelReason") + "\n\n" + l.text("managedStatusChannelImpact")
 	default:
@@ -394,7 +419,7 @@ func (l Language) menu(state snapshot) []menuItem {
 	if state.Connected {
 		switch state.Health {
 		case Failed:
-			items = append(items, menuItem{Text: l.text("statusAttention") + " · " + l.text("panelReview"), Action: "open"}, separator)
+			items = append(items, menuItem{Text: l.status(state) + " · " + l.text("panelReview"), Action: "open"}, separator)
 		case Recovering:
 			items = append(items, menuItem{Text: l.text("statusRecovering")}, separator)
 		case Unknown:

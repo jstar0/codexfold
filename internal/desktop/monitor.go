@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fskitstatus"
@@ -23,11 +24,11 @@ func (h Health) String() string { return [...]string{"healthy", "unknown", "reco
 const (
 	// The service writes its state every second.
 	freshFor = 10 * time.Second
-	// A report the service itself gives of a problem has to last this long
-	// before it counts as a failure, and silence much longer, because a busy
-	// computer also makes a healthy service silent.
-	failsAfter  = 10 * time.Second
-	silentAfter = 2 * time.Minute
+	// CodexFold repairs the service and the mount by itself, and nobody can do
+	// anything meanwhile. It is a failure when that has not helped for this long.
+	blockedAfter = 5 * time.Minute
+	// Only a person can make room on a full disk, so that is said soon.
+	diskFailsAfter = 10 * time.Second
 	// After a start or a wake every report is as old as the sleep.
 	settlesIn = 30 * time.Second
 
@@ -110,8 +111,8 @@ type monitor struct {
 	recorded bool // history holds something its file does not
 
 	lastTick, settled time.Time
-	wrongSince        time.Time
-	silentSince       time.Time
+	wrongSince        time.Time // something is being repaired
+	diskSince         time.Time
 	asked             time.Time
 	answer            *checkResult
 	managed           *fskitstatus.Snapshot
@@ -136,7 +137,7 @@ func (m *monitor) statusPath(name string) string {
 func (m *monitor) refresh(now time.Time) (state snapshot, notify bool) {
 	if m.lastTick.IsZero() || now.Sub(m.lastTick) > freshFor || now.Before(m.lastTick) {
 		m.settled = now.Add(settlesIn)
-		m.wrongSince, m.silentSince = time.Time{}, time.Time{}
+		m.wrongSince, m.diskSince = time.Time{}, time.Time{}
 	}
 	m.lastTick = now
 
@@ -170,7 +171,7 @@ func (m *monitor) refresh(now time.Time) (state snapshot, notify bool) {
 	installed := m.installed()
 	state.Connected = fresh || installed && (m.managed != nil || state.Sizes != nil)
 	if !state.Connected {
-		m.wrongSince, m.silentSince = time.Time{}, time.Time{}
+		m.wrongSince, m.diskSince = time.Time{}, time.Time{}
 		state.Health = Unknown
 		return state, false
 	}
@@ -231,14 +232,14 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	}
 	state.Free = free
 
-	wrong := sessions.Health >= Recovering || daemon.Health >= Recovering || access.Health >= Recovering || m.diskFull
+	wrong := !fresh || sessions.Health >= Recovering || daemon.Health >= Recovering || access.Health >= Recovering
 	settling := now.Before(m.settled)
-	if fresh && !wrong {
+	if !wrong && !m.diskFull {
 		m.settled = now
 	}
 	since(&m.wrongSince, wrong && !settling, now)
-	since(&m.silentSince, !fresh && !settling, now)
-	failed := lasts(m.wrongSince, now, failsAfter) || lasts(m.silentSince, now, silentAfter)
+	since(&m.diskSince, m.diskFull && !settling, now)
+	blocked := lasts(m.wrongSince, now, blockedAfter)
 
 	state.Parts = []part{access, sessions, daemon}
 	for index := range state.Parts {
@@ -248,7 +249,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 			one.Health = min(one.Health, Unknown)
 		case one.Health == Unknown && !fresh, one.Health == Recovering:
 			one.Health = Recovering
-			if failed {
+			if blocked {
 				one.Health = Failed
 			}
 		}
@@ -260,7 +261,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	switch {
 	case m.diskFull:
 		state.Problem, state.Health = "disk", max(state.Health, Recovering)
-		if failed {
+		if lasts(m.diskSince, now, diskFailsAfter) {
 			state.Health = Failed
 		}
 	case state.Health >= Recovering && fresh && access.Health == Healthy:
@@ -271,10 +272,15 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 }
 
 func (m *monitor) wrongFrom() time.Time {
-	if m.wrongSince.IsZero() || !m.silentSince.IsZero() && m.silentSince.Before(m.wrongSince) {
-		return m.silentSince
+	if m.wrongSince.IsZero() || !m.diskSince.IsZero() && m.diskSince.Before(m.wrongSince) {
+		return m.diskSince
 	}
 	return m.wrongSince
+}
+
+// blocked tells whether sessions cannot be opened although everything was tried.
+func (s snapshot) blocked() bool {
+	return slices.ContainsFunc(s.Parts, func(one part) bool { return one.Health == Failed })
 }
 
 func since(start *time.Time, holds bool, now time.Time) {
