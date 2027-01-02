@@ -13,6 +13,8 @@ PLATFORMS = {
     "windows": "Windows Server",
     "macos-26": "macOS 26",
     "macos-27": "macOS 27",
+    "macos-26-setup": "macOS 26, first window",
+    "macos-27-setup": "macOS 27, first window",
     "macos-26-spare": "macOS 26, without the extension",
     "macos-27-spare": "macOS 27, without the extension",
 }
@@ -89,7 +91,7 @@ def report():
           "sampled every ten seconds. Zero means no observed change. CPU is the service's share of one core.")
     print("Retained / deferred counts service log lines about retained sessions and deferred reloads across all restarts.")
     print("Ubuntu 22.04 and arm64 run installation, update and removal without the separate pressure test.")
-    print("macOS mounts the App of this revision without a signature. Installing it is not part of this table.")
+    print("macOS runs the App of this revision without a signature. The first window sets it up, and then it is updated and removed.")
     for note in notes:
         print(f"\n- {note}")
     if failed:

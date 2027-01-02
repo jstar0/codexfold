@@ -67,8 +67,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   the requested bytes.
 - macOS 26 and 27 run the same writers and kills. This workflow builds
   the App and the command from the selected revision and mounts them
-  without a distribution signature. Test the signed ZIP separately on
-  a clean Mac, including installation, update and removal.
+  without a distribution signature. On two more machines the first window
+  of the App sets CodexFold up, before it is updated and removed. Test the
+  signed ZIP separately on a clean Mac: put the App into `/Applications`,
+  and run `scripts/test-macos-setup.py` there.
 - macOS 26 and 27 run them a second time without the extension, the last
   resort when macOS does not start it. There the extension is also taken
   away and given back, and then every new one is frozen. Versions up to `v0.6.0-beta.5` fail these two rows,

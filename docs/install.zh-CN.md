@@ -43,39 +43,17 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 ## macOS
 
-[下载 Mac 通用版](https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip) · [SHA-256 校验文件](https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip.sha256)
+需要 macOS 26 或更新的系统。Apple 芯片和 Intel 芯片的 Mac 用同一个下载，已经通过 Apple 公证。
 
-支持 macOS 26 及以上，Apple 芯片和 Intel 芯片的 Mac 用同一个 ZIP。App 已用 Developer ID 签名并通过 Apple 公证。用终端安装即可，无需 Xcode 或开发者账号。发布页上文件名带 `darwin` 的两个压缩包只有命令行工具。
+1. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 `codexfold_…_macos_universal.zip` 并打开，把 **CodexFoldFSKit** 拖进“应用程序”文件夹，再从那里打开它。旁边的 `.sha256` 文件里有它的 SHA-256。文件名带 `darwin` 的两个压缩包只有命令行工具。
 
-1. 备份 `~/.codex`，完全退出 Codex。下载上面的 ZIP 和校验文件，在终端进入这两个文件所在的目录。运行下面的命令，看到 `OK` 再继续。
+2. 允许扩展，退出 Codex，点“启用 CodexFold”。窗口会带你打开系统设置里对应的那一页，也会告诉你什么时候可以重新打开 Codex。
 
-   ```bash
-   shasum -a 256 -c codexfold_0.6.0-beta.5_macos_universal.zip.sha256
-   ```
+这样就装好了。菜单栏里能看到省了多少空间，也有自动折叠的开关。登录后服务会自动启动。
 
-2. 解压 ZIP。在终端进入包含 `CodexFoldFSKit.app` 的目录，运行下面的命令。它会把 App 装到 `~/Applications` 并启动后台服务。只双击 App 不会安装服务。
+这个窗口还能关掉 Codex 自带的压缩，它和折叠互相妨碍，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
 
-   ```bash
-   app="$PWD/CodexFoldFSKit.app"
-   cli="$app/Contents/Helpers/codexfold"
-   "$cli" fs service install --apply --frontend native-fskit --canonical-namespace \
-     --binary "$HOME/Library/Application Support/CodexFold/codexfold" \
-     --binary-source "$cli" --fskit-app-source "$app"
-   ```
-
-3. 如果系统提示，请在「系统设置 → 通用 → 登录项与扩展」里启用 CodexFold。如果上一步因扩展未启用而中断，启用后重做第 2 步。安装成功后，保持 Codex 关闭，运行下面这条命令，让会话目录使用新文件系统。
-
-   ```bash
-   "$HOME/Library/Application Support/CodexFold/codexfold" fs namespace activate --apply
-   ```
-
-检查服务状态，看到 `daemon=true` 和 `mount=true` 后再打开 Codex。
-
-```bash
-"$HOME/Library/Application Support/CodexFold/codexfold" fs service status
-```
-
-菜单栏里能看到省了多少空间，也能随时暂停自动折叠。
+v0.6.0-beta.5 还没有这个窗口，请按[它自己的说明](https://github.com/jstar0/codexfold/blob/ebd6df069a8732764596a76e4beda55bd242ba5a/docs/install.zh-CN.md#macos)安装。做第 2 步之前，先打开一次 App，在**系统设置 → 通用 → 登录项与扩展**里打开 CodexFold，不然常常装了两分钟后失败。
 
 <details>
 <summary>从源码编译</summary>
@@ -87,7 +65,7 @@ git clone https://github.com/jstar0/codexfold && cd codexfold
 ./scripts/build-macos.sh
 ```
 
-运行脚本最后打印的安装命令，再按上面的第 3 步操作。
+运行脚本最后打印的命令，它会把 App 放进 `~/Applications` 并打开，然后从上面的第 2 步继续。
 
 </details>
 
@@ -143,14 +121,23 @@ codexfold fs service status
 更新前要完全退出 Codex，否则命令会拒绝执行。已经折叠的会话不用转换格式。换上新版后如果起不来，会自动换回旧版。如果有会话读出来全是零或已经打不开，先保留所有文件，看看[更新后能恢复哪些内容](releases/v0.6.0-beta.4.md)。
 
 - **Linux**：下载新版，解压到另一个文件夹，在那里运行 `codexfold fs service update-binary ./codexfold --apply`。托盘和窗口：先运行 `codexfold-app quit`，用新的替换 `~/.local/bin/codexfold-app`，再运行 `codexfold-app install`。
-- **macOS**：先从菜单栏的「…」选择「退出 CodexFold 菜单栏」。使用下载版时，按 [macOS 安装步骤](#macos)校验并安装新包。已自行编译的用户可在源码目录运行 `git pull && ./scripts/build-macos.sh`，再运行脚本打印的安装命令。安装程序只允许用更高的构建号替换内容不同的 App。如果已经装了自行编译的 127 版，请保留原版，等下一版再切换。
+- **macOS**：先从菜单栏的「…」选择「退出 CodexFold 菜单栏」。把新版解压到“下载”文件夹，然后运行下面的命令。它会在原来的位置换掉 App，所以不要自己拖过去。
+
+  ```bash
+  app="$HOME/Downloads/CodexFoldFSKit.app"
+  "$app/Contents/Helpers/codexfold" fs service install --apply --frontend native-fskit --canonical-namespace \
+    --binary "$HOME/Library/Application Support/CodexFold/codexfold" \
+    --binary-source "$app/Contents/Helpers/codexfold" --fskit-app-source "$app"
+  ```
+
+  自己编译的，在源码目录运行 `git pull && ./scripts/build-macos.sh`，再运行脚本打印的命令。内容不同的 App，只有构建号更高才能换上去。如果已经装了自行编译的 127 版，请保留原版，等下一版再切换。
 - **Windows**：打开新的安装程序，点**更新**。不用安装程序的话，把新版解压到另一个文件夹，在那里运行 `.\codexfold.exe fs service update-binary .\codexfold.exe --apply`。它会把 `codexfold-service.exe` 一起换掉，所以两个程序要放在一起。
 
 ## 它往系统里加了什么
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | `~/Applications/CodexFoldFSKit.app`、`~/Library/Application Support/CodexFold` | `%LOCALAPPDATA%\Programs\CodexFold`，以及**设置 > 应用**里的一项；不用安装程序的话，在你放的地方 |
+| 程序 | `~/.local/bin` 里的 `codexfold` 和 `codexfold-app`；原来的文件夹已经在 `PATH` 里的话，就留在原处 | 你选的“应用程序”文件夹里的 `CodexFoldFSKit.app`，还有 `~/Library/Application Support/CodexFold` | `%LOCALAPPDATA%\Programs\CodexFold`，以及**设置 > 应用**里的一项；不用安装程序的话，在你放的地方 |
 | 随登录启动 | `~/.config/systemd/user/com.codexfold.fs.service` | `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件 | 任务计划程序里的 `com.codexfold.fs-` 加你的用户 ID，以及 `%USERPROFILE%\.codexfold` |
 | 托盘和窗口 | `~/.config/autostart` 和 `~/.local/share/applications` 里的 `codexfold.desktop`、`~/.local/share/icons` 里的图标、`~/.local/state/codexfold` | 就在 App 里 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 里的 `CodexFold`、开始菜单里的 `CodexFold`，以及 `%LOCALAPPDATA%\CodexFold` |
 | Codex 的设置 | 如果你让 CodexFold 关掉 Codex 自带的压缩，`~/.codex/config.toml` 里会多一行 | 同左 | 同左 |

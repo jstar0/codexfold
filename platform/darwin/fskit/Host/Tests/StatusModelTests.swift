@@ -1310,6 +1310,17 @@ final class StatusHistoryTests: XCTestCase {
         XCTAssertNotNil(store.currentIncident, "a lasting failure was never reported")
     }
 
+    /// After setting up nothing is folded for a while, whether there are sessions or not, and zero says nothing.
+    func testNothingIsSaidToBeSavedBeforeAnythingIsFolded() {
+        func nothingFolded(_ before: Int64, _ now: Int64, _ sessions: Int?) -> Bool {
+            StorageMetrics(managedSessions: sessions, logicalBytes: before, physicalBytes: now).nothingFolded
+        }
+        XCTAssertTrue(nothingFolded(0, 274_432, nil))
+        XCTAssertTrue(nothingFolded(11_445_351, 11_812_864, 0), "sessions that are still as they were")
+        XCTAssertFalse(nothingFolded(11_445_351, 11_812_864, 1))
+        XCTAssertFalse(nothingFolded(400, 100, 0), "files that Codex compressed were folded")
+    }
+
     func testStatusStoreReadsPublishedStorageAndPersistsAHistoryPoint() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("codexfold-storage-history-\(UUID().uuidString)", isDirectory: true)
@@ -1341,6 +1352,33 @@ final class StatusHistoryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: root.appendingPathComponent("ui-history-v1.json").path
         ))
+    }
+
+    func testNothingFoldedYetSaysWhenItBeginsInsteadOfZero() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codexfold-new-\(UUID().uuidString)", isDirectory: true)
+        let status = root.appendingPathComponent("status", isDirectory: true)
+        try FileManager.default.createDirectory(at: status, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date(timeIntervalSince1970: 10_000)
+        let payload: [String: Any] = [
+            "schemaVersion": 2, "component": "storage", "state": "healthy", "updatedAt": ISO8601DateFormatter().string(from: now),
+            "logical_bytes": 0, "physical_bytes": 274_432,
+        ]
+        try JSONSerialization.data(withJSONObject: payload).write(to: status.appendingPathComponent("storage.json"))
+        try await MainActor.run {
+            let store = StatusStore(appGroupURL: root, enrollmentStoreURL: root, now: { now })
+            store.refresh()
+            XCTAssertEqual(store.menuBarTitle, "")
+            store.setEnrollmentEnabled(true)
+            store.setEnrollmentArchivedOnly(false)
+            store.setEnrollmentIdleFor(.sixHours)
+            XCTAssertEqual(store.whenFoldingBegins, L10n.format(.nothingFoldedDetail, L10n.text(.durationSixHours)))
+            store.setEnrollmentArchivedOnly(true)
+            XCTAssertNil(store.whenFoldingBegins)
+            store.setEnrollmentArchivedOnly(false)
+            store.setEnrollmentEnabled(false)
+            XCTAssertNil(store.whenFoldingBegins)
+        }
     }
 
     func testStatusStoreCalculatesRealReadAndWriteRatesFromCumulativeCounters() async throws {
@@ -1442,6 +1480,27 @@ final class StatusStoreIntegrationTests: XCTestCase {
                 store.refresh()
                 XCTAssertEqual(store.currentIncident?.since, start, component)
             }
+        }
+    }
+
+    /// On a new Mac there is nothing but what the App itself has written.
+    func testTheAppsOwnFilesAreNoSignOfAService() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codexfold-new-mac-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["incident-presenter.lock", "ui-history-v1.json"] {
+            try Data("{}".utf8).write(to: root.appendingPathComponent(name))
+        }
+
+        await MainActor.run {
+            var current = Date(timeIntervalSince1970: 5_900)
+            let store = StatusStore(appGroupURL: root, monitorDaemonStatus: true, alertsBeforeRuntimeObserved: false, now: { current })
+            store.onIncident = { XCTFail("\($0)") }
+            store.refresh()
+            current.addTimeInterval(30)
+            store.refresh()
+            XCTAssertEqual(store.overallHealth, .unknown)
+            XCTAssertTrue(store.isRuntimeUnconnected)
         }
     }
 

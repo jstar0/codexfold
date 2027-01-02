@@ -8,6 +8,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- A first window sets CodexFold up on macOS, as on Linux and Windows. Move the App to
+  the Applications folder, open it, quit Codex and click one button. The window shows
+  how much space your sessions take and what is still missing, and opens the right
+  page of System Settings. If something goes wrong, it undoes what it did.
+- The App on macOS has a switch for Codex's own compression.
 - On macOS, sessions stay usable when macOS does not start the extension of
   CodexFold or the extension does not answer, whatever the reason is. When every
   remedy has failed for a minute, or for a few minutes when nothing answers,
@@ -19,6 +24,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Changed
 
+- Before anything has been folded, the App on macOS says when folding begins instead
+  of showing that 0 KB were saved.
 - On macOS, the App no longer says that something needs attention while CodexFold is
   still repairing it. Only when sessions could not be opened for five minutes does it
   say so, that nothing is lost, and what helps.
@@ -38,6 +45,12 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the App said that something needs attention ten seconds after it was first
+  opened, although CodexFold had not been set up yet.
+- On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold
+  FSKit.
+- On macOS, an update that did not say where the App is put a second one into
+  `~/Applications` when the first was elsewhere. It now replaces the one in use.
 - On macOS, the Finder showed the folder of CodexFold as a disk, on the desktop and
   in the sidebar, where somebody could eject it. It no longer does, from the next
   restart on. macOS 26 still lists it in the sidebar. When it is ejected there,

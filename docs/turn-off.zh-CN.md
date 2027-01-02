@@ -54,7 +54,7 @@ rm -r ~/.codex/fold-store ~/.codex/fold-native
 确认已退出 CodexFold 菜单栏并完成上面的停用步骤，再删除以下文件。
 
 - `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件
-- `~/Applications/CodexFoldFSKit.app`
+- `/Applications` 或 `~/Applications` 里的 `CodexFoldFSKit.app`
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` 和 `~/.codex/fold-native`
 

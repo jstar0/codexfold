@@ -116,7 +116,7 @@ patch_copy() {
   # These replacements are deliberately limited to the copied source. They
   # give macOS a distinct identity from the installed production module and
   # prevent Login Items & Extensions from merging the two switches.
-  perl -pi -e "s/vip\\.jstar\\.codexfold\\.fskitprofileprobe/${APP_BUNDLE_ID}/g; s/codexfoldnative/${FSKIT_SHORT_NAME}/g; s/CodexFold Native FSKit Module/${MODULE_DISPLAY_NAME}/g; s/CodexFold FSKit/${APP_DISPLAY_NAME}/g" \
+  perl -pi -e "s/vip\\.jstar\\.codexfold\\.fskitprofileprobe/${APP_BUNDLE_ID}/g; s/codexfoldnative/${FSKIT_SHORT_NAME}/g; s/CodexFold Native FSKit Module/${MODULE_DISPLAY_NAME}/g; s/>CodexFold</>${APP_DISPLAY_NAME}</g" \
     "$copy_root/project.yml" \
     "$copy_root/Host/Info.plist" \
     "$copy_root/Extension/Info.plist" \

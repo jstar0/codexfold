@@ -640,6 +640,42 @@ func TestReapIdleFSKitModuleProcessesKillsOnlySocketlessDuplicates(t *testing.T)
 	}
 }
 
+func TestAnUpdateFindsTheAppWhereItIs(t *testing.T) {
+	root := t.TempDir()
+	home, app := filepath.Join(root, "home"), filepath.Join(root, "Applications", "CodexFoldFSKit.app")
+	definition := filepath.Join(root, "com.codexfold.fs.plist")
+	usual := service.DefaultFSKitAppPath(home)
+	if got := installedFSKitAppPath(definition, home); got != usual {
+		t.Fatalf("before any installation: %s", got)
+	}
+	launcher, err := service.FSKitHostLauncherPath(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := service.RenderLaunchd(service.Options{
+		Label: "com.codexfold.fs", BinaryPath: filepath.Join(root, "codexfold"), LauncherPath: launcher,
+		CodexHome: filepath.Join(root, "codex"), StoreDir: filepath.Join(root, "store"), MountPoint: filepath.Join(root, "mount"),
+		StdoutPath: filepath.Join(root, "stdout.log"), StderrPath: filepath.Join(root, "stderr.log"),
+		CanonicalNamespace: true, NativeRoot: filepath.Join(root, "native"), Frontend: "native-fskit",
+		FSKitResource: filepath.Join(root, "store", "native-fskit.resource"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(definition, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := installedFSKitAppPath(definition, home); got != usual {
+		t.Fatalf("the App is gone: %s", got)
+	}
+	if err := os.MkdirAll(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := installedFSKitAppPath(definition, home); got != app {
+		t.Fatalf("got %s, want %s", got, app)
+	}
+}
+
 func TestQuiesceNativeFSKitDefinitionSignalsOnlyTheDefinitionApp(t *testing.T) {
 	originalList := listFSKitUserProcessIDs
 	originalInspect := inspectFSKitProcessExecutable
