@@ -11,8 +11,8 @@ jobs:
       - uses: actions/setup-go@v7.0.0
         with: { go-version-file: go.mod, cache: false }
       - run: |
-          go build -o "$PWD/../codexfold" ./cmd/codexfold
-          ./scripts/install-unsigned-macos-app.sh . "$PWD/../codexfold" /Applications
+          go build -o "$HOME/made/codexfold" ./cmd/codexfold
+          ./scripts/install-unsigned-macos-app.sh . "$HOME/made/codexfold" /Applications
       - run: PICTURES="$PWD/pictures" python3 -u scripts/test-macos-setup.py
       - if: always()
         run: |
@@ -27,7 +27,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - run: |
+      - shell: bash {0}
+        run: |
           curl -fsSL -o r.zip https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip
           ditto -x -k r.zip .
           mkdir -p "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"
