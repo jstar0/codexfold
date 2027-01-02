@@ -50,7 +50,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   itself, and macOS did not look there. Now it opens the right page of System
   Settings and goes on as soon as you have turned CodexFold on.
 - On macOS, the App said that something needs attention ten seconds after it was first
-  opened, although CodexFold had not been set up yet.
+  opened, although CodexFold had not been set up yet. It said so as well when CodexFold
+  was installed again, because it still read what the removed one had written last.
 - On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold
   FSKit.
 - On macOS, an update that did not say where the App is put a second one into

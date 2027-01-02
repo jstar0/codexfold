@@ -21,6 +21,15 @@ enum CodexFoldRuntimeLocation {
         }
         return appGroupURL.appendingPathComponent(scope, isDirectory: true)
     }
+
+    /// Whether macOS starts the service of CodexFold. Without that there is
+    /// nothing to report, whatever an earlier one wrote down before it was removed.
+    static var hasService: Bool {
+        ProcessInfo.processInfo.environment[scopeEnvironmentKey] != nil || FileManager.default.fileExists(
+            atPath: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/LaunchAgents/com.codexfold.fs.plist").path
+        )
+    }
 }
 
 enum ComponentHealth: Int, Comparable, Codable {
@@ -2315,8 +2324,10 @@ final class StatusStore: ObservableObject {
     private let appGroupURL: URL?
     private let now: () -> Date
     private let asleep: () -> TimeInterval
+    private let hasService: () -> Bool
+    private var isInstalled = false
     private var lastAsleep: TimeInterval
-    private var wokeAt: Date?
+    private var startedAt: Date?
     private let monitorDaemonStatus: Bool
     private let alertsBeforeRuntimeObserved: Bool
     private let recordsHistory: Bool
@@ -2349,8 +2360,11 @@ final class StatusStore: ObservableObject {
         enrollmentStoreURL: URL? = nil,
         availableDiskBytes: @escaping (URL) -> Int64? = RuntimeDiskSpaceMonitor.availableBytes,
         now: @escaping () -> Date = Date.init,
-        asleep: @escaping () -> TimeInterval = { AwakeTime.asleep }
+        asleep: @escaping () -> TimeInterval = { AwakeTime.asleep },
+        hasService: (() -> Bool)? = nil
     ) {
+        self.hasService = hasService ?? { true }
+        isInstalled = hasService == nil
         self.appGroupURL = appGroupURL
         self.now = now
         self.asleep = asleep
@@ -2458,10 +2472,11 @@ final class StatusStore: ObservableObject {
 
     func refresh() {
         let observedAt = now()
+        let serviceStarts = noteService()
         let loaded = loadStatuses(at: observedAt)
         hasObservedRuntime = hasObservedRuntime || loaded.hasRuntimeEvidence
-        let settling = isSettlingAfterWake(at: observedAt)
-        let monitorsRuntime = (alertsBeforeRuntimeObserved || hasObservedRuntime) && !settling
+        let settling = isSettling(at: observedAt, serviceStarts: serviceStarts)
+        let monitorsRuntime = (alertsBeforeRuntimeObserved || hasObservedRuntime) && !settling && isInstalled
         // Without a report nothing is known, so what the last one said stays.
         var spareChanged = false
         if let report = loaded.supervisorStatus.status {
@@ -2548,16 +2563,25 @@ final class StatusStore: ObservableObject {
 
     private static let frontendAliases: Set<String> = ["frontend", "native-fskit", "fskit-frontend"]
 
-    /// Every report is as old as the sleep when the Mac wakes. The services
-    /// need a moment to publish new ones before silence means anything.
-    private func isSettlingAfterWake(at observedAt: Date) -> Bool {
+    /// True when the service is there for the first time: this App starts, or
+    /// CodexFold is being installed.
+    private func noteService() -> Bool {
+        let before = isInstalled
+        isInstalled = hasService()
+        return isInstalled && !before
+    }
+
+    /// Every report is as old as the sleep when the Mac wakes, and as old as the
+    /// last time when the service starts. It needs a moment to publish new ones
+    /// before silence, or what the old ones say, means anything.
+    private func isSettling(at observedAt: Date, serviceStarts: Bool) -> Bool {
         let total = asleep()
-        if total - lastAsleep > 1 { wokeAt = observedAt }
+        if serviceStarts || total - lastAsleep > 1 { startedAt = observedAt }
         lastAsleep = total
-        guard let wokeAt else { return false }
-        let elapsed = observedAt.timeIntervalSince(wokeAt)
+        guard let startedAt else { return false }
+        let elapsed = observedAt.timeIntervalSince(startedAt)
         guard elapsed >= 0, elapsed < 30 else {
-            self.wokeAt = nil
+            self.startedAt = nil
             return false
         }
         return true
@@ -2743,7 +2767,7 @@ final class StatusStore: ObservableObject {
     }
 
     private func loadStatuses(at now: Date) -> StatusLoadResult {
-        guard let appGroupURL else {
+        guard let appGroupURL, isInstalled else {
             let missing = StatusChannelReadResult.unavailable(
                 StatusChannelReadFailure(kind: .missing)
             )
