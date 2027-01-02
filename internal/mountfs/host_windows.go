@@ -169,6 +169,11 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		return err
 	}
 	if !mounted {
+		probe := options.MountPoint + ".probe"
+		_, there := os.Lstat(options.MountPoint)
+		made := os.Mkdir(probe, 0o700)
+		_ = os.Remove(probe)
+		fmt.Fprintln(os.Stderr, "BENCH mount point:", there, "another folder:", made)
 		return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
 	}
 	// Ctrl+Break is how the service is asked to end. Once a mount was up, WinFsp

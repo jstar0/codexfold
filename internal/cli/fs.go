@@ -1412,6 +1412,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					knownPacks[state.SessionID] = resolver.Generation()
 					delete(pendingRecovery, state.SessionID)
 				}
+				for _, err := range notLoaded {
+					_, _ = fmt.Fprintln(command.ErrOrStderr(), "BENCH not loaded:", err)
+				}
 				if len(notLoaded) != 0 {
 					observation.Fatal = errors.Join(append([]error{observation.Fatal}, notLoaded...)...)
 					return observation
