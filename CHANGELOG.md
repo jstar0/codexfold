@@ -89,6 +89,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   write to it until there was room again. This happened to files that had been folded
   shortly before. Nothing was lost. Reading now uses what was put in place when the
   file was folded, and needs no room any more.
+- On Windows, a program that deleted a folded file on a full disk heard that it
+  worked, but the file stayed. It is now told that there is no space, or the file
+  is really gone.
 
 ## [0.6.0-beta.5] - 2027-01-01
 
