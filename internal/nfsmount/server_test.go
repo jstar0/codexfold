@@ -477,6 +477,89 @@ func TestAFileStaysTheSameWhenItIsRenamedAndWhenTheServiceRestarts(t *testing.T)
 	}
 }
 
+// A program that has a file open must never reach another one through its number,
+// also when the table could not be written or the service ended in the middle.
+func TestANumberNeverLeadsToAnotherFile(t *testing.T) {
+	old := rewriteWait
+	rewriteWait = 0
+	defer func() { rewriteWait = old }()
+	folder := t.TempDir()
+	path := filepath.Join(folder, "names")
+	open := func() *names {
+		t.Helper()
+		n, err := openNames(path, func(message string) { t.Error(message) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(n.close)
+		return n
+	}
+	// where says what the handle leads to after the service has restarted.
+	where := func(handle []byte) string {
+		t.Helper()
+		_, name, _ := open().find(handle)
+		return name
+	}
+	n := open()
+	n.id("/other")
+	a, b := n.handle(n.id("/a")), n.handle(n.id("/b"))
+	if got := where(a) + where(b); got != "/a/b" {
+		t.Fatal(got)
+	}
+	settled := n.uncertain("/a", "/b")
+	if got := where(a) + where(b); got != "" {
+		t.Errorf("in the middle of a rename: %s", got)
+	}
+	n.renamed("/a", "/b")
+	settled()
+	if got := where(a); got != "/b" || where(b) != "" {
+		t.Errorf("renamed: %q and %q", got, where(b))
+	}
+	settled = n.uncertain("/b", "/c") // and it fails
+	settled()
+	if got := where(a); got != "/b" {
+		t.Errorf("not renamed: %q", got)
+	}
+	// The last line is cut off.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, "77 \"/b"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := where(a); got != "/b" {
+		t.Errorf("a line that is cut off: %q", got)
+	}
+
+	// The disk is full: nothing more can be written.
+	n = open()
+	createTable = func(path string) (*os.File, error) {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return nil, err
+		}
+		return os.Open(path)
+	}
+	defer func() { createTable = newTable }()
+	_ = n.file.Close()
+	c := n.handle(n.id("/c"))
+	settled = n.uncertain("/b", "/c")
+	n.renamed("/b", "/c")
+	settled()
+	if _, name, _ := n.find(a); name != "/c" {
+		t.Errorf("without a table: %q", name)
+	}
+	if got := where(a) + where(c); got != "" {
+		t.Errorf("after a change that was not written down: %s", got)
+	}
+	// There is room again.
+	createTable = newTable
+	n.id("/d")
+	if got := where(a); got != "/c" {
+		t.Errorf("with room again: %q", got)
+	}
+}
+
 func TestANewFileIsCreatedOnce(t *testing.T) {
 	m := start(t)
 	sessions := m.sessions()
