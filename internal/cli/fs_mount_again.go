@@ -16,6 +16,9 @@ const (
 	mountAttemptsLater   = 30
 	// A mount that is there this long has come up.
 	mountLasts = 10 * time.Second
+	// What an older record says is over. Somebody who turns CodexFold on again
+	// must not wait for all the later attempts.
+	mountRecordLasts = 10 * time.Minute
 )
 
 // mountKeeper mounts again when that failed or when the mount went away. The
@@ -33,7 +36,7 @@ type mountKeeper struct {
 
 func (k *mountKeeper) run(ctx context.Context) error {
 	allowed := mountAttemptsAtFirst
-	if _, err := os.Lstat(k.recordPath); err == nil {
+	if k.gaveUpBefore() {
 		allowed = mountAttemptsLater
 	}
 	said := ""
@@ -79,10 +82,23 @@ func mountPause(failures int) time.Duration {
 	return min(time.Second<<min(failures-1, 4), 10*time.Second)
 }
 
+type mountRecord struct {
+	Last time.Time `json:"last"`
+}
+
+// gaveUpBefore reports whether the process before this one gave up.
+func (k *mountKeeper) gaveUpBefore() bool {
+	var record mountRecord
+	data, err := os.ReadFile(k.recordPath)
+	if err != nil || json.Unmarshal(data, &record) != nil {
+		return false
+	}
+	since := time.Since(record.Last)
+	return since >= 0 && since < mountRecordLasts
+}
+
 func (k *mountKeeper) remember() error {
-	data, err := json.Marshal(struct {
-		Last time.Time `json:"last"`
-	}{time.Now().UTC()})
+	data, err := json.Marshal(mountRecord{time.Now().UTC()})
 	if err != nil {
 		return err
 	}
