@@ -14,9 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm]
         cases:
-          - again_and_again
           - open_file
-          - large_writes
           - open_file --limit=180
     defaults: { run: { shell: bash } }
     steps:

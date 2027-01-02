@@ -236,9 +236,10 @@ def open_file(size=100000):
         raise AssertionError("it did not wait for the program")
     if f"python3 (process {writer.pid}) had a file open" not in log_text():
         raise AssertionError("the log does not say who had a file open")
-    until("the mount", mounted)
+    until("the file", lambda: finish(["stat", HOME / name], LIMIT)[0] == 0)
     found = (HOME / name).read_bytes()
-    # The kernel passes on at most 128 KiB at once, so only a longer write can be there in part.
+    # The kernel passes on at most 128 KiB at once. What the program was told about is in content already,
+    # so only a longer write can be there in part without the program knowing.
     partly = size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
     if found not in (content, content + waiting) and not partly:
         raise AssertionError(f"{len(found)} bytes, and the program was told {len(content)}, then {len(waiting)}")
