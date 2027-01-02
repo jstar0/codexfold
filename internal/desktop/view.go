@@ -110,8 +110,8 @@ func (l Language) view(state snapshot) view {
 	switch {
 	case state.Sizes == nil:
 		shown.Empty = &emptyView{Title: l.text("noComponents")}
-	case state.Sizes.Original == 0:
-		// Zero of zero says nothing. When it will be more does.
+	case state.nothingFolded():
+		// A zero says nothing. When it will be more does.
 		shown.Sizes = nil
 		shown.Empty = &emptyView{Title: l.text("nothingFolded"), Detail: l.whenFoldingBegins(state.Settings)}
 	}
@@ -417,7 +417,7 @@ func (l Language) menu(state snapshot) []menuItem {
 		items = append(items, menuItem{Text: l.text("unconnectedTitle"), Action: "open"}, separator)
 	case state.Sizes == nil:
 		items = append(items, menuItem{Text: l.text("noComponents")}, separator)
-	case state.Sizes.Original == 0:
+	case state.nothingFolded():
 		items = append(items, menuItem{Text: l.text("nothingFolded"), Action: "open"}, separator)
 	default:
 		sizes := l.sizes(*state.Sizes)
@@ -454,7 +454,7 @@ func (l Language) tooltip(state snapshot) string {
 		return l.line(state)
 	case state.Sizes == nil:
 		return l.text("noComponents")
-	case state.Sizes.Original == 0:
+	case state.nothingFolded():
 		return l.text("nothingFolded")
 	default:
 		return l.text("spaceSaved") + " " + sizeText(state.Sizes.Saved())
