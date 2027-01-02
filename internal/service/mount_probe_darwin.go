@@ -8,15 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/jstar0/codexfold/internal/mountid"
 	"golang.org/x/sys/unix"
 )
-
-// mountAnswerTimeout is for a Mac that is very busy. A mount that works answers
-// within milliseconds.
-const mountAnswerTimeout = 10 * time.Second
 
 var errNotMountRoot = errors.New("path is not a mount root")
 
@@ -39,18 +34,6 @@ func defaultMountProbe(path string) error {
 		return err
 	}
 	return nil
-}
-
-func readMountIdentity(path string) ([]byte, error) {
-	// An ordinary folder needs no service to answer.
-	if present, err := MountPresent(path); err != nil {
-		return nil, err
-	} else if present {
-		if err := mountid.Answers(path, mountAnswerTimeout); err != nil {
-			return nil, err
-		}
-	}
-	return mountid.Read(path)
 }
 
 // mountedAt finds the mount whose root is path. It asks the system, not the

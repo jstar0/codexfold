@@ -10,16 +10,19 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/service"
 	"github.com/jstar0/codexfold/internal/storage"
 	"github.com/jstar0/codexfold/internal/vfs"
@@ -62,7 +65,7 @@ func TestRestoreAllNamesSessionsThatAreOnlyInTheStore(t *testing.T) {
 	}
 	write(filepath.Join(store, "manifests", "unreadable.json"), "{")
 
-	found, err := storedOnly(t.Context(), home, store, native)
+	found, err := storedOnly(t.Context(), home, store, native, func(string) error { return nil })
 	if err != nil || !slices.Equal(found, []string{"gone", "unreadable"}) {
 		t.Fatalf("only in the store: %q, %v", found, err)
 	}
@@ -155,7 +158,7 @@ func TestRestoreAllDoesNotNameSessionsThatWereWrittenBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	found, err := storedOnly(t.Context(), home, store, filepath.Join(home, "fold-native"))
+	found, err := storedOnly(t.Context(), home, store, filepath.Join(home, "fold-native"), func(string) error { return nil })
 	if err != nil || !slices.Equal(found, []string{"back-2", "by-hand-since", "in-store-old", "in-store"}) {
 		t.Fatalf("only in the store: %q, %v", found, err)
 	}
@@ -296,6 +299,65 @@ func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
 	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
 	if err != nil || len(result.Restored) != len(names) || !result.Ready {
 		t.Fatalf("restore = %+v, %v", result, err)
+	}
+}
+
+// Without its mount the service answers no file any more. Each of them would wait
+// for it, one after another, so the rest is written back without the mount.
+func TestRestoreAllGoesOnWhenTheMountGoesAwayInTheMiddle(t *testing.T) {
+	home := t.TempDir()
+	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
+	lock, err := service.AcquireProcessLock(filepath.Join(store, "fs", "service.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for i := range 200 {
+		names[fmt.Sprint("file-", i)] = fmt.Sprint("/sessions/", i)
+	}
+	if err := filesystem.PublishRouteBackfill(names, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	setMountHealth(t, nil)
+	var gone atomic.Bool
+	mountHealthProbe = func(string) error {
+		if gone.Load() {
+			return errors.New("nothing is mounted")
+		}
+		return nil
+	}
+	oldRunner, oldLook, oldPause, oldPatience := runEnrollmentCommand, restoreLook, restorePause, mountPatience
+	t.Cleanup(func() {
+		runEnrollmentCommand, restoreLook, restorePause, mountPatience = oldRunner, oldLook, oldPause, oldPatience
+	})
+	restoreLook, restorePause, mountPatience = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	var inVain atomic.Int32
+	runEnrollmentCommand = func(_ context.Context, args []string) error {
+		if args[1] != "rollback" {
+			return nil
+		}
+		if !slices.Contains(args, "--without-mount") && gone.Swap(true) {
+			inVain.Add(1)
+			time.Sleep(100 * time.Millisecond)
+			return errors.New("the mount does not answer")
+		}
+		return filesystem.ForgetManagedName(args[2])
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
+	if err != nil || len(result.Restored) != len(names) || !result.Ready {
+		t.Fatalf("restored %d of %d, ready %t, %v", len(result.Restored), len(names), result.Ready, err)
+	}
+	if count := inVain.Load(); count > 100 {
+		t.Fatalf("%d files waited for a mount that was gone", count)
 	}
 }
 
@@ -550,8 +612,14 @@ func TestRestoreAllWritesFilesBackWithoutAMount(t *testing.T) {
 	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || owner.ended != nil {
 		t.Fatalf("a second service was started: %t, %v", withoutMount, err)
 	}
-	// It tries to mount, fails, and lets go of its lock before the next try.
+	// The time to mount is waited for once, not before every round.
 	mountPatience = time.Minute
+	owner.other.heldSince = owner.other.heldSince.Add(-time.Minute)
+	began := time.Now()
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || time.Since(began) > 30*time.Second {
+		t.Fatalf("the second round: %t, %v after %s", withoutMount, err, time.Since(began))
+	}
+	// It tries to mount, fails, and lets go of its lock before the next try.
 	time.AfterFunc(300*time.Millisecond, func() { _ = lock.Close() })
 
 	result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true)
@@ -571,6 +639,104 @@ func TestRestoreAllWritesFilesBackWithoutAMount(t *testing.T) {
 	// Running it again finds nothing to do.
 	if result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true); err != nil || !result.Ready {
 		t.Fatalf("restore again = %+v, %v", result, err)
+	}
+}
+
+// On macOS nothing takes away a mount that hangs, so it is still silent at the
+// end. That is no error when every file is back.
+func TestRestoreAllSucceedsWhileTheMountIsSilent(t *testing.T) {
+	file := newFoldedFile(t, 1<<16)
+	if err := file.filesystem.CloseSessions(); err != nil {
+		t.Fatal(err)
+	}
+	// This one has its file as well, and only its path leads through the mount.
+	native := filepath.Join(file.home, "fold-native")
+	path := filepath.Join(native, "sessions", "by-hand.jsonl")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte("folded by hand\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, filepath.Join(file.home, "fold-fs", "sessions"), filepath.Join(file.home, "sessions"))
+	if _, err := fold.Fold(t.Context(), fold.Session{ID: "by-hand", RolloutPath: path}, fold.FoldOptions{
+		StoreDir: file.store, Apply: true, AllowActive: true, FieldThreshold: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := fold.LoadManifest(file.store, "by-hand")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Session.RolloutPath = filepath.Join(file.home, "sessions", "by-hand.jsonl")
+	if err := writeJSONAtomically(fold.ManifestPath(file.store, "by-hand"), manifest); err != nil {
+		t.Fatal(err)
+	}
+	setMountHealth(t, fmt.Errorf("probe: %w", mountid.ErrSilent))
+	runCommandsInProcess(t)
+	restore := func() (string, error) {
+		command := NewRootCommand()
+		var output strings.Builder
+		command.SetOut(&output)
+		command.SetErr(io.Discard)
+		command.SetArgs([]string{"fs", "restore-all", "--apply", "--codex-home", file.home, "--store", file.store, "--native-root", native})
+		err := command.Execute()
+		return output.String(), err
+	}
+	if output, err := restore(); err != nil || !strings.Contains(output, " restored=1 failed=0 ") || !strings.Contains(output, " only_in_store=0 ready_to_deactivate=true") {
+		t.Fatalf("restore-all said %q, %v", output, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(native, filepath.FromSlash(file.route))); err != nil || !bytes.Equal(got, file.content) {
+		t.Fatalf("written back: %d bytes, want %d, %v", len(got), len(file.content), err)
+	}
+	// Without the file nobody can say whether the mount shows it somewhere.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := restore(); !errors.Is(err, mountid.ErrSilent) {
+		t.Fatalf("restore-all said %q, %v", output, err)
+	}
+}
+
+func symlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skip("this account may not make links")
+		}
+		t.Fatal(err)
+	}
+}
+
+func TestLeadsInto(t *testing.T) {
+	home := t.TempDir()
+	mount := filepath.Join(home, "fold-fs")
+	// A plain folder stands for the mount, so that looking into it would show.
+	for _, folder := range []string{filepath.Join(mount, "sessions"), filepath.Join(home, "other")} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink(t, filepath.Join(mount, "sessions"), filepath.Join(home, "sessions"))
+	symlink(t, "sessions", filepath.Join(home, "twice"))
+	symlink(t, "other", filepath.Join(home, "elsewhere"))
+	symlink(t, "circle", filepath.Join(home, "circle"))
+	for path, want := range map[string]bool{
+		"fold-fs":               true,
+		"fold-fs/sessions/a":    true,
+		"sessions/2026/a":       true,
+		"twice/a":               true,
+		"circle/a":              true,
+		"other/a":               false,
+		"elsewhere/a":           false,
+		"missing/fold-fs":       false,
+		"fold-fs-not/a":         false,
+		"other/../sessions/a":   true,
+		"elsewhere/../fold-fs/": true,
+	} {
+		if got := leadsInto(filepath.Join(home, filepath.FromSlash(path)), mount); got != want {
+			t.Errorf("%s: %t, want %t", path, got, want)
+		}
+	}
+	if leadsInto("relative", mount) != true {
+		t.Error("nobody knows where a relative path leads")
 	}
 }
 

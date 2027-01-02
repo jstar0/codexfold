@@ -1,4 +1,4 @@
-//go:build !windows && !darwin
+//go:build !windows && !darwin && !linux
 
 package mountid
 
@@ -7,5 +7,5 @@ import "time"
 func listen(Own) (end func(), err error) { return func() {}, nil }
 
 // Answers reports whether the service of the mount at mountPoint still answers.
-// Only Windows and macOS need to ask before they read.
+// Nothing can be mounted here.
 func Answers(string, time.Duration) error { return nil }

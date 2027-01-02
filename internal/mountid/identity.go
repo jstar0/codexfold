@@ -15,6 +15,10 @@ const (
 	prefixV2 = "codexfold-v2:"
 )
 
+// ErrSilent means that a mount is there and does not answer. Nothing in it may be
+// touched.
+var ErrSilent = errors.New("the mount did not answer")
+
 type Identity struct {
 	Version     int
 	Nonce       string

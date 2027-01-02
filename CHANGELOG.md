@@ -38,6 +38,13 @@ pre-1.0, so a minor version may contain compatibility changes.
   **Uninstall** on Windows.
 - On macOS, commands waited for ever when the file system was mounted and did not
   answer. Turning CodexFold off works then as well.
+- On Linux and Windows, CodexFold could not be turned off while its service hung.
+  `fs restore-all --apply` now ends a service that has given no sign of life for 30
+  seconds, and writes every file back. This also works when the service hangs in
+  the middle of it. On Linux, commands no longer wait for ever for a service that
+  hangs.
+- Without a mount, `fs restore-all --apply` waited up to 30 seconds for the service
+  in every round. Now it does so once.
 
 ## [0.6.0-beta.5] - 2027-01-01
 

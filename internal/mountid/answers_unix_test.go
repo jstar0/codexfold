@@ -1,6 +1,9 @@
+//go:build darwin || linux
+
 package mountid
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -11,7 +14,7 @@ func TestAFolderAnswersWithoutTheFileThatIsAskedFor(t *testing.T) {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
-	if err := Answers(t.TempDir(), 0); err == nil {
-		t.Error("no time to answer, and no error")
+	if err := Answers(t.TempDir(), 0); !errors.Is(err, ErrSilent) {
+		t.Errorf("no time to answer: %v", err)
 	}
 }

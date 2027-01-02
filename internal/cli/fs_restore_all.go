@@ -11,17 +11,20 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/service"
@@ -97,6 +100,9 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 // while when many were written. restorePause is how long it waits between tries.
 var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
 
+// restoreLook is how often restoring looks whether the service still works.
+var restoreLook = 5 * time.Second
+
 // deletionClock tells how long no deletion has ended. Tests have their own.
 var deletionClock = time.Now
 
@@ -131,7 +137,18 @@ func newFSRestoreAllCommand() *cobra.Command {
 			}
 			result, err := restoreAll(command.Context(), home, store, mount, nativeRoot, apply)
 			// Said whatever became of the rest: the store may be deleted next.
-			stored, listErr := storedOnly(command.Context(), home, store, nativeRoot)
+			silent := sync.OnceValue(func() error {
+				if err := mountHealthProbe(mount); errors.Is(err, mountid.ErrSilent) {
+					return err
+				}
+				return nil
+			})
+			stored, listErr := storedOnly(command.Context(), home, store, nativeRoot, func(path string) error {
+				if leadsInto(path, mount) {
+					return silent()
+				}
+				return nil
+			})
 			result.StoredOnly, err = stored, errors.Join(err, listErr)
 			if jsonOutput {
 				if writeErr := writeJSON(command, result); writeErr != nil {
@@ -266,6 +283,27 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			if inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true}); err == nil {
 				known = append(known, "--store-bytes", strconv.FormatInt(inventory.TotalPhysicalBytes, 10))
 			}
+			// The service may hang or end in the middle. Every file would then
+			// wait in vain, so the rest is left to the next round.
+			var changed atomic.Bool
+			var watchErr error
+			roundDone, watchDone := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(watchDone)
+				for {
+					select {
+					case <-roundDone:
+						return
+					case <-time.After(restoreLook):
+					}
+					now, err := owner.takeOver(ctx)
+					if err != nil || now != withoutMount {
+						watchErr = err
+						changed.Store(true)
+						return
+					}
+				}
+			}()
 			next := make(chan string)
 			var mu sync.Mutex
 			var workers sync.WaitGroup
@@ -287,14 +325,16 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				})
 			}
 			for _, id := range pending {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || changed.Load() {
 					break
 				}
 				next <- id
 			}
 			close(next)
 			workers.Wait()
-			if err := ctx.Err(); err != nil {
+			close(roundDone)
+			<-watchDone
+			if err := cmp.Or(ctx.Err(), watchErr); err != nil {
 				return result, err
 			}
 		}
@@ -399,15 +439,19 @@ type mountlessService struct {
 
 	cancel context.CancelFunc
 	ended  chan error
+
+	other otherService
 }
 
-// mountPatience is how long a service that holds its lock may take to mount.
+// mountPatience is how long a service that holds its lock may take to mount, and
+// how long it may be silent. It is waited for once, not for every file.
 var mountPatience = 30 * time.Second
 
 // takeOver reports whether files have to be written back without the mount. It
 // starts the missing service unless another one runs, which then answers itself.
+// One that hangs is ended.
 func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
-	for began := time.Now(); ; {
+	for {
 		if m.ended != nil {
 			select {
 			case err := <-m.ended:
@@ -417,20 +461,26 @@ func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
 				return true, nil
 			}
 		}
-		if mountHealthProbe(m.mount) == nil {
+		asked := time.Now()
+		err := mountHealthProbe(m.mount)
+		if err == nil {
+			m.other = otherService{}
 			return false, nil
 		}
-		err := m.start(ctx)
+		if !errors.Is(err, mountid.ErrSilent) {
+			m.other.silentSince = time.Time{}
+		} else if m.other.silentSince.IsZero() {
+			m.other.silentSince = asked
+		}
+		err = m.start(ctx)
 		if err == nil {
 			continue
 		}
 		if !errors.Is(err, service.ErrProcessLockHeld) {
 			return false, fmt.Errorf("write files back without the mount: %w", err)
 		}
-		// It is starting, or it tries to mount again and again and lets go of
-		// its lock in between.
-		if time.Since(began) > mountPatience {
-			return true, nil
+		if ready, err := m.other.mayBeAsked(filepath.Join(m.store, "fs", "service.lock")); ready || err != nil {
+			return ready, err
 		}
 		select {
 		case <-ctx.Done():
@@ -438,6 +488,59 @@ func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// otherService is a running service whose mount does not work.
+type otherService struct {
+	silentSince time.Time // since when its mount does not answer
+
+	pid          int // 0 when a full disk had no room for it
+	heldSince    time.Time
+	progress     string
+	stoppedSince time.Time // since when it has not run at all
+	ended        time.Time
+}
+
+// mayBeAsked reports whether the service has had its time to mount and shows a
+// sign of life, so that it can do its part without a mount. Until then it may be
+// starting, or it tries to mount again and again and lets go of its lock in
+// between.
+//
+// A service that gives no sign of life for mountPatience is ended. What programs
+// wrote is safe, and those that wait for the mount go on with an error.
+func (o *otherService) mayBeAsked(lockPath string) (bool, error) {
+	lock, err := service.InspectProcessLock(lockPath)
+	if err == nil && !lock.Held {
+		return false, nil // It has just let go.
+	}
+	now := time.Now()
+	if lock.PID != o.pid || o.heldSince.IsZero() {
+		*o = otherService{silentSince: o.silentSince, pid: lock.PID, heldSince: now}
+	}
+	patient := now.Sub(o.heldSince) <= mountPatience
+	if !service.CanEndHanging || o.pid == 0 {
+		return !patient, nil
+	}
+	if !o.ended.IsZero() {
+		if now.Sub(o.ended) > mountPatience {
+			return false, fmt.Errorf("the service hangs and cannot be ended (process %d). Restart the computer and try again", o.pid)
+		}
+		return false, nil
+	}
+	if progress := service.ProcessProgress(o.pid); progress == "" || progress != o.progress {
+		o.progress, o.stoppedSince = progress, now
+	}
+	silent := !o.silentSince.IsZero()
+	if stopped := now.Sub(o.stoppedSince); stopped <= mountPatience && !(silent && now.Sub(o.silentSince) > mountPatience) {
+		// One that works does something every second. One that has just stopped is
+		// not asked, but watched until its time is up.
+		return !patient && !silent && stopped < mountPatience/6, nil
+	}
+	if err := service.EndHanging(lockPath, o.pid); err != nil {
+		return false, err
+	}
+	o.ended, o.silentSince = now, time.Time{}
+	return false, nil
 }
 
 func (m *mountlessService) start(ctx context.Context) error {
@@ -488,7 +591,11 @@ func plainReason(reason string) string {
 // is listed as well. The record of a session that got its file back outside the
 // store stays, and is not listed: the file has a record of its own once it is
 // folded again.
-func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
+//
+// hangs says whether looking up a path would never return, because it leads
+// through a mount that does not answer. That only counts when nothing else says
+// where the content of a session is.
+func storedOnly(ctx context.Context, home, store, nativeRoot string, hangs func(path string) error) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -528,8 +635,18 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 				continue
 			}
 		}
-		if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
-			continue
+		// While CodexFold is on, an ordinary file is under the native root, and
+		// its own path leads through the mount.
+		if native, err := canonicalNativeRoute(home, nativeRoot, manifest.Session.RolloutPath); err == nil {
+			if info, err := os.Lstat(native); err == nil && info.Mode().IsRegular() {
+				continue
+			}
+		}
+		unknown := hangs(manifest.Session.RolloutPath)
+		if unknown == nil {
+			if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
+				continue
+			}
 		}
 		if bySize == nil {
 			if bySize, err = sessionFilesBySize(home, nativeRoot); err != nil {
@@ -546,11 +663,61 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 				break
 			}
 		}
+		if !moved && unknown != nil {
+			return nil, fmt.Errorf("look for the file of session %s: %w", id, unknown)
+		}
 		if !moved {
 			found = append(found, id)
 		}
 	}
 	return found, nil
+}
+
+// leadsInto reports whether path leads to or through the mount, and follows the
+// links in it. It never touches the mount, which may not answer.
+func leadsInto(path, mount string) bool {
+	mounts := []string{filepath.Clean(mount)}
+	if parent, err := realFolder(filepath.Dir(mount)); err == nil {
+		mounts = append(mounts, filepath.Join(strings.TrimPrefix(parent, `\\?\`), filepath.Base(mount)))
+	}
+	path = filepath.Clean(path)
+	for range 40 { // as many links as Linux follows
+		root := filepath.VolumeName(path) + string(filepath.Separator)
+		if !strings.HasPrefix(path, root) {
+			return true // Nobody knows where it leads.
+		}
+		at, rest, linked := root, path[len(root):], false
+		for rest != "" && !linked {
+			var name string
+			name, rest, _ = strings.Cut(rest, string(filepath.Separator))
+			next := filepath.Join(at, name)
+			if slices.ContainsFunc(mounts, func(mount string) bool {
+				return next == mount || runtime.GOOS == "windows" && strings.EqualFold(next, mount)
+			}) {
+				return true
+			}
+			info, err := os.Lstat(next)
+			if err != nil {
+				return false // Nothing is there, so nothing is looked up behind it.
+			}
+			if info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+				at = next
+				continue
+			}
+			target, err := os.Readlink(next)
+			if err != nil {
+				return true
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(at, target)
+			}
+			path, linked = filepath.Join(target, rest), true
+		}
+		if !linked {
+			return false
+		}
+	}
+	return true
 }
 
 // writtenBack returns the hashes of the records whose sessions got an ordinary

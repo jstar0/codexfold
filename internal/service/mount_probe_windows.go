@@ -53,7 +53,7 @@ func readMountIdentity(path string) ([]byte, error) {
 	case answer := <-answers:
 		return answer.value, answer.err
 	case <-time.After(mountAnswerTimeout):
-		return nil, fmt.Errorf("the mount did not answer within %s", mountAnswerTimeout)
+		return nil, fmt.Errorf("%w within %s", mountid.ErrSilent, mountAnswerTimeout)
 	}
 }
 
