@@ -30,19 +30,27 @@ jobs:
       - run: |
           curl -fsSL -o r.zip https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip
           ditto -x -k r.zip .
-          mkdir -p "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" pictures
+          mkdir -p "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions"
           printf 'A test session\n' > "$HOME/.codex/sessions/example.bin"
           app="$PWD/CodexFoldFSKit.app"; cli="$app/Contents/Helpers/codexfold"; bin="$HOME/Library/Application Support/CodexFold/codexfold"
-          failed=0
-          for round in 1 2 3 4 5 6; do
-            start=$(date +%s)
-            if "$cli" fs service install --apply --frontend native-fskit --canonical-namespace --binary "$bin" --binary-source "$cli" --fskit-app-source "$app" > out.txt 2>&1; then
-              echo "round $round: mounted after $(( $(date +%s) - start )) s"
-            else
-              failed=1; echo "round $round: FAILED after $(( $(date +%s) - start )) s"; cat out.txt
-              tail -40 "$HOME/.codex/fold-store/fs/logs/"*.log 2>/dev/null || find "$HOME/.codex" -name '*.log'
-              log show --last 3m --style compact --predicate 'process == "fskitd" OR process == "fskit_agent" OR process == "extensionkitservice" OR process == "pkd" OR process == "amfid" OR process == "syspolicyd" OR process CONTAINS "CodexFold"' > pictures/round-$round.txt 2>&1 || true
+          settings="$HOME/Library/Group Containers/group.com.apple.fskit.settings/enabledModules.plist"
+          log="$HOME/.codex/fold-store/service/logs/stderr.log"
+          show() { echo "  agent: $(ps -axo pid,lstart,comm | grep '[f]skit_agent')"; echo "  plist: $(stat -f %Sm "$settings" 2>&1) $(plutil -convert json -o - "$settings" 2>&1)"; pluginkit -mAv -p com.apple.fskit.fsmodule | grep -i codexfold; }
+          mounted() { mount | grep -q "fold-fs"; }
+          for round in 1 2 3 4; do
+            echo "=== round $round"; date; show
+            "$cli" fs service install --apply --frontend native-fskit --canonical-namespace --binary "$bin" --binary-source "$cli" --fskit-app-source "$app" > out.txt 2>&1 &
+            waited=0; while ! mounted && [ $waited -lt 20 ]; do sleep 1; waited=$((waited+1)); done
+            if mounted; then echo "  MOUNTED after $waited s"; else
+              echo "  NOT MOUNTED after 20 s"; show; tail -5 "$log"
+              case $(( (round + ${{ matrix.number }}) % 2 )) in
+                0) echo "  end the agent as the user"; killall fskit_agent; echo "  $?";;
+                1) echo "  write the list again"; python3 -c "import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); plistlib.dump(d,open(p,'wb'))" "$settings"; sleep 5; mounted || { echo "  no, end the agent"; killall fskit_agent; };;
+              esac
+              waited=0; while ! mounted && [ $waited -lt 30 ]; do sleep 1; waited=$((waited+1)); done
+              if mounted; then echo "  MOUNTED after $waited s more"; else echo "  STILL NOT"; show; tail -3 "$log"; fi
             fi
+            wait || true; tail -2 out.txt
             "$bin" fs service stop --apply > /dev/null 2>&1 || "$cli" fs service stop --apply || true
             osascript -e 'tell application id "vip.jstar.codexfold.fskitprofileprobe" to quit' || true
             pkill -9 -f CodexFoldFSKit || true
@@ -50,7 +58,3 @@ jobs:
             rm -rf "$HOME/Applications/CodexFoldFSKit.app" "$HOME/Library/Application Support/CodexFold" "$HOME/.codex/fold-store" "$HOME"/Library/LaunchAgents/*codexfold*
             sleep 2
           done
-          exit $failed
-      - if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with: { name: "signed-${{ matrix.number }}", path: pictures, retention-days: 3 }
