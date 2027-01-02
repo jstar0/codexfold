@@ -75,9 +75,25 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
+**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, three times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966)), with 300 generated files. Fedora had SELinux on, as it comes. Nothing had to be changed for either of them.
+
+| | Result |
+|---|---|
+| Installing, and the real Codex CLI going on with its session, with a local program standing in for the model | Works |
+| Turning on and folding everything | Works, files unchanged |
+| Restarting right after writing to folded files | The service starts by itself at sign-in, files unchanged |
+| Updating from v0.6.0-beta.5 | Works, files unchanged |
+| Killing the service, 9 times on each | Files can be used again after 2.4 to 3.0 seconds |
+| Power cut while writing, 9 times on each | Every write that was confirmed is there, and no file is damaged |
+| TENMIN | |
+| Turning off and removing, then restarting | Every file is an ordinary file again, unchanged. Nothing of CodexFold runs |
+| What SELinux on Fedora refused | Nothing. Resetting the labels of the files with `restorecon` changes nothing either |
+
+Arch does not come with `fuse3`; `setup status` says so. Somebody whom an administrator has confined with SELinux (`staff_u` or `user_u`, which is not how Fedora comes) may not start services of their own, so CodexFold cannot be turned on there. The setup says so, and every file stays as it was.
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
-**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
+**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu, Debian, Fedora and Arch.
 
 ## macOS
 

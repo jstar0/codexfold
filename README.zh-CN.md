@@ -90,7 +90,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 **从早期版本升级？** 在 Linux 和 macOS 上，旧版可能丢失 Codex 压缩过的会话。所有系统上还可能遇到一个罕见问题，重启后读不出某个折叠文件。请先看 [v0.6.0-beta.4 的升级与恢复说明](docs/releases/v0.6.0-beta.4.md)。
 
 <table>
-<tr><td nowrap><b>Linux</b></td><td>下载就能装，有托盘和窗口，在 Ubuntu 22.04、24.04、26.04 上测过</td><td nowrap><a href="docs/install.zh-CN.md#linux">安装</a></td></tr>
+<tr><td nowrap><b>Linux</b></td><td>下载就能装，有托盘和窗口，在 Ubuntu 22.04、24.04、26.04、Fedora 45 和 Arch Linux 上测过</td><td nowrap><a href="docs/install.zh-CN.md#linux">安装</a></td></tr>
 <tr><td nowrap><b>macOS 26 及以上</b></td><td><a href="https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_macos_universal.zip">下载通用版</a>，已签名并通过 Apple 公证。用终端安装，无需开发者账号</td><td nowrap><a href="docs/install.zh-CN.md#macos">安装</a></td></tr>
 <tr><td nowrap><b>Windows</b></td><td>下载一个文件就能装，有托盘和窗口，在 Windows 11 上测过</td><td nowrap><a href="docs/install.zh-CN.md#windows">安装</a></td></tr>
 </table>

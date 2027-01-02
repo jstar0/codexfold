@@ -8,7 +8,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
 ## Linux
 
-在 Ubuntu 22.04、24.04 和 26.04 上测过。需要 systemd 用户会话和 FUSE3。
+在 Ubuntu 22.04、24.04、26.04、Fedora 45 和 Arch Linux 上测过。需要 systemd 用户会话和 FUSE3。Fedora 自带 FUSE3，其他系统要装 `fuse3` 这个包。
 
 1. 从 [Releases](https://github.com/jstar0/codexfold/releases) 下载 Linux 版，解压后在那个文件夹里运行：
 
@@ -25,7 +25,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 **没有桌面的机器**，关掉 Codex，在解压出来的文件夹里运行：
 
 ```bash
-sudo apt install fuse3
+sudo apt install fuse3    # Arch：sudo pacman -S fuse3
 ./codexfold setup start --apply --codex-compression-off
 ```
 

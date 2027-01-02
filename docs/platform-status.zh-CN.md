@@ -75,9 +75,25 @@
 
 另外在 Ubuntu 22.04 和 26.04 上[卸载了 `fuse3`](https://github.com/jstar0/codexfold/actions/runs/53290172635)，约一分钟后再装回来，装好后挂载立刻恢复。缺这个软件包时，窗口十秒后就会写明；这一点是用模拟的服务状态测的。
 
+**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了三轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)）。Fedora 的 SELinux 按默认开着。两个系统都不需要改动。
+
+| | 结果 |
+|---|---|
+| 安装，并用真正的 Codex CLI 继续会话，模型由本地程序代替 | 正常 |
+| 启用并全部折叠 | 正常，文件不变 |
+| 往折好的文件里写入后马上重启 | 登录后服务自己启动，文件不变 |
+| 从 v0.6.0-beta.5 更新 | 正常，文件不变 |
+| 强制结束服务，各 9 次 | 2.4 到 3.0 秒后文件又能用 |
+| 写入时断电，各 9 次 | 已确认的写入都在，没有文件损坏 |
+| TENMIN | |
+| 停用、移除，再重启 | 都变回普通文件，内容不变，没有 CodexFold 的程序在运行 |
+| Fedora 的 SELinux 拦下的操作 | 没有。用 `restorecon` 重设文件标签也没有影响 |
+
+Arch 没有自带 `fuse3`，`setup status` 会提示。管理员用 SELinux 限制过的账户（`staff_u` 或 `user_u`，Fedora 默认不是这样）不能启动自己的服务，所以用不了 CodexFold。安装程序会说明，文件都保持原样。
+
 **托盘和窗口**：CI 每次都在 Ubuntu 22.04 和 26.04 上打开真正的窗口，并安装、移除一遍。另外在 Ubuntu 26.04 的 GNOME 上手动用过，包括深色、浅色、大字号、中文和英文。
 
-**没测过**：长期日常使用、KDE 等其他桌面、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
+**没测过**：长期日常使用、KDE 等其他桌面、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu、Debian、Fedora 和 Arch 以外的发行版。
 
 ## macOS
 
