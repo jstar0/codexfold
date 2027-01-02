@@ -703,29 +703,44 @@ func (f *Filesystem) publishManagedNamespaceLocked(n managedNamespace) error {
 	if f.namespaceStore == "" {
 		return errors.New("managed file rename requires a configured store")
 	}
-	directory := filepath.Join(f.namespaceStore, "fs")
+	written, err := f.writeManagedNamespaceLocked(n)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(written)
+	return f.placeManagedNamespaceLocked(n, written)
+}
+
+var writeNamespaceData = (*os.File).Write
+
+// writeManagedNamespaceLocked writes the list beside the current one.
+func (f *Filesystem) writeManagedNamespaceLocked(n managedNamespace) (written string, err error) {
 	n.Version = managedNamespaceVersion
 	data, err := json.MarshalIndent(n, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
-	temporary, err := os.CreateTemp(directory, ".namespace-*.tmp")
+	temporary, err := os.CreateTemp(filepath.Join(f.namespaceStore, "fs"), ".namespace-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(append(data, '\n')); err != nil {
-		temporary.Close()
-		return err
+	_, err = writeNamespaceData(temporary, append(data, '\n'))
+	if err == nil {
+		err = temporary.Sync()
 	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return err
+	if err = errors.Join(err, temporary.Close()); err != nil {
+		_ = os.Remove(temporary.Name())
+		return "", err
 	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := replacefile.Replace(temporary.Name(), filepath.Join(directory, "namespace.json")); err != nil {
+	return temporary.Name(), nil
+}
+
+// placeManagedNamespaceLocked puts a list that was written before in the place of
+// the current one. That needs no room on the disk.
+func (f *Filesystem) placeManagedNamespaceLocked(n managedNamespace, written string) error {
+	directory := filepath.Join(f.namespaceStore, "fs")
+	n.Version = managedNamespaceVersion
+	if err := replacefile.Replace(written, filepath.Join(directory, "namespace.json")); err != nil {
 		return err
 	}
 	// The rename is already visible, so memory must agree even if directory
@@ -876,8 +891,11 @@ func (f *Filesystem) cleanupRenamedNativeLocked(name string, cleanup nativeRenam
 // Native replacement is a namespace operation, not a compression job. Record
 // intent first, use the native rename, then publish native authority. A restart
 // completes the intent by matching the source inode, never by guessing bytes.
+// That works only until somebody changes the file, so an intent that is settled
+// must not stay on the disk: the service could never start again. Hence what
+// comes after the rename is written before it, while an error can still be told.
 // place renames the file, or gives it a second name.
-func (f *Filesystem) importNative(oldPath, newPath string, place func(source, target string) error) syscall.Errno {
+func (f *Filesystem) importNative(oldPath, newPath string, place func(source, target string) error, second bool) syscall.Errno {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.namespaceStore == "" {
@@ -916,19 +934,44 @@ func (f *Filesystem) importNative(oldPath, newPath string, place func(source, ta
 		}
 		n.Move.SHA256 = digest
 	}
+	willStay := second || sameFile(target, n.Move.ObjectID)
+	after := f.cloneManagedNamespaceLocked()
+	after.Move = n.Move
+	applyNativeRename(&after, willStay)
+	written, err := f.writeManagedNamespaceLocked(after)
+	if err != nil {
+		return errnoFor(err)
+	}
+	defer os.Remove(written)
+	before, err := f.keepManagedNamespaceLocked(written)
+	if err != nil {
+		return errnoFor(err)
+	}
+	defer os.Remove(before)
 	if err := f.publishManagedNamespaceLocked(n); err != nil {
 		return errnoFor(err)
 	}
 	if err := place(source, target); err != nil {
 		n.Move = nil
-		_ = f.publishManagedNamespaceLocked(n)
+		if f.publishManagedNamespaceLocked(n) != nil {
+			_ = f.placeManagedNamespaceLocked(n, before)
+			f.managedNamespace = n
+		}
 		return errnoFor(err)
 	}
 	stays := sameFile(source, n.Move.ObjectID)
-	applyNativeRename(&n, stays)
+	if stays != willStay {
+		applyNativeRename(&n, stays)
+		err = f.publishManagedNamespaceLocked(n)
+	} else {
+		n = after
+		if err = f.placeManagedNamespaceLocked(n, written); err != nil {
+			err = f.publishManagedNamespaceLocked(n)
+		}
+	}
 	// The durable intent is sufficient for recovery even if the final metadata
 	// sync fails after the OS rename. Do not report failure for a completed move.
-	if err := f.publishManagedNamespaceLocked(n); err != nil {
+	if err != nil {
 		f.managedNamespace = n
 	}
 	delete(f.paths, newPath)
@@ -943,6 +986,16 @@ func (f *Filesystem) importNative(oldPath, newPath string, place func(source, ta
 	f.bumpDirectoryGenerationLocked(path.Dir(newPath), time.Now())
 	f.bumpNamespaceVersion()
 	return 0
+}
+
+// keepManagedNamespaceLocked gives the list on the disk a second name, next to
+// written, or writes it again where there are no second names.
+func (f *Filesystem) keepManagedNamespaceLocked(written string) (string, error) {
+	kept := strings.TrimSuffix(written, ".tmp") + "-before.tmp"
+	if os.Link(filepath.Join(f.namespaceStore, "fs", "namespace.json"), kept) == nil {
+		return kept, nil
+	}
+	return f.writeManagedNamespaceLocked(f.managedNamespace)
 }
 
 // reuseDeletedName gives the name of a deleted folded session back to ordinary
