@@ -113,7 +113,7 @@ Changing the old id in place was rejected: its manifest and its data would both 
 
 Every change of more than one file is written to a journal first. At start the daemon goes through it before it mounts anything: a step whose result is already the answer is completed, any other is undone. A reservation that never became a folded file is dropped.
 
-An unmounted `fold-fs` stays empty and read-only until a mount that identifies itself as CodexFold is there. When the daemon is killed on Linux, its mount stays behind and answers every request with an error until the next daemon replaces it, so nothing can be written into the empty folder. systemd or launchd restarts the daemon, and on macOS a supervisor puts the mount back. CodexFold restarts only its own parts, never Codex.
+An unmounted `fold-fs` stays empty and read-only until a mount that identifies itself as CodexFold is there. When the daemon is killed on Linux, its mount stays behind and answers every request with an error until the next daemon replaces it, so nothing can be written into the empty folder. systemd or launchd restarts the daemon, and on macOS a supervisor puts the mount back. When the mount does not come up on Linux or Windows, the daemon stays and tries again after 1, 2, 4, 8 and then every 10 seconds. After 6 attempts a new process takes over, and after that one every 30. CodexFold restarts only its own parts, never Codex.
 
 A failure that heals within ten seconds is recorded and not shown. After that there is one window with the reason, the effect and what to do.
 

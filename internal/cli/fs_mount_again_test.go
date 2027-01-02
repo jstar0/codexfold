@@ -102,6 +102,11 @@ func TestANewProcessTriesWhenTheMountStaysAway(t *testing.T) {
 		if again := keep(t, record, time.Hour, never...); len(again.attempts) != 6 {
 			t.Errorf("after a mount that lasted: %d attempts", len(again.attempts))
 		}
+		// Whoever turns it on again later does not wait for all the attempts.
+		time.Sleep(mountRecordLasts)
+		if later := keep(t, record, time.Hour, never...); len(later.attempts) != 6 {
+			t.Errorf("a while later: %d attempts", len(later.attempts))
+		}
 	})
 }
 

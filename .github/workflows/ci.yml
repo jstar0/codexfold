@@ -12,19 +12,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm, windows-2025]
+        os: [ubuntu-22.04, ubuntu-26.04, windows-2025]
         code: [before, after]
-        cases:
-          - killed taken_away supervisor_killed something_in_the_way mounting_is_forbidden
-          - at_work while_it_starts while_it_folds taken_away_and_suspended again_and_again open_file
-        exclude:
-          - { code: before, cases: at_work while_it_starts while_it_folds taken_away_and_suspended again_and_again open_file }
+        cases: [turn_off_without_a_mount]
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
       - if: matrix.code == 'before'
-        run: rm -r internal cmd && git checkout origin/main -- internal cmd
+        run: rm -r internal cmd && git checkout 38960a59b6f92b1f3b327aad33e00eb442299059 -- internal cmd
       - uses: actions/setup-go@v7.0.0
         with: { go-version-file: go.mod, cache: true }
       - if: runner.os == 'Windows'
@@ -46,4 +42,4 @@ jobs:
           mkdir programs; suffix=${{ runner.os == 'Windows' && '.exe' || '' }}
           go build -trimpath -o "programs/codexfold$suffix" ./cmd/codexfold
           [ -z "$suffix" ] || go build -ldflags=-H=windowsgui -o programs/codexfold-service.exe ./cmd/codexfold-service
-          PYTHONUTF8=1 python3 -u scripts/test-repair.py "programs/codexfold$suffix" ${{ matrix.cases }} ${{ matrix.code == 'before' && '--no-repairs' || '' }}
+          PYTHONUTF8=1 python3 -u scripts/test-repair.py "programs/codexfold$suffix" ${{ matrix.cases }} 

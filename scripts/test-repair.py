@@ -249,17 +249,23 @@ def services_during(name, seconds):
     return seen - {0}
 
 
-def something_in_the_way():
-    """A file is where the mount belongs, until somebody takes it away."""
-    def put():
-        MOUNT.mkdir(exist_ok=True)
-        MOUNT.chmod(0o700)
-        (MOUNT / "in the way").write_text("made up")
-    restart(put)
-    until("a service", service)
-    seen = services_during("something_in_the_way", 12)
+def put_something_in_the_way():
+    MOUNT.mkdir(exist_ok=True)
+    MOUNT.chmod(0o700)
+    (MOUNT / "in the way").write_text("made up")
+
+
+def take_it_away():
     MOUNT.chmod(0o700)
     (MOUNT / "in the way").unlink()
+
+
+def something_in_the_way():
+    """A file is where the mount belongs, until somebody takes it away."""
+    restart(put_something_in_the_way)
+    until("a service", service)
+    seen = services_during("something_in_the_way", 12)
+    take_it_away()
     if REPAIRS and len(seen) != 1:
         raise AssertionError("the service did not stay")
 
@@ -499,6 +505,25 @@ def mount_slow_disk():
     run("sudo", "chown", f"{os.getuid()}:{os.getgid()}", WORK)
 
 
+def turn_off_without_a_mount():
+    """The service never had one, and goes on trying while the files are written back."""
+    for index in range(20):  # It still has to clear these away.
+        for folder in (HOME, EXPECTED):
+            (folder / DAY / f"rollout-{index}.jsonl").unlink()
+    restart(put_something_in_the_way)
+    until("a service", service)
+    first = service()
+    until("the service that tries for longer", lambda: service() not in (0, first))
+    sleep(10)
+    begin = monotonic()
+    status, output = finish([PROGRAM, "fs", "restore-all", "--apply"], 400)
+    print(f"restore-all without a mount: {status} after {monotonic() - begin:.0f} s", flush=True)
+    if status != 0:
+        print(output.decode(errors="replace")[-3000:], flush=True)
+    run(PROGRAM, "fs", "service", "stop", "--apply")
+    take_it_away()
+
+
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     if CHOSEN == ["slow_disk"]:
@@ -554,9 +579,12 @@ def main():
         if len(CHOSEN) != 1:
             sleep(1.5 * LIMIT)
     if service() and mounted():
-        run(PROGRAM, "fs", "restore-all", "--apply", timeout=300)
-        run(PROGRAM, "fs", "service", "stop", "--apply")
-        run(PROGRAM, "fs", "namespace", "deactivate", "--apply")
+        if REPAIRS and (not CHOSEN or "turn_off_without_a_mount" in CHOSEN):
+            turn_off_without_a_mount()
+        else:
+            run(PROGRAM, "fs", "restore-all", "--apply", timeout=300)
+            run(PROGRAM, "fs", "service", "stop", "--apply")
+        run(PROGRAM, "fs", "namespace", "deactivate", "--apply", check=False)
         ordinary = not leads_elsewhere(HOME / "sessions") and not mounted() and same()
         print("turned off:", "every file is the same" if ordinary else "FAILED", flush=True)
         failed = failed or not ordinary
