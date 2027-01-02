@@ -22,6 +22,7 @@ import (
 	"github.com/jstar0/codexfold/internal/codex"
 	"github.com/jstar0/codexfold/internal/fold"
 	"github.com/jstar0/codexfold/internal/mountfs"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/jstar0/codexfold/internal/nativezst"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/service"
@@ -131,7 +132,12 @@ func newFSRestoreAllCommand() *cobra.Command {
 			}
 			result, err := restoreAll(command.Context(), home, store, mount, nativeRoot, apply)
 			// Said whatever became of the rest: the store may be deleted next.
-			stored, listErr := storedOnly(command.Context(), home, store, nativeRoot)
+			// The files of such sessions are looked for in the mount too.
+			var stored []string
+			listErr := mountHealthProbe(mount)
+			if !errors.Is(listErr, mountid.ErrSilent) {
+				stored, listErr = storedOnly(command.Context(), home, store, nativeRoot)
+			}
 			result.StoredOnly, err = stored, errors.Join(err, listErr)
 			if jsonOutput {
 				if writeErr := writeJSON(command, result); writeErr != nil {
@@ -399,15 +405,19 @@ type mountlessService struct {
 
 	cancel context.CancelFunc
 	ended  chan error
+
+	other otherService
 }
 
-// mountPatience is how long a service that holds its lock may take to mount.
+// mountPatience is how long a service that holds its lock may take to mount, and
+// how long it may be silent. It is waited for once, not for every file.
 var mountPatience = 30 * time.Second
 
 // takeOver reports whether files have to be written back without the mount. It
 // starts the missing service unless another one runs, which then answers itself.
+// One that hangs is ended.
 func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
-	for began := time.Now(); ; {
+	for {
 		if m.ended != nil {
 			select {
 			case err := <-m.ended:
@@ -417,20 +427,26 @@ func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
 				return true, nil
 			}
 		}
-		if mountHealthProbe(m.mount) == nil {
+		asked := time.Now()
+		err := mountHealthProbe(m.mount)
+		if err == nil {
+			m.other = otherService{}
 			return false, nil
 		}
-		err := m.start(ctx)
+		if !errors.Is(err, mountid.ErrSilent) {
+			m.other.silentSince = time.Time{}
+		} else if m.other.silentSince.IsZero() {
+			m.other.silentSince = asked
+		}
+		err = m.start(ctx)
 		if err == nil {
 			continue
 		}
 		if !errors.Is(err, service.ErrProcessLockHeld) {
 			return false, fmt.Errorf("write files back without the mount: %w", err)
 		}
-		// It is starting, or it tries to mount again and again and lets go of
-		// its lock in between.
-		if time.Since(began) > mountPatience {
-			return true, nil
+		if ready, err := m.other.mayBeAsked(filepath.Join(m.store, "fs", "service.lock")); ready || err != nil {
+			return ready, err
 		}
 		select {
 		case <-ctx.Done():
@@ -438,6 +454,58 @@ func (m *mountlessService) takeOver(ctx context.Context) (bool, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// otherService is a running service whose mount does not work.
+type otherService struct {
+	silentSince time.Time // since when its mount does not answer
+
+	pid          int // 0 when a full disk had no room for it
+	heldSince    time.Time
+	progress     string
+	stoppedSince time.Time // since when it has not run at all
+	ended        time.Time
+}
+
+// mayBeAsked reports whether the service has had its time to mount and shows a
+// sign of life, so that it can do its part without a mount. Until then it may be
+// starting, or it tries to mount again and again and lets go of its lock in
+// between.
+//
+// A service that gives no sign of life for mountPatience is ended. What programs
+// wrote is safe, and those that wait for the mount go on with an error.
+func (o *otherService) mayBeAsked(lockPath string) (bool, error) {
+	lock, err := service.InspectProcessLock(lockPath)
+	if err == nil && !lock.Held {
+		return false, nil // It has just let go.
+	}
+	now := time.Now()
+	if lock.PID != o.pid || o.heldSince.IsZero() {
+		*o = otherService{silentSince: o.silentSince, pid: lock.PID, heldSince: now}
+	}
+	patient := now.Sub(o.heldSince) <= mountPatience
+	if !service.CanEndHanging || o.pid == 0 {
+		return !patient, nil
+	}
+	if !o.ended.IsZero() {
+		if now.Sub(o.ended) > mountPatience {
+			return false, fmt.Errorf("the service hangs and cannot be ended (process %d). Restart the computer and try again", o.pid)
+		}
+		return false, nil
+	}
+	if progress := service.ProcessProgress(o.pid); progress == "" || progress != o.progress {
+		o.progress, o.stoppedSince = progress, now
+	}
+	silent := !o.silentSince.IsZero()
+	if stopped := now.Sub(o.stoppedSince); stopped <= mountPatience && !(silent && now.Sub(o.silentSince) > mountPatience) {
+		// One that works does something every second.
+		return !patient && !silent && stopped < 5*time.Second, nil
+	}
+	if err := service.EndHanging(lockPath, o.pid); err != nil {
+		return false, err
+	}
+	o.ended, o.silentSince = now, time.Time{}
+	return false, nil
 }
 
 func (m *mountlessService) start(ctx context.Context) error {

@@ -45,7 +45,7 @@ func TestAnswersTellsAServiceThatHangsFromOneThatWorks(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	if err := Answers(mountPoint, 200*time.Millisecond); err == nil || time.Since(started) > 2*time.Second {
+	if err := Answers(mountPoint, 200*time.Millisecond); !errors.Is(err, ErrSilent) || time.Since(started) > 2*time.Second {
 		t.Fatalf("%v after %s", err, time.Since(started))
 	}
 	close(hangs)

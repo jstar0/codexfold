@@ -62,7 +62,7 @@ func Answers(mountPoint string, timeout time.Duration) error {
 	case err := <-answers:
 		return err
 	case <-time.After(timeout):
-		return fmt.Errorf("its service did not answer within %s", timeout)
+		return fmt.Errorf("%w within %s", ErrSilent, timeout)
 	}
 }
 

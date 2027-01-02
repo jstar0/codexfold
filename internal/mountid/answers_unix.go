@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package mountid
 
 import (
@@ -13,8 +15,8 @@ func listen(Own) (end func(), err error) { return func() {}, nil }
 // Answers reports whether the mount at mountPoint still answers. When it does
 // not, nothing in the mount may be touched.
 //
-// A program that reads from a mount whose extension hangs waits inside the
-// system, and cannot even end. So another program asks, and is left behind when
+// A program that reads from a mount whose extension or service hangs waits
+// inside the system, and may not even be able to end. So another program asks, and is left behind when
 // nobody answers. It asks for a name that is new every time, because the system
 // answers by itself what was asked before.
 func Answers(mountPoint string, timeout time.Duration) error {
@@ -22,7 +24,7 @@ func Answers(mountPoint string, timeout time.Duration) error {
 		return nil
 	}
 	name := fmt.Sprintf(".codexfold-%d-%d", os.Getpid(), time.Now().UnixNano())
-	command := exec.Command("/usr/bin/stat", filepath.Join(mountPoint, name))
+	command := exec.Command("stat", filepath.Join(mountPoint, name))
 	if err := command.Start(); err != nil {
 		return err
 	}
@@ -36,6 +38,6 @@ func Answers(mountPoint string, timeout time.Duration) error {
 		return nil
 	case <-time.After(timeout):
 		_ = command.Process.Kill()
-		return fmt.Errorf("the mount did not answer within %s", timeout)
+		return fmt.Errorf("%w within %s", ErrSilent, timeout)
 	}
 }

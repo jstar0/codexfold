@@ -550,8 +550,14 @@ func TestRestoreAllWritesFilesBackWithoutAMount(t *testing.T) {
 	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || owner.ended != nil {
 		t.Fatalf("a second service was started: %t, %v", withoutMount, err)
 	}
-	// It tries to mount, fails, and lets go of its lock before the next try.
+	// The time to mount is waited for once, not before every round.
 	mountPatience = time.Minute
+	owner.other.heldSince = owner.other.heldSince.Add(-time.Minute)
+	began := time.Now()
+	if withoutMount, err := owner.takeOver(t.Context()); err != nil || !withoutMount || time.Since(began) > 30*time.Second {
+		t.Fatalf("the second round: %t, %v after %s", withoutMount, err, time.Since(began))
+	}
+	// It tries to mount, fails, and lets go of its lock before the next try.
 	time.AfterFunc(300*time.Millisecond, func() { _ = lock.Close() })
 
 	result, err := restoreAll(t.Context(), file.home, file.store, filepath.Join(file.home, "fold-fs"), native, true)

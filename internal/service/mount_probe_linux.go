@@ -63,7 +63,7 @@ func unescapeLinuxMountField(value string) string {
 }
 
 func validateMountIdentity(path string) error {
-	value, err := mountid.Read(path)
+	value, err := readMountIdentity(path)
 	if err != nil {
 		return err
 	}
