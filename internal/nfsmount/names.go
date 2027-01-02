@@ -2,16 +2,19 @@ package nfsmount
 
 import (
 	"bufio"
-	"crypto/rand"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // handleBytes is the length of a file handle: which table it is from, and the
@@ -21,84 +24,142 @@ const handleBytes = 16
 // rootID is the number of the mounted folder itself.
 const rootID = 1
 
+// rewriteWait is how long the table goes without a file after it could not be written.
+var rewriteWait = 5 * time.Second
+
 // names gives every file a number that stays when the file is renamed and that
 // no other file ever gets. macOS keeps the number of an open file, and goes on
 // with it when a new service answers. So the table is also in a file. It only
 // has to outlive the service, not the computer: without the computer the mount is
 // gone as well.
+//
+// A table that lacks a change would lead a program to another file. So when a
+// change cannot be written down, for example on a full disk, the whole file goes.
+// A program that has a file open then gets an error after the service restarts.
 type names struct {
 	mu     sync.Mutex
 	table  uint64
-	next   uint64
 	byPath map[string]uint64
 	byID   map[uint64]string
-	file   *os.File
-	err    error // why the last change could not be written down
+	moving []uint64 // the files that are being renamed or deleted
+	kept   string   // where the table is kept
+	record func(string)
+	file   *os.File  // nil while there is none
+	retry  time.Time // when to try again to write it
 }
 
 // openNames goes on with the table at path, or begins a new one.
-func openNames(path string) (*names, error) {
-	n := &names{next: rootID + 1, byPath: map[string]uint64{"/": rootID}, byID: map[uint64]string{rootID: "/"}}
-	if err := n.load(path); err != nil {
+func openNames(path string, record func(string)) (*names, error) {
+	n := &names{kept: path, record: record, byPath: map[string]uint64{"/": rootID}, byID: map[uint64]string{rootID: "/"}}
+	complete, lines, err := n.load()
+	if err != nil {
 		return nil, err
 	}
 	if n.table == 0 {
-		var random [8]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, err
-		}
-		n.table = binary.BigEndian.Uint64(random[:]) | 1
+		n.table = rand.Uint64() | 1
+		return n, n.rewrite()
 	}
-	// Written again without what is gone.
-	temporary := path + ".tmp"
-	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if lines > 2*len(n.byID)+1000 {
+		// Written again without what is gone. The old one does as well.
+		if file, err := n.write(path + ".tmp"); err != nil {
+			_ = os.Remove(path + ".tmp")
+		} else if err := os.Rename(path+".tmp", path); err != nil {
+			return nil, errors.Join(err, file.Close())
+		} else {
+			n.file = file
+			return n, nil
+		}
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("write down the numbers of files: %w", err)
+		return n, n.rewrite()
+	}
+	n.file = file
+	if err := file.Truncate(complete); err != nil { // the last line may be cut off
+		return n, n.rewrite()
+	}
+	return n, nil
+}
+
+func newTable(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+var createTable = newTable
+
+// write writes the whole table to path.
+func (n *names) write(path string) (*os.File, error) {
+	file, err := createTable(path)
+	if err != nil {
+		return nil, err
 	}
 	out := bufio.NewWriter(file)
-	fmt.Fprintf(out, "codexfold-names-v1 %d %d\n", n.table, n.next)
+	fmt.Fprintf(out, "codexfold-names-v1 %d\n", n.table)
 	for id, name := range n.byID {
-		if id != rootID {
+		if id != rootID && !slices.Contains(n.moving, id) {
 			_, _ = out.WriteString(nameLine(id, name))
 		}
 	}
-	if err := errors.Join(out.Flush(), os.Rename(temporary, path)); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("write down the numbers of files: %w", err)
+	if err := out.Flush(); err != nil {
+		return nil, errors.Join(err, file.Close())
 	}
-	n.file = file
-	return n, nil
+	return file, nil
+}
+
+// rewrite takes the file away and writes it anew, if there is room. It fails only
+// when a file that lacks something stays.
+func (n *names) rewrite() error {
+	if n.file != nil {
+		_ = n.file.Close()
+		n.file = nil
+	}
+	if time.Now().Before(n.retry) {
+		return nil
+	}
+	n.retry = time.Now().Add(rewriteWait)
+	if err := forgetNames(n.kept); err != nil {
+		return err
+	}
+	file, err := n.write(n.kept)
+	if err != nil {
+		return forgetNames(n.kept)
+	}
+	n.file, n.retry = file, time.Time{}
+	return nil
 }
 
 func nameLine(id uint64, name string) string {
 	return strconv.FormatUint(id, 10) + " " + strconv.Quote(name) + "\n"
 }
 
-func (n *names) load(path string) error {
-	data, err := os.ReadFile(path)
+// load reads the table. It returns where its last complete line ends and how many
+// it has.
+func (n *names) load() (complete int64, count int, err error) {
+	data, err := os.ReadFile(n.kept)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return 0, 0, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read the numbers of files: %w", err)
+		return 0, 0, fmt.Errorf("read the numbers of files: %w", err)
 	}
-	lines := strings.SplitAfter(string(data), "\n")
-	var table, next uint64
-	if count, _ := fmt.Sscanf(lines[0], "codexfold-names-v1 %d %d\n", &table, &next); count != 2 || table == 0 || next <= rootID {
-		return nil // Not one of ours. Whoever had a file open gets an error.
+	data = data[:bytes.LastIndexByte(data, '\n')+1]
+	first, rest, _ := strings.Cut(string(data), "\n")
+	table, err := strconv.ParseUint(strings.TrimPrefix(first, "codexfold-names-v1 "), 10, 64)
+	if err != nil || table == 0 {
+		return 0, 0, nil // Not one of ours. Whoever had a file open gets an error.
 	}
-	n.table, n.next = table, next
-	for _, line := range lines[1:] {
+	for line := range strings.Lines(rest) {
 		number, quoted, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
 		id, idErr := strconv.ParseUint(number, 10, 64)
 		name, nameErr := strconv.Unquote(quoted)
-		if !strings.HasSuffix(line, "\n") || idErr != nil || nameErr != nil || id <= rootID {
-			continue // The last line may be cut off.
+		if idErr != nil || nameErr != nil || id <= rootID {
+			return 0, 0, nil // as above; what was read so far has no handles in the new table
 		}
-		n.next = max(n.next, id+1)
+		count++
 		n.set(id, name)
 	}
-	return nil
+	n.table = table
+	return int64(len(data)), count, nil
 }
 
 // set makes name the place of id, in memory. An empty name forgets id.
@@ -118,8 +179,47 @@ func (n *names) set(id uint64, name string) {
 
 func (n *names) change(id uint64, name string) {
 	n.set(id, name)
-	if _, err := n.file.WriteString(nameLine(id, name)); err != nil {
-		n.err = err
+	n.note(id, name)
+}
+
+func (n *names) note(id uint64, name string) {
+	if n.file != nil {
+		if _, err := n.file.WriteString(nameLine(id, name)); err == nil {
+			return
+		}
+	}
+	if err := n.rewrite(); err != nil {
+		n.record(fmt.Sprintf("the numbers of files are wrong and cannot be taken away: %v", err))
+	}
+}
+
+// uncertain writes down that nobody knows where the files at these paths are,
+// until the returned function is called. One caller at a time. It is for the time in which they are
+// renamed or deleted: if the service ends in the middle of it, a program that has
+// one of them open gets an error, and not what is at its old place.
+func (n *names) uncertain(paths ...string) (settled func()) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for id, name := range n.byID {
+		if id != rootID && slices.ContainsFunc(paths, func(path string) bool {
+			return name == path || strings.HasPrefix(name, path+"/")
+		}) {
+			n.moving = append(n.moving, id)
+		}
+	}
+	for _, id := range n.moving {
+		n.note(id, "")
+	}
+	return func() {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		ids := n.moving
+		n.moving = nil
+		for _, id := range ids {
+			if name := n.byID[id]; name != "" {
+				n.note(id, name)
+			}
+		}
 	}
 }
 
@@ -130,8 +230,10 @@ func (n *names) id(name string) uint64 {
 	if id, known := n.byPath[name]; known {
 		return id
 	}
-	id := n.next
-	n.next++
+	id := rand.Uint64() >> 1 // some programs count with a sign
+	for id <= rootID || n.byID[id] != "" {
+		id = rand.Uint64() >> 1
+	}
 	n.change(id, name)
 	return id
 }
@@ -152,19 +254,19 @@ func (n *names) path(id uint64) (string, bool) {
 }
 
 // renamed records that the file at old is now at name, in the place of any other.
-// What is in a folder moves along with it.
+// What is in a folder moves along with it. uncertain surrounds it and writes it down.
 func (n *names) renamed(old, name string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for id, inside := range maps.Clone(n.byID) {
 		if rest, found := strings.CutPrefix(inside, old+"/"); found {
-			n.change(id, name+"/"+rest)
+			n.set(id, name+"/"+rest)
 		}
 	}
 	if id, known := n.byPath[old]; known {
-		n.change(id, name)
+		n.set(id, name)
 	} else if id, known := n.byPath[name]; known {
-		n.change(id, "")
+		n.set(id, "")
 	}
 }
 
@@ -192,9 +294,14 @@ func (n *names) find(handle []byte) (id uint64, path string, ok bool) {
 	return id, path, ok
 }
 
-func (n *names) close() error { return n.file.Close() }
+func (n *names) close() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.file != nil {
+		_ = n.file.Close()
+	}
+}
 
-// forgetNames removes the table. Only while nothing is mounted.
 func forgetNames(path string) error {
 	if err := os.Remove(filepath.Clean(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

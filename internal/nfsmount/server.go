@@ -751,6 +751,7 @@ func (s *server) take(request *decoder, reply *encoder, remove func(string) sysc
 	s.change(reply, directory, func(mountfs.Attr) syscall.Errno {
 		target := path.Join(directory.path, name)
 		s.opened.drop(s.names.known(target))
+		defer s.names.uncertain(target)()
 		errno := remove(target)
 		if errno == 0 || errno == syscall.ENOENT {
 			s.names.removed(target)
@@ -783,10 +784,12 @@ func (s *server) rename(request *decoder, reply *encoder) {
 	source, target := path.Join(from.path, oldName), path.Join(to.path, newName)
 	s.opened.drop(s.names.known(source))
 	s.opened.drop(s.names.known(target))
+	settled := s.names.uncertain(source, target)
 	errno = s.files.Rename(source, target)
 	if errno == 0 && source != target {
 		s.names.renamed(source, target)
 	}
+	settled()
 	s.status(reply, lost(request, errno))
 	s.putChange(reply, from, fromBefore, true)
 	s.putChange(reply, to, toBefore, true)

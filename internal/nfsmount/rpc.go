@@ -59,7 +59,7 @@ func Serve(ctx context.Context, files Files, options Options) error {
 	if err := os.Remove(options.SocketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the old socket of the spare mount: %w", err)
 	}
-	names, err := openNames(options.NamesPath)
+	names, err := openNames(options.NamesPath, options.record)
 	if err != nil {
 		return err
 	}
