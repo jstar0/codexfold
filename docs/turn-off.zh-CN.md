@@ -16,7 +16,7 @@ codexfold fs restore-all --apply
 
 看到 `failed=0` 和 `ready_to_deactivate=true` 再继续。如果有文件没写回，请保留 `fold-store`、`fold-native` 和会话文件夹。先查看该文件的报错，解决以后再运行一次。这时想反悔，运行 `codexfold fs restore-all --cancel` 就会恢复折叠。
 
-CodexFold 的文件系统挂载不了时也能这样写回，比如没有权限打开 `/dev/fuse`，或者 WinFsp 已经卸载。在 macOS 上，挂载还在但没有响应时也可以。这时它会先等服务放开文件，最多 30 秒。
+CodexFold 的文件系统挂载不了时也能这样写回，比如没有权限打开 `/dev/fuse`，或者 WinFsp 已经卸载。在 macOS 上，挂载还在但没有响应时也可以。这时它会先等服务放开文件，最多 30 秒。在 Linux 和 Windows 上，如果服务本身卡死了，到时间后它会被结束，正在等文件的程序会收到错误。
 
 旧版生成的存储包里可能缺少文件的一部分。如果保留的原件与折叠时记录的长度和 SHA-256 一致，CodexFold 可以用它写回文件，再接上后来追加的内容。无法核实原件时，CodexFold 会停止写回这个文件。
 
