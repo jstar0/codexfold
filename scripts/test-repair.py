@@ -5,7 +5,6 @@ Only for GitHub's machines: it installs the service for the user it runs as.
 Arguments: the program, then the cases to run; without any, all but the slow or busy disk and large writes.
 --limit=180 takes the time of everyday use instead of a short one, and
 --no-repairs is for a version that cannot repair itself, to compare."""
-import ctypes
 import json
 import os
 from pathlib import Path
@@ -89,6 +88,7 @@ if WINDOWS:
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CreateNamedPipeW.restype = wintypes.HANDLE
     kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     ntdll.NtSuspendProcess.argtypes = ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
 
@@ -106,6 +106,12 @@ def with_process(pid, access, do):
 def process_runs(pid):
     code = wintypes.DWORD()
     return bool(with_process(pid, 0x1000, lambda handle: kernel.GetExitCodeProcess(handle, code) and code.value == 259))
+
+
+def silent_pipe(name):
+    """Whoever reads from it waits. It has room for one, and lasts as long as this program."""
+    if kernel.CreateNamedPipeW(name, 2, 0, 1, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def stop_process(pid):
@@ -146,13 +152,15 @@ def watches(pid):
         return []
 
 
-def restart():
+def restart(between=lambda: None):
     """Without waiting until it has started."""
     if WINDOWS:
         run(PROGRAM, "fs", "service", "stop", "--apply")
+        between()
         subprocess.Popen([str(PROGRAM), "fs", "service", "start", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         run("systemctl", "--user", "stop", UNIT)
+        between()
         run("systemctl", "--user", "start", "--no-block", UNIT)
 
 
@@ -258,19 +266,12 @@ def waits_in_its_start():
     """It reads the names of the files from a pipe that nobody writes to."""
     names = STORE / "fs/namespace.json"
     aside = names.with_suffix(".aside")
-    pipe = None
 
     def put():
-        nonlocal pipe
         names.rename(aside)
         if WINDOWS:
-            pipe = ctypes.WinDLL("kernel32", use_last_error=True).CreateNamedPipeW
-            pipe.restype = ctypes.c_void_p
-            # Only to read from, and one instance.
-            pipe = pipe("\\\\.\\pipe\\codexfold-repair-test", 2, 0, 1, 256, 256, 0, None)
-            if pipe == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            names.symlink_to("\\\\.\\pipe\\codexfold-repair-test")
+            silent_pipe(r"\\.\pipe\codexfold-repair-test")
+            names.symlink_to(r"\\.\pipe\codexfold-repair-test")
         else:
             os.mkfifo(names)
     restart(put)
