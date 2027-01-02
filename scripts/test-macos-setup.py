@@ -105,6 +105,22 @@ def with_the_extension():
     return "nfs" not in lines[0]
 
 
+def longest_pause(files, seconds):
+    """Reads one session again and again, as Codex would."""
+    name, content = next(iter(files.items()))
+    end, answered, longest = monotonic() + seconds, monotonic(), 0
+    while monotonic() < end:
+        try:
+            assert (CODEX / name).read_bytes() == content
+        except OSError:
+            sleep(0.05)
+            continue
+        longest, answered = max(longest, monotonic() - answered), monotonic()
+        sleep(0.05)
+    assert longest < 5 and monotonic() - answered < 5, f"no answer for {longest:.1f} s, and not for the last {monotonic() - answered:.1f} s"
+    return round(longest, 1)
+
+
 def allow_extension(allowed):
     """Stands in for the switch in System Settings. macOS reads its list only when this agent starts."""
     path = HOME / "Library/Group Containers/group.com.apple.fskit.settings/enabledModules.plist"
@@ -209,6 +225,8 @@ def main():
     install = [command, "fs", "service", "install", "--apply", "--frontend", "native-fskit", "--canonical-namespace",
                "--binary", PROGRAM, "--binary-source", command, "--fskit-app-source", NEW]
     run(*install)
+    # macOS may end the extension once more when it notices the new App.
+    print("   longest time without an answer after the update:", longest_pause(files, 15), "s", flush=True)
     assert with_the_extension()
     assert plistlib.loads((APP / "Contents/Info.plist").read_bytes())["CFBundleVersion"] == "999"
     assert not (HOME / "Applications/CodexFoldFSKit.app").exists()
