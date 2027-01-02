@@ -41,6 +41,8 @@ type Attr struct {
 	AccessTime          time.Time `json:"access_time"`
 	ObjectID            string    `json:"-"`
 	DirectoryGeneration uint64    `json:"-"`
+	// Names is how many names the file has, hard links included, if known.
+	Names uint32 `json:"-"`
 }
 
 type SetAttrRequest struct {
@@ -1188,7 +1190,7 @@ func attrFromFileInfo(info os.FileInfo, size int64) Attr {
 	return Attr{
 		Mode: mode, UID: uid, GID: gid, Size: size,
 		ModTime: info.ModTime(), ChangeTime: changeTime, AccessTime: accessTime,
-		ObjectID: fileObjectIdentity(info),
+		ObjectID: fileObjectIdentity(info), Names: fileNames(info),
 	}
 }
 
@@ -1892,15 +1894,13 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 		root := f.nativeRoot
 		oldNative := nativePathFromRoot(root, oldPath)
 		newNative := nativePathFromRoot(root, newPath)
-		_, managedTarget := f.paths[newPath]
-		_, deletedTarget := f.retained[newPath]
-		importTarget := managedTarget || deletedTarget || f.namespaceReplacementTargetLocked(newPath) || f.managedNamespace.Native[oldPath]
+		importTarget := f.takesPlaceLocked(oldPath, newPath)
 		f.mu.Unlock()
 		if root == "" {
 			return syscall.ENOENT
 		}
 		if importTarget && namespaceFilePath(newPath) {
-			return f.importNativeRename(oldPath, newPath)
+			return f.importNative(oldPath, newPath, renameNative)
 		}
 		if err := renameNative(oldNative, newNative); err != nil {
 			return errnoFor(err)

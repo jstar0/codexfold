@@ -580,7 +580,7 @@ func (f *kernelFile) Read(_ context.Context, destination []byte, offset int64) (
 		f.node.view.record("read", "", errno)
 		return nil, errno
 	}
-	f.node.view.activity.recordRead(n)
+	f.node.view.activity.RecordRead(n)
 	return fuse.ReadResultData(destination[:n]), 0
 }
 
@@ -590,7 +590,7 @@ func (f *kernelFile) Write(_ context.Context, data []byte, offset int64) (uint32
 		f.node.view.record("write", "", errno)
 		return 0, errno
 	}
-	f.node.view.activity.recordWrite(n)
+	f.node.view.activity.RecordWrite(n)
 	return uint32(n), 0
 }
 
