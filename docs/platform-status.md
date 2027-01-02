@@ -75,7 +75,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
-**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, three times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added.
+**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, four times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966), [4](https://github.com/jstar0/codexfold/actions/runs/53301721456)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added.
 
 | | Result |
 |---|---|
@@ -83,23 +83,34 @@ Every platform is still a preview. This page says what has been tested on each s
 | Turning on and folding everything | Works, files unchanged |
 | Restarting right after writing to folded files | The service starts by itself at sign-in, files unchanged |
 | Updating from v0.6.0-beta.5 | Works, files unchanged |
-| Killing the service, 9 times on each | Files can be used again after 2.4 to 3.0 seconds |
-| Power cut while writing, 9 times on each | Every write that was confirmed is there, and no file is damaged |
+| Killing the service, 12 times on each | Files can be used again after 2.4 to 3.0 seconds |
+| Power cut while writing, 12 times on each | Every write that was confirmed is there, and no file is damaged |
 | TENMIN | |
 | Turning off and removing, then restarting | Every file is an ordinary file again, unchanged. Nothing of CodexFold runs |
 | What SELinux on Fedora refused | Nothing. Resetting the labels of the files with `restorecon` changes nothing either |
 
 Arch does not come with `fuse3`; `setup status` says so. Somebody whom an administrator has confined with SELinux (`staff_u` or `user_u`, which is not how Fedora comes) may not start services of their own, so CodexFold cannot be turned on there. The setup says so, and every file stays as it was.
 
+**A disk that is really full, on January 2, 2027**, after v0.6.0-beta.5: [on GitHub's machines](https://github.com/jstar0/codexfold/actions/runs/53297816238) with Ubuntu 22.04 and 26.04, twice each, on a volume of its own with 200 generated files. Another program took every byte that became free, while four programs went on appending, overwriting, replacing, truncating and deleting. Times in which CodexFold waits before it folds were shortened.
+
+| | Result |
+|---|---|
+| Three minutes without any room | What did not fit was refused. Everything that programs were told is written was there, and every file could be read |
+| Killing the service 13 or 14 times and stopping it once, still without room | Back after 0.2 to 2.3 seconds. Every file opens at once and is complete. [Before](https://github.com/jstar0/codexfold/actions/runs/53294011569), no folded file could be opened after the 7th kill |
+| Room again | Everything is folded after 10 to 12 seconds, by itself |
+| One more minute of changes with kills, then checking the store and turning off | Files unchanged |
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
-**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu, Debian, Fedora and Arch.
+**KDE, on January 2, 2027**, after v0.6.0-beta.5: on Fedora 45 with KDE Plasma 6.8 on Wayland, in a virtual machine with 300 generated files, by [a program that presses the keys, moves the mouse and takes pictures](https://github.com/jstar0/codexfold/actions/runs/53302355121). The window opens and turns CodexFold on. The tray icon appears, a click opens the window, and the right button opens the menu. It can be seen on light and dark panels and [changes with them](https://github.com/jstar0/codexfold/actions/runs/53300323213). After a restart it is there again by itself. Removing the app leaves nothing of it. Without WebKitGTK, which Fedora with KDE does not have, a notification says what to install. Until CodexFold is turned on, the window has the general icon of Wayland in its title bar.
+
+**Not tested**: everyday use over a long time, desktops other than GNOME and KDE, KDE on X11, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu, Debian, Fedora and Arch.
 
 ## macOS
 
 **The signed Mac download (build 127)**. On January 1, 2027, [four fresh GitHub runners](https://github.com/jstar0/codexfold/actions/runs/53157124327) installed the published ZIP on macOS 26.7.3 and 27.0.1. Each checked the checksum, signature and notarization ticket, installed the app and service, activated the mount, read and appended to a generated file, then quit the menu bar app, restored the folder and compared the bytes. One run per OS used the defaults. The other shortened the idle time and checked that the file had folded before the append. All four passed. These were Apple silicon runners with System Integrity Protection disabled.
 
-[One earlier install on macOS 26](https://github.com/jstar0/codexfold/actions/runs/53156791650/job/164608094880) timed out waiting for the mount. Both services were running. The cause is still unknown. If installation fails, leave the session folders as they are and [check the service](troubleshooting.md) before activating. To stop the service, [quit the menu bar app first](turn-off.md#turn-it-off). Otherwise macOS may relaunch it during shutdown.
+[One earlier install on macOS 26](https://github.com/jstar0/codexfold/actions/runs/53156791650/job/164608094880) timed out waiting for the mount. On January 2, 2027 the same happened [on two more new machines](https://github.com/jstar0/codexfold/actions/runs/53281252575). macOS refused the extension as not allowed: v0.6.0-beta.5 wrote it into the list of macOS itself, and the running system does not read that list again. Later versions ask you to turn it on and wait. With v0.6.0-beta.5, open the App once and turn the extension on before you install. If installation fails, leave the session folders as they are and [check the service](troubleshooting.md) before activating. To stop the service, [quit the menu bar app first](turn-off.md#turn-it-off). Otherwise macOS may relaunch it during shutdown.
 
 **Tested**: the maintainer uses CodexFold every day on a Mac with 2,765 sessions in it, with both the Codex desktop app and the CLI. It has been through restarts, crashes and many updates. For the speed, see [Speed and overhead](performance.md). That Mac runs macOS 27.
 
@@ -140,6 +151,8 @@ Not tested: a question or message that macOS itself may show about a network vol
 **Compressed sessions, on December 30, 2026**, on the same kind of machines: the real Codex CLI 0.177.3 compressed a session itself, with a local program standing in for the model, and CodexFold stored the file about ten minutes later. Folding ran every two seconds instead of every five minutes. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52784406390), the stored file was folded a second time within seconds and its content was gone. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52784367543), the file was still the same 90 seconds later, and Codex went on with the session. The service was not killed or restarted in this test.
 
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
+
+**Listed in the sidebar on macOS 26**: the Finder shows CodexFold among the locations, with a button to eject it, because macOS 26 ignores the option against that. When it is ejected, CodexFold mounts it again within seconds. There is no disk on the desktop, and on macOS 27 none in the sidebar either.
 
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
 
@@ -183,6 +196,7 @@ Not tested: a question or message that macOS itself may show about a network vol
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
 | Deleting folded files on a completely full disk, with four programs that go on writing, for three minutes, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53290076579), the first deletion seemed to work and the file stayed. [Now](https://github.com/jstar0/codexfold/actions/runs/53291966070), 980 deletions were refused for want of space, and the 165 files that programs were told are deleted were gone |
+| Killing the service 11 or 12 times and stopping it once on that disk, twice on Windows Server 2025, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53291966070), the service did not start any more. [Now](https://github.com/jstar0/codexfold/actions/runs/53297816238) every file opens and is complete, and once there is room everything is folded after 33 to 40 seconds. In both runs Windows once refused the mount until 1 MB was free, see the known limits |
 | Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
 | Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
 | Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |
@@ -230,6 +244,7 @@ On Windows Server, a [test with a missing object](https://github.com/jstar0/code
 **Known limits**
 
 - In v0.6.0-beta.3, if the service is killed on a completely full disk right after a write, the file that was written last may not open until there is room. It stays in the list and nothing can take its place. From v0.6.0-beta.4 the service can open it read-only while it waits to record the write. If the service cannot verify the file or a removal is in progress, it still stops.
+- Windows keeps a list of the mounts on each disk and only takes one out when the service ends in an orderly way. If the service was killed several times and the disk is completely full, the list cannot grow, and Windows refuses the next mount. The sessions then cannot be opened until there is a little room; CodexFold mounts by itself again at that moment. Nothing is lost.
 - If the service is killed within the few milliseconds in which it deletes a file, the program that deleted it hears that it worked, but the whole file is there again afterwards. Windows gives a filesystem no way to report that. Nothing is lost.
 - Up to v0.6.0-beta.4, the folder with the sessions can freeze when another program deletes many files in it at the same moment. With up to four processors, four files are enough. It stays silent until the service is ended. For [the same reason](https://github.com/jstar0/codexfold/issues/78#issuecomment-8262381728) a service that was ended by force could stay behind and keep the next one from starting. Installed normally, it was gone within a second in the tests. From v0.6.0-beta.5 neither happens any more.
 - From v0.6.0-beta.5, the time of a file or folder that a program holds open may be older than its last change when another program asks for it by path. Sizes and folder listings are right at once, and the time is right after closing.

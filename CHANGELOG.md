@@ -8,6 +8,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- A first window sets CodexFold up on macOS, as on Linux and Windows. Move the App to
+  the Applications folder, open it, quit Codex and click one button. The window shows
+  how much space your sessions take and what is still missing, and opens the right
+  page of System Settings. If something goes wrong, it undoes what it did.
+- The App on macOS has a switch for Codex's own compression.
 - On macOS, sessions stay usable when macOS does not start the extension of
   CodexFold or the extension does not answer, whatever the reason is. When every
   remedy has failed for a minute, or for a few minutes when nothing answers,
@@ -19,6 +24,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Changed
 
+- Before anything has been folded, the App on macOS says when folding begins instead
+  of showing that 0 KB were saved.
 - On macOS, the App no longer says that something needs attention while CodexFold is
   still repairing it. Only when sessions could not be opened for five minutes does it
   say so, that nothing is lost, and what helps.
@@ -38,6 +45,20 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the first installation by command often failed after two minutes and
+  took the App away again. It put the extension on the list of allowed ones by
+  itself, and macOS did not look there. Now it opens the right page of System
+  Settings and goes on as soon as you have turned CodexFold on.
+- On macOS, the App said that something needs attention ten seconds after it was first
+  opened, although CodexFold had not been set up yet.
+- On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold
+  FSKit.
+- On macOS, an update that did not say where the App is put a second one into
+  `~/Applications` when the first was elsewhere. It now replaces the one in use.
+- On macOS, the Finder showed the folder of CodexFold as a disk, on the desktop and
+  in the sidebar, where somebody could eject it. It no longer does, from the next
+  restart on. macOS 26 still lists it in the sidebar. When it is ejected there,
+  CodexFold mounts it again within seconds.
 - On Linux and Windows, the window said for the first hour that 0 KB were saved and
   that the sessions take up more than before. It now says when folding begins, until
   the first session is folded.
@@ -67,9 +88,17 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On Linux and Windows, a service that could not mount its file system ended and was
   started again every few seconds, and read the whole store each time. It now stays
   and tries again, with breaks of up to ten seconds, until the cause is gone.
+- On KDE with light windows and a dark panel, as on Fedora, the tray icon was dark on
+  dark and hardly visible. It now goes by the colors of the panel.
+- When WebKitGTK is missing, the message names the package of Fedora and Arch too.
 - When WinFsp was missing and then installed, a service that was already running
   did not find it. `setup status` also took WinFsp for installed after it had been
   removed, as long as the setting was there that CodexFold had changed.
+- When a program had replaced a file on a full disk, the service could not start any
+  more after it had ended, and after a crash on a full disk it started without opening
+  a single folded file, until there was room. Nothing was lost. It now starts and opens
+  them without any room. Windows itself can still refuse the mount on a full disk after
+  several crashes. CodexFold then says so, and mounts by itself when there is room.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
@@ -87,6 +116,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   hangs.
 - Without a mount, `fs restore-all --apply` waited up to 30 seconds for the service
   in every round. Now it does so once.
+- On a full disk, a folded file could no longer be deleted after a write that did not
+  fit, although deleting others worked. The program was told of an input/output error.
+  After a crash, such a file could not be read either until there was room. Nothing was
+  lost.
 - A session that Codex had compressed (`.zst`) was emptied when its content went
   into the store, also when the file had a second name, such as a hard link in a
   backup. Under that name it then read as zeros. Such files are now left as they

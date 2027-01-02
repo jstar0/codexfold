@@ -45,6 +45,9 @@ jobs:
           # No App can be downloaded for macOS, so these build the revision.
           - { id: macos-26, os: macos-26, system: macos, kills: true }
           - { id: macos-27, os: xcode-27, system: macos, kills: true }
+          # Like a new person, through the first window of the App.
+          - { id: macos-26-setup, os: macos-26, system: macos, setup: true }
+          - { id: macos-27-setup, os: xcode-27, system: macos, setup: true }
           # The last resort when macOS does not start the extension.
           - { id: macos-26-spare, os: macos-26, system: macos, kills: true, spare: --spare }
           - { id: macos-27-spare, os: xcode-27, system: macos, kills: true, spare: --spare }
@@ -108,8 +111,13 @@ jobs:
               ;;
             macOS)
               mkdir -p .tmp/release
-              go -C .tmp/source build -o "$PWD/.tmp/release/codexfold" ./cmd/codexfold
-              ./scripts/install-unsigned-macos-app.sh .tmp/source
+              go -C .tmp/source build ${{ matrix.setup && '-tags unsigned_app' || '' }} -o "$PWD/.tmp/release/codexfold" ./cmd/codexfold
+              if [[ "${{ matrix.setup }}" == true ]]; then
+                ./scripts/install-unsigned-macos-app.sh .tmp/source "$PWD/.tmp/release/codexfold" /Applications
+                PICTURES="$PWD/pictures" python3 -u .tmp/source/scripts/test-macos-setup.py
+              else
+                ./scripts/install-unsigned-macos-app.sh .tmp/source
+              fi
               ;;
           esac
       - name: Kill, restart, observe idle CPU, verify and restore
@@ -133,6 +141,12 @@ jobs:
           OUTCOME: ${{ job.status }}
           INSTALL: ${{ steps.install.outcome }}
         run: python3 scripts/release-tests/report.py "${{ matrix.id }}"
+      - if: always() && matrix.setup
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pictures-${{ matrix.id }}
+          path: pictures
+          retention-days: 3
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:

@@ -37,6 +37,7 @@ macOS keeps some state of its own that is easy to break:
 
 - **Never run `pluginkit -r` on an installed module.** The extension can then stay unavailable until the next login. Replace the App's `Contents` in place and register it again, which `fs service install` does.
 - **Stop the service before replacing the App by hand.** Otherwise `fskitd` keeps the old mount point, and every mount fails with `exit status 69` and `NSCocoaErrorDomain 516` in the log. `sudo killall -9 fskitd` clears it.
+- **Never write into the list of allowed extensions** (`enabledModules.plist` of `group.com.apple.fskit.settings`). `fskit_agent` keeps it in memory, does not read it again and writes its own over it. Only the switch in System Settings works, or ending `fskitd` and `fskit_agent` as an administrator, which our tests do on throw-away machines. macOS tells only an App with the signature of a developer team whether its extension is allowed.
 - **Look at the module's path after a restart**, with `pluginkit -mAvvv -p com.apple.fskit.fsmodule`. Every copy of the App that macOS has ever seen is a candidate, also one in a backup folder.
 - **A slow answer is not an outage.** On a busy Mac, the check for the mount runs out of time while everything works. The supervisor then asks the daemon, and reports a problem only when the daemon does not answer either.
 
@@ -67,8 +68,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   the requested bytes.
 - macOS 26 and 27 run the same writers and kills. This workflow builds
   the App and the command from the selected revision and mounts them
-  without a distribution signature. Test the signed ZIP separately on
-  a clean Mac, including installation, update and removal.
+  without a distribution signature. On two more machines the first window
+  of the App sets CodexFold up, before it is updated and removed. Test the
+  signed ZIP separately on a clean Mac: put the App into `/Applications`,
+  and run `scripts/test-macos-setup.py` there.
 - macOS 26 and 27 run them a second time without the extension, the last
   resort when macOS does not start it. There the extension is also taken
   away and given back, and then every new one is frozen. Versions up to `v0.6.0-beta.5` fail these two rows,

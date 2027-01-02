@@ -333,7 +333,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 					return err
 				}
 				if fskitAppPath == "" {
-					fskitAppPath = service.DefaultFSKitAppPath(userHome)
+					fskitAppPath = installedFSKitAppPath(plist, userHome)
 				}
 				fskitAppPath, err = filepath.Abs(fskitAppPath)
 				if err != nil {
@@ -406,6 +406,13 @@ func newFSServiceInstallCommand() *cobra.Command {
 					hadExistingDefinition,
 					appTransaction.Changed(),
 				)
+				// An update is not held up. Its service keeps trying, and the App says
+				// what to do.
+				if !hadExistingDefinition {
+					if err := waitForFSKitExtension(command.Context(), fskitAppPath, command.ErrOrStderr()); err != nil {
+						return err
+					}
+				}
 				if fskitResource == "" {
 					fskitResource = filepath.Join(appTransaction.AppGroupPath(), service.FSKitResourceDirectoryName)
 				}
@@ -610,7 +617,7 @@ func newFSServiceInstallCommand() *cobra.Command {
 	command.Flags().StringVar(&frontend, "frontend", "fuse", "Filesystem frontend: fuse or native-fskit")
 	command.Flags().StringVar(&label, "label", serviceLabel, "Service label; non-default labels are intended for isolated macOS validation")
 	command.Flags().StringVar(&fskitResource, "fskit-resource", "", "Native FSKit resource inside the App Group; defaults to <App Group>/native-fskit")
-	command.Flags().StringVar(&fskitAppPath, "fskit-app", "", "Installed signed FSKit app; defaults to ~/Applications/CodexFoldFSKit.app")
+	command.Flags().StringVar(&fskitAppPath, "fskit-app", "", "Installed signed FSKit app; defaults to where it is, or ~/Applications/CodexFoldFSKit.app")
 	command.Flags().StringVar(&fskitAppSource, "fskit-app-source", "", "Signed FSKit app candidate to atomically install or update at --fskit-app")
 	command.Flags().StringVar(&nativeRoot, "native-root", "", "Canonical native backing root; defaults to <codex-home>/fold-native")
 	command.Flags().StringVar(&operationTracePath, "operation-trace", "", "Absolute path for sanitized filesystem operation names")
@@ -621,6 +628,19 @@ func newFSServiceInstallCommand() *cobra.Command {
 	command.Flags().BoolVar(&apply, "apply", false, "Write, install, and start the native platform service")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output")
 	return command
+}
+
+// installedFSKitAppPath is where the App of the installed service is. An update
+// that put it anywhere else would leave two Apps behind.
+func installedFSKitAppPath(definition, userHome string) string {
+	if launcher, err := service.DefinitionLauncher(service.PlatformLaunchd, definition); err == nil && launcher != "" {
+		if app, err := service.FSKitAppPathFromLauncher(launcher); err == nil {
+			if info, err := os.Stat(app); err == nil && info.IsDir() {
+				return app
+			}
+		}
+	}
+	return service.DefaultFSKitAppPath(userHome)
 }
 
 func resolveServiceEnrollmentInterval(canonicalNamespace bool, explicitlySet bool, configured time.Duration) (time.Duration, error) {

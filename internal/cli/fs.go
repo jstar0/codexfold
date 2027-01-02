@@ -1228,6 +1228,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					}
 					reportRouteBackfill(command.ErrOrStderr(), plan)
 				}
+				var notForgotten error
 				if canonicalNamespace {
 					// Finish an interrupted retirement or purge: a named entry
 					// whose object no longer exists must not keep claiming its path.
@@ -1235,8 +1236,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 						_, registered := expectedManaged[id]
 						return managedObjectGone(store, id, hidden, registered)
 					}); err != nil {
-						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("forget routes of retired managed sessions: %w", err))
-						return observation
+						// The disk may be full. The names wait, and the other files
+						// have to be served all the same.
+						notForgotten = fmt.Errorf("forget routes of retired managed sessions: %w", err)
 					}
 				}
 				profileStep("manifest-repair-and-route-backfill")
@@ -1411,6 +1413,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					known[state.SessionID] = managed.State().Generation
 					knownPacks[state.SessionID] = resolver.Generation()
 					delete(pendingRecovery, state.SessionID)
+				}
+				if notForgotten != nil {
+					notLoaded = append(notLoaded, notForgotten)
 				}
 				if len(notLoaded) != 0 {
 					observation.Fatal = errors.Join(append([]error{observation.Fatal}, notLoaded...)...)

@@ -2,12 +2,16 @@
 # Builds the App of a checkout and lets macOS start it without the signature of
 # a paid developer. That works only on a throw-away Mac with System Integrity
 # Protection off, like GitHub's.
+#
+#   install-unsigned-macos-app.sh [checkout] [codexfold to put into the App] [folder for the App]
+#
+# That codexfold installs the App only if it was built with -tags unsigned_app.
 set -euo pipefail
 
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "this changes the Mac it runs on; it is meant for GitHub's machines" >&2; exit 1; }
 root=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 work=$(mktemp -d)
-app=$HOME/Applications/CodexFoldFSKit.app
+app=${3:-$HOME/Applications}/CodexFoldFSKit.app
 module=$app/Contents/Extensions/CodexFoldFSKitModule.appex
 source=$root/platform/darwin/fskit
 settings="$HOME/Library/Group Containers/group.com.apple.fskit.settings"
@@ -28,6 +32,11 @@ cp "$source/Extension/CodexFoldFSKitModule.entitlements" "$work/module.entitleme
 /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.fskit.fsmodule" "$work/module.entitlements"
 codesign --force --sign - --entitlements "$work/module.entitlements" "$module"
 codesign --force --sign - --entitlements "$source/CodexFoldFSKit.entitlements" "$app/Contents/MacOS/CodexFoldIncidentMonitor"
+if [[ -n "${2:-}" ]]; then
+  mkdir -p "$app/Contents/Helpers"
+  cp "$2" "$app/Contents/Helpers/codexfold"
+  codesign --force --sign - "$app/Contents/Helpers/codexfold"
+fi
 codesign --force --sign - --entitlements "$source/CodexFoldFSKit.entitlements" "$app"
 id=$(plutil -extract CFBundleIdentifier raw "$module/Contents/Info.plist")
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f -R -trusted "$app"

@@ -139,6 +139,9 @@ struct StorageMetrics: Equatable {
 
     var savedBytes: Int64 { max(0, logicalBytes - physicalBytes) }
 
+    /// Also true when there are many sessions, all of them still as they were. The sizes count those as well.
+    var nothingFolded: Bool { savedBytes == 0 && (managedSessions ?? 0) == 0 }
+
     var savingsFraction: Double {
         guard logicalBytes > 0 else { return 0 }
         return min(1, Double(savedBytes) / Double(logicalBytes))
@@ -2420,7 +2423,7 @@ final class StatusStore: ObservableObject {
     }
 
     var menuBarTitle: String {
-        guard let storageMetrics else { return "" }
+        guard let storageMetrics, !storageMetrics.nothingFolded else { return "" }
         return "↓\(Int((storageMetrics.savingsFraction * 100).rounded()))%"
     }
 
@@ -2435,7 +2438,7 @@ final class StatusStore: ObservableObject {
 
     var statusDirectoryURL: URL? {
         guard let appGroupURL else { return nil }
-        return statusDirectories(appGroupURL: appGroupURL).first
+        return statusDirectories(appGroupURL: appGroupURL).first ?? appGroupURL
     }
 
     func start() {
@@ -2855,11 +2858,6 @@ final class StatusStore: ObservableObject {
            FileManager.default.fileExists(atPath: resourceStatus.path, isDirectory: &isDirectory),
            isDirectory.boolValue {
             directories.append(resourceStatus)
-        }
-        if directories.isEmpty {
-            // Preserve the legacy layout where status JSON lived directly in
-            // the scoped app-group root.
-            directories.append(appGroupURL)
         }
         return directories
     }

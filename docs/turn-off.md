@@ -54,7 +54,7 @@ Skip the first line if you never installed the tray icon. Then delete the progra
 Once the menu bar app has quit and the session folders are back to normal, remove these files.
 
 - the files in `~/Library/LaunchAgents` with `codexfold` in their name
-- `~/Applications/CodexFoldFSKit.app`
+- `CodexFoldFSKit.app` in `/Applications` or `~/Applications`
 - `~/Library/Application Support/CodexFold`
 - `~/.codex/fold-store` and `~/.codex/fold-native`
 

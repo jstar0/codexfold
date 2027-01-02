@@ -45,6 +45,18 @@ var runFSKitMenuBarOpenCommand = func(ctx context.Context, appPath string) ([]by
 	return exec.CommandContext(ctx, "/usr/bin/open", "-g", appPath).CombinedOutput()
 }
 
+var openFSKitExtensionSettings = func(ctx context.Context) error {
+	return exec.CommandContext(ctx, "/usr/bin/open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension").Run()
+}
+
+// How often to look whether the extension is allowed, how long macOS may take to
+// notice a new App, and how long the person may take. Shorter in tests.
+var (
+	fsKitExtensionLook    = time.Second
+	fsKitExtensionNoticed = 10 * time.Second
+	fsKitExtensionAllowed = 10 * time.Minute
+)
+
 var inspectFSKitMenuBarProcess = fsKitMenuBarProcessRunning
 
 var (
@@ -636,13 +648,6 @@ func validateAndEnableFSKitApp(ctx context.Context, appPath string, manageReside
 	if err != nil {
 		return "", FSKitResidencyOutcome{}, err
 	}
-	// Looking into the settings themselves makes macOS ask the person whether
-	// CodexFold may read other Apps' data, so only do it for a reason.
-	if fsKitExtensionState(ctx, launcher) != "allowed" {
-		if _, err := ensureFSKitModuleEnabled(service.FSKitModuleIdentifier); err != nil {
-			return "", FSKitResidencyOutcome{}, err
-		}
-	}
 	if output, err := exec.CommandContext(ctx, "/usr/bin/pluginkit", "-e", "use", "-p", "com.apple.fskit.fsmodule", "-i", service.FSKitModuleIdentifier).CombinedOutput(); err != nil {
 		return "", FSKitResidencyOutcome{}, commandOutputError("enable FSKit extension election", output, err)
 	}
@@ -1018,10 +1023,16 @@ func validateFSKitApp(ctx context.Context, appPath string) error {
 	if err != nil {
 		return commandOutputError("read FSKit module entitlements", entitlements, err)
 	}
-	for _, required := range []string{"com.apple.developer.fskit.fsmodule", "com.apple.security.app-sandbox", "com.apple.security.application-groups", service.FSKitAppGroupIdentifier} {
+	for _, required := range []string{"com.apple.security.app-sandbox", "com.apple.security.application-groups", service.FSKitAppGroupIdentifier} {
 		if !strings.Contains(string(entitlements), required) {
 			return fmt.Errorf("FSKit module signature is missing %s", required)
 		}
+	}
+	if !fsKitNeedsPaidSignature {
+		return nil
+	}
+	if required := "com.apple.developer.fskit.fsmodule"; !strings.Contains(string(entitlements), required) {
+		return fmt.Errorf("FSKit module signature is missing %s", required)
 	}
 	profile := filepath.Join(module, "Contents", "embedded.provisionprofile")
 	profileData, err := exec.CommandContext(ctx, "/usr/bin/security", "cms", "-D", "-i", profile).CombinedOutput()
@@ -1136,54 +1147,34 @@ func fsKitExtensionIsMissing(ctx context.Context, app string) bool {
 	return err == nil && fsKitExtensionState(ctx, launcher) == "missing"
 }
 
-func ensureFSKitModuleEnabled(moduleID string) (bool, error) {
-	home, err := os.UserHomeDir()
+// waitForFSKitExtension waits until the person has allowed the extension, which
+// only they can do. macOS keeps its list of allowed ones in memory. What another
+// program writes into the file behind it is ignored, and overwritten later.
+func waitForFSKitExtension(ctx context.Context, app string, say io.Writer) error {
+	launcher, err := service.FSKitHostLauncherPath(app)
 	if err != nil {
-		return false, err
+		return err
 	}
-	path := filepath.Join(home, "Library", "Group Containers", "group.com.apple.fskit.settings", "enabledModules.plist")
-	output, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", path).CombinedOutput()
-	if err != nil {
-		// macOS may TCC-deny direct reads of Apple's FSKit settings container
-		// from ordinary developer tools. The caller still elects the module with
-		// pluginkit(1); treat this as already-handled rather than hard-failing
-		// acceptance installs that cannot rewrite enabledModules.plist.
-		if fsKitSettingsPermissionDenied(output, err) {
-			return false, nil
+	asked := false
+	for begun := time.Now(); ; {
+		state, waited := fsKitExtensionState(ctx, launcher), time.Since(begun)
+		if state == "allowed" || state == "unknown" && waited > fsKitExtensionNoticed {
+			return nil // If nobody can tell, the mount finds out.
 		}
-		return false, commandOutputError("read enabled FSKit modules", output, err)
-	}
-	var modules []string
-	if err := json.Unmarshal(output, &modules); err != nil {
-		return false, err
-	}
-	for _, current := range modules {
-		if current == moduleID {
-			return false, nil
+		if waited > fsKitExtensionAllowed {
+			return errors.New("macOS does not allow the extension of CodexFold yet. Open the App again and follow its window")
+		}
+		if state == "missing" && !asked {
+			asked = true
+			fmt.Fprintln(say, "Turn on CodexFold in System Settings > General > Login Items & Extensions. This goes on by itself then.")
+			_ = openFSKitExtensionSettings(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(fsKitExtensionLook):
 		}
 	}
-	command := fmt.Sprintf("Add :%d string %s", len(modules), moduleID)
-	if output, err := exec.Command("/usr/libexec/PlistBuddy", "-c", command, path).CombinedOutput(); err != nil {
-		if fsKitSettingsPermissionDenied(output, err) {
-			return false, nil
-		}
-		return false, commandOutputError("enable FSKit module", output, err)
-	}
-	if output, err := exec.Command("/usr/bin/plutil", "-lint", path).CombinedOutput(); err != nil {
-		return false, commandOutputError("validate enabled FSKit modules", output, err)
-	}
-	return true, nil
-}
-
-func fsKitSettingsPermissionDenied(output []byte, err error) bool {
-	if err == nil {
-		return false
-	}
-	text := strings.ToLower(string(output) + "\n" + err.Error())
-	return strings.Contains(text, "operation not permitted") ||
-		strings.Contains(text, "don't have permission") ||
-		strings.Contains(text, "couldn’t be opened because you don’t have permission") ||
-		strings.Contains(text, "couldn't be opened because you don't have permission")
 }
 
 func userProcessIDs(ctx context.Context, name string) ([]int, error) {
