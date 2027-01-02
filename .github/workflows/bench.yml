@@ -1,5 +1,5 @@
 name: Bench browse
-on: { push: { branches: [bench/mac-browse] } }
+on: { push: { branches: [bench/mac-browse-plain] } }
 permissions: { contents: read }
 jobs:
   browse:

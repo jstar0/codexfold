@@ -1813,7 +1813,6 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         result.modifyTime = entry.modifyTime
         result.changeTime = entry.changeTime
         result.accessTime = entry.accessTime
-        result.flags = entry.nodeID == rootItem.entry.nodeID ? UInt32(UF_HIDDEN) : 0
         return result
     }
 
