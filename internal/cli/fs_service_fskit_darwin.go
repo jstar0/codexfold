@@ -73,7 +73,11 @@ const (
 	codexFoldMonitorProcessName     = "CodexFoldIncidentMonitor"
 	fsKitRegistrationWait           = 15 * time.Second
 	fsKitModuleShutdownWait         = 10 * time.Second
-	fsKitMenuBarLaunchWait          = 5 * time.Second
+	// On macOS 27 the extension goes on when it is asked to end, and sessions
+	// cannot be opened meanwhile. Ending it loses nothing: every write waited for
+	// the service, and that is gone by then.
+	fsKitModulePatience    = 2 * time.Second
+	fsKitMenuBarLaunchWait = 5 * time.Second
 )
 
 type darwinFSKitAppTransaction struct {
@@ -1307,7 +1311,7 @@ func stopCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string) erro
 			return fmt.Errorf("stop CodexFold FSKit module process %d: %w", pid, err)
 		}
 	}
-	if err := waitForNoCodexFoldFSKitModuleProcesses(ctx, appPath, fsKitModuleShutdownWait); err != nil {
+	if err := waitForNoCodexFoldFSKitModuleProcesses(ctx, appPath, fsKitModulePatience); err != nil {
 		remaining, inspectErr := fsKitModuleProcessIDs(ctx, appPath)
 		if inspectErr != nil {
 			return errors.Join(err, inspectErr)
