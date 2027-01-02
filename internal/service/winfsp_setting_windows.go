@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 
 	"golang.org/x/sys/windows"
@@ -73,14 +74,26 @@ func (r winFspRegistry) before() (string, error) {
 
 // MissingDriver names the driver that has to be installed first, or nothing.
 func MissingDriver() string {
-	key, err := registry.OpenKey(systemWinFsp.root, systemWinFsp.setting, registry.QUERY_VALUE)
-	if errors.Is(err, registry.ErrNotExist) {
+	if systemWinFsp.missing() {
 		return "WinFsp"
 	}
-	if err == nil {
-		_ = key.Close()
-	}
 	return ""
+}
+
+// missing looks for the folder that WinFsp is loaded from. Its key alone says
+// nothing: the setting that CodexFold made there outlives a removal of WinFsp.
+func (r winFspRegistry) missing() bool {
+	key, err := registry.OpenKey(r.root, r.setting, registry.QUERY_VALUE)
+	if err != nil {
+		return errors.Is(err, registry.ErrNotExist)
+	}
+	defer key.Close()
+	folder, _, err := key.GetStringValue("InstallDir")
+	if err != nil {
+		return errors.Is(err, registry.ErrNotExist)
+	}
+	_, err = os.Stat(filepath.Join(folder, "bin"))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // allow turns the setting on. It writes the record first, so that a crash in

@@ -2,6 +2,8 @@ package service
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -92,4 +94,37 @@ func TestWinFspSettingIsPutBack(t *testing.T) {
 			t.Fatalf("record = %q (%v)", before, err)
 		}
 	})
+}
+
+func TestWinFspIsMissingAfterItsRemoval(t *testing.T) {
+	r := winFspRegistry{root: registry.CURRENT_USER, setting: fmt.Sprintf(`SOFTWARE\CodexFoldTest%d`, time.Now().UnixNano())}
+	if !r.missing() {
+		t.Error("without a key")
+	}
+	key, _, err := registry.CreateKey(r.root, r.setting, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.DeleteKey(r.root, r.setting)
+	defer key.Close()
+	// The setting stays when WinFsp is removed.
+	if err := key.SetDWordValue(winFspSetting, winFspAllowed); err != nil {
+		t.Fatal(err)
+	}
+	if !r.missing() {
+		t.Error("with nothing but the setting")
+	}
+	folder := t.TempDir()
+	if err := key.SetStringValue("InstallDir", folder+`\`); err != nil {
+		t.Fatal(err)
+	}
+	if !r.missing() {
+		t.Error("with an empty folder")
+	}
+	if err := os.Mkdir(filepath.Join(folder, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if r.missing() {
+		t.Error("although it is there")
+	}
 }
