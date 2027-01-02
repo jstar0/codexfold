@@ -53,7 +53,7 @@ That is all. The menu bar shows how much space you have saved and has the switch
 
 The window can also turn off Codex's own compression, which works against folding. [Settings](settings.md#codexs-own-compression) says why.
 
-v0.6.0-beta.5 has no such window yet. Follow [its own guide](https://github.com/jstar0/codexfold/blob/ebd6df069a8732764596a76e4beda55bd242ba5a/docs/install.md#macos).
+v0.6.0-beta.5 has no such window yet. Follow [its own guide](https://github.com/jstar0/codexfold/blob/ebd6df069a8732764596a76e4beda55bd242ba5a/docs/install.md#macos). Before step 2 there, open the App once and turn on CodexFold in **System Settings > General > Login Items & Extensions**. Otherwise the installation often fails after two minutes.
 
 <details>
 <summary>Build from source instead</summary>

@@ -53,7 +53,7 @@ go install github.com/jstar0/codexfold/cmd/codexfold-app@main
 
 这个窗口还能关掉 Codex 自带的压缩，它和折叠互相妨碍，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
 
-v0.6.0-beta.5 还没有这个窗口，请按[它自己的说明](https://github.com/jstar0/codexfold/blob/ebd6df069a8732764596a76e4beda55bd242ba5a/docs/install.zh-CN.md#macos)安装。
+v0.6.0-beta.5 还没有这个窗口，请按[它自己的说明](https://github.com/jstar0/codexfold/blob/ebd6df069a8732764596a76e4beda55bd242ba5a/docs/install.zh-CN.md#macos)安装。做第 2 步之前，先打开一次 App，在**系统设置 → 通用 → 登录项与扩展**里打开 CodexFold，不然常常装了两分钟后失败。
 
 <details>
 <summary>从源码编译</summary>
