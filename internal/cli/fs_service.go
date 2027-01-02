@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -351,6 +352,15 @@ func newFSServiceInstallCommand() *cobra.Command {
 				// before is back by then and needs the setting.
 				if runErr != nil && mountSettingChanged && !hadExistingDefinition {
 					runErr = errors.Join(runErr, restoreMountSetting(command.ErrOrStderr()))
+				}
+			}()
+			defer func() {
+				// systemd links a unit before it starts it, and the link stays when
+				// that fails, for example because SELinux does not allow it.
+				if runErr != nil && apply && platform == service.PlatformSystemd && !hadExistingDefinition {
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					_ = exec.CommandContext(ctx, "systemctl", "--user", "disable", filepath.Base(plist)).Run()
 				}
 			}()
 			defer func() {

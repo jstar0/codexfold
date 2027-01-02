@@ -75,6 +75,22 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
+**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, four times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966), [4](https://github.com/jstar0/codexfold/actions/runs/53301721456)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added. With many of them, it could not be turned off either.
+
+| | Result |
+|---|---|
+| Installing, and the real Codex CLI going on with its session, with a local program standing in for the model | Works |
+| Turning on and folding everything | Works, files unchanged |
+| Restarting right after writing to folded files | The service starts by itself at sign-in, files unchanged |
+| Updating from v0.6.0-beta.5 | Works, files unchanged |
+| Killing the service, 12 times on each | Files can be used again after 2.4 to 3.0 seconds |
+| Power cut while writing, 12 times on each | Every write that was confirmed is there, and no file is damaged |
+| [Ten minutes](https://github.com/jstar0/codexfold/actions/runs/53306837794) in which four programs write, replace and delete, with 30 kills on Fedora and 29 on Arch | Files unchanged, also after turning off. Clearing away replaced and deleted sessions was not done after 15 minutes: one or two every two seconds, with nearly half of a processor core |
+| Turning off and removing, then restarting | Every file is an ordinary file again, unchanged. Nothing of CodexFold runs |
+| What SELinux on Fedora refused | Nothing. Resetting the labels of the files with `restorecon` changes nothing either |
+
+Arch does not come with `fuse3`; `setup status` says so. Somebody whom an administrator has confined with SELinux (`staff_u` or `user_u`, which is not how Fedora comes) may not start services of their own, so CodexFold cannot be turned on there. The setup says so, and every file stays as it was.
+
 **A disk that is really full, on January 2, 2027**, after v0.6.0-beta.5: [on GitHub's machines](https://github.com/jstar0/codexfold/actions/runs/53297816238) with Ubuntu 22.04 and 26.04, twice each, on a volume of its own with 200 generated files. Another program took every byte that became free, while four programs went on appending, overwriting, replacing, truncating and deleting. Times in which CodexFold waits before it folds were shortened.
 
 | | Result |
@@ -88,7 +104,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **KDE, on January 2, 2027**, after v0.6.0-beta.5: on Fedora 45 with KDE Plasma 6.8 on Wayland, in a virtual machine with 300 generated files, by [a program that presses the keys, moves the mouse and takes pictures](https://github.com/jstar0/codexfold/actions/runs/53302355121). The window opens and turns CodexFold on. The tray icon appears, a click opens the window, and the right button opens the menu. It can be seen on light and dark panels and [changes with them](https://github.com/jstar0/codexfold/actions/runs/53300323213). After a restart it is there again by itself. Removing the app leaves nothing of it. Without WebKitGTK, which Fedora with KDE does not have, a notification says what to install. Until CodexFold is turned on, the window has the general icon of Wayland in its title bar.
 
-**Not tested**: everyday use over a long time, desktops other than GNOME and KDE, KDE on X11, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
+**Not tested**: everyday use over a long time, desktops other than GNOME and KDE, KDE on X11, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu, Debian, Fedora and Arch.
 
 ## macOS
 

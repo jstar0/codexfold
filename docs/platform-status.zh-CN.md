@@ -75,6 +75,22 @@
 
 另外在 Ubuntu 22.04 和 26.04 上[卸载了 `fuse3`](https://github.com/jstar0/codexfold/actions/runs/53290172635)，约一分钟后再装回来，装好后挂载立刻恢复。缺这个软件包时，窗口十秒后就会写明；这一点是用模拟的服务状态测的。
 
+**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了四轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)、[4](https://github.com/jstar0/codexfold/actions/runs/53301721456)）。Fedora 的 SELinux 按默认开着。Fedora 上改了一处：SELinux 会给每个文件加一个标签，CodexFold 以为是别人加的数据，所以删掉和换掉的会话一直没有清理，积得多了还停用不了。
+
+| | 结果 |
+|---|---|
+| 安装，并用真正的 Codex CLI 继续会话，模型由本地程序代替 | 正常 |
+| 启用并全部折叠 | 正常，文件不变 |
+| 往折好的文件里写入后马上重启 | 登录后服务自己启动，文件不变 |
+| 从 v0.6.0-beta.5 更新 | 正常，文件不变 |
+| 强制结束服务，各 12 次 | 2.4 到 3.0 秒后文件又能用 |
+| 写入时断电，各 12 次 | 已确认的写入都在，没有文件损坏 |
+| [十分钟里](https://github.com/jstar0/codexfold/actions/runs/53306837794)四个程序不停写入、替换和删除，Fedora 上强制结束 30 次，Arch 上 29 次 | 文件不变，停用后也是。清理换掉和删掉的会话比较慢，15 分钟后还没清完：每两秒一两个，占用将近半个处理器核心 |
+| 停用、移除，再重启 | 都变回普通文件，内容不变，没有 CodexFold 的程序在运行 |
+| Fedora 的 SELinux 拦下的操作 | 没有。用 `restorecon` 重设文件标签也没有影响 |
+
+Arch 没有自带 `fuse3`，`setup status` 会提示。管理员用 SELinux 限制过的账户（`staff_u` 或 `user_u`，Fedora 默认不是这样）不能启动自己的服务，所以用不了 CodexFold。安装程序会说明，文件都保持原样。
+
 **2027 年 1 月 2 日，磁盘真正写满**，v0.6.0-beta.5 之后的版本：[在 GitHub 的机器上](https://github.com/jstar0/codexfold/actions/runs/53297816238)，Ubuntu 22.04 和 26.04 各测两次，用单独的磁盘和 200 个生成的文件。一个程序把空出来的每个字节都占掉，另外四个程序不停续写、覆盖、替换、截断和删除。测试缩短了 CodexFold 折叠前的等待时间。
 
 | | 结果 |
@@ -88,7 +104,7 @@
 
 **2027 年 1 月 2 日，KDE**，v0.6.0-beta.5 之后的版本：Fedora 45，KDE Plasma 6.8（Wayland），虚拟机里放了 300 个生成的文件，由[一个会按键、移动鼠标和截图的程序](https://github.com/jstar0/codexfold/actions/runs/53302355121)操作。窗口能打开，也能启用 CodexFold。托盘图标会出现，点一下打开窗口，右键打开菜单。面板是深色或浅色时都看得清，并且[会跟着变](https://github.com/jstar0/codexfold/actions/runs/53300323213)。重启后自己出现。移除后什么都不留下。装了 KDE 的 Fedora 没有 WebKitGTK，这时会有通知说明要装什么。启用 CodexFold 之前，窗口标题栏上是 Wayland 的通用图标。
 
-**没测过**：长期日常使用、GNOME 和 KDE 以外的桌面、X11 上的 KDE、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
+**没测过**：长期日常使用、GNOME 和 KDE 以外的桌面、X11 上的 KDE、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu、Debian、Fedora 和 Arch 以外的发行版。
 
 ## macOS
 

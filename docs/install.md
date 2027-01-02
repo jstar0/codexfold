@@ -8,7 +8,7 @@ This is a preview, so back up `~/.codex` first.
 
 ## Linux
 
-Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUSE3.
+Tested on Ubuntu 22.04, 24.04 and 26.04, Fedora 45 and Arch Linux. It needs a systemd user session and FUSE3. Fedora comes with FUSE3; the others have it in the package `fuse3`.
 
 1. Download the Linux archive from [Releases](https://github.com/jstar0/codexfold/releases), unpack it, and run this in the new folder:
 
@@ -25,7 +25,7 @@ The window can also turn off Codex's own compression, which works against foldin
 **Without a desktop**, close Codex and run this in the new folder instead:
 
 ```bash
-sudo apt install fuse3
+sudo apt install fuse3    # Arch: sudo pacman -S fuse3
 ./codexfold setup start --apply --codex-compression-off
 ```
 

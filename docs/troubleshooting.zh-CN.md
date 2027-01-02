@@ -22,6 +22,7 @@ codexfold fs service start --apply
 
 - **macOS**：CodexFold 会一直自己修，有程序卡死时最多要十分钟左右。还不行的话，退出 Codex，让它放开文件夹，或者重启 Mac。
 - **Linux 和 Windows**：CodexFold 卡死时会自己恢复，大约要五分钟。有程序正打开着会话时，最多十二分钟左右。那个程序会报错，要重新打开会话。如果是挂载不上，比如没装 `fuse3` 或 WinFsp，或者 `~/.codex/fold-fs` 里有文件，它会一直重试，原因消除后自己恢复。缺 `fuse3` 或 WinFsp 时，十秒后窗口里就会写明。其他原因写在日志 `~/.codex/fold-store/service/logs/stderr.log` 里。
+- **Ubuntu 26.04**，日志里有 `fusermount3: mount failed: Permission denied`：这个系统只允许用户在自己的主目录、`/mnt`、`/media`、`/tmp` 和 `/run/user` 里挂载。如果 `CODEX_HOME` 指向别处，把那个文件夹移到这些位置，最好是主目录。
 
 ## macOS 启动不了 CodexFold 的扩展
 

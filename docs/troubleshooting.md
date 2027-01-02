@@ -22,6 +22,7 @@ If the folder is still empty:
 
 - **macOS**: CodexFold keeps repairing this by itself, which takes up to about ten minutes when something hangs. If it does not help, close Codex, which lets go of the folder, or restart the Mac.
 - **Linux and Windows**: when CodexFold hangs, it repairs this by itself within about five minutes. While a program has a session open, it takes up to about twelve. That program then shows an error and has to open the session again. If it cannot mount, for example because `fuse3` or WinFsp is missing or a file lies in `~/.codex/fold-fs`, it goes on trying and comes back by itself once the cause is gone. The window says after ten seconds when one of the two is missing. For everything else, the log says what it is: `~/.codex/fold-store/service/logs/stderr.log`.
+- **Ubuntu 26.04**, and the log says `fusermount3: mount failed: Permission denied`: this system lets people mount something only in their home folder, `/mnt`, `/media`, `/tmp` and `/run/user`. If `CODEX_HOME` points somewhere else, move that folder to one of these, best into your home folder.
 
 ## macOS cannot start the extension of CodexFold
 

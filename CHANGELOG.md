@@ -104,6 +104,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
   file back without the mount, whether or not the service runs, and so does
   **Uninstall** on Windows.
+- On Linux, when systemd did not let the service start while CodexFold was being
+  installed, a link that led nowhere stayed behind in the folder of systemd. It now
+  goes together with everything else.
 - On macOS, commands waited for ever when the file system was mounted and did not
   answer. Turning CodexFold off works then as well.
 - On Linux and Windows, CodexFold could not be turned off while its service hung.
