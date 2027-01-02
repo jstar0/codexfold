@@ -181,8 +181,8 @@ function overview() {
   if (sizes) html += `<div class="hero num" id="hero" role="img" aria-label="${esc(`${w.spaceSaved} ${sizes.saved}. ${sizes.usage}`)}">
     <div class="saved"><small>${esc(w.spaceSaved)}</small><b>${esc(sizes.saved)}</b></div><svg data-own aria-hidden="true"></svg>
     <div class="on"><small>${esc(w.onDiskNow)}</small><b>${esc(sizes.onDisk)}</b></div><div class="ruler"><i></i>${esc(w.originalNow)} ${esc(sizes.original)}<i></i></div></div>`;
-  if (trouble) html += `<div class="card trouble" id="trouble" role="alert"><div class="line">${signs[trouble.health]}<span>${esc(trouble.line)}</span></div><p>${esc(trouble.advice)}</p>
-    <details id="why"${why ? ' open' : ''}><summary>${esc(w.technicalDetails)}</summary><p>${esc(trouble.details)}</p></details></div>`;
+  if (trouble) html += `<div class="card trouble" id="trouble" role="alert"><div class="line">${signs[trouble.health]}<span>${esc(trouble.line)}</span>${trouble.export ? `<button class="action" data-do="export">${esc(w.exportDiagnostics)}</button>` : ''}</div><p>${esc(trouble.advice)}</p>${trouble.more ? `<p>${esc(trouble.more)}</p>` : ''}${
+    trouble.details ? `<details id="why"${why ? ' open' : ''}><summary>${esc(w.technicalDetails)}</summary><p>${esc(trouble.details)}</p></details>` : ''}</div>`;
   if (!status) return html;
   html += `<div class="card" id="fold"><div class="row" title="${esc(w.autoFoldDetail)}"><span id="foldlabel">${esc(w.autoFold)}</span><span class="value num" id="foldstate">${esc(fold.state)}</span>
     <button class="switch" role="switch" id="switch" aria-checked="${fold.on}" aria-labelledby="foldlabel" aria-describedby="foldstate"></button></div>`;

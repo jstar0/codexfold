@@ -14,7 +14,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   page of System Settings. If something goes wrong, it undoes what it did.
 - The App on macOS has a switch for Codex's own compression.
 - On macOS, sessions stay usable when macOS does not start the extension of
-  CodexFold, whatever the reason is. When every remedy has failed for a minute,
+  CodexFold or the extension does not answer, whatever the reason is. When every
+  remedy has failed for a minute, or for a few minutes when nothing answers,
   CodexFold mounts them through the NFS client that is part of macOS. This needs no
   administrator, and nothing goes over the network. It is a last resort:
   the App says so once and shows it while it lasts, with the reason in its
@@ -28,6 +29,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On macOS, the App no longer says that something needs attention while CodexFold is
   still repairing it. Only when sessions could not be opened for five minutes does it
   say so, that nothing is lost, and what helps.
+- On Linux and Windows, the window and the tray do the same. Before, they said after
+  ten seconds that something needs attention, although CodexFold was still repairing
+  it. A full disk is still said at once, because only a person can make room.
 - A file that a program puts in the place of a folded one is folded after the same
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
@@ -64,6 +68,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   while a program has a session open. That program gets an error and has to open the
   file again. A service that is only slow or busy goes on. When it does not help,
   the breaks become longer.
+- On Linux and Windows, a service that could not mount its file system ended and was
+  started again every few seconds, and read the whole store each time. It now stays
+  and tries again, with breaks of up to ten seconds, until the cause is gone.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every

@@ -302,12 +302,12 @@ func TestWithoutTheExtensionOnlyAfterEveryRemedyAndOnlyWhileItFails(t *testing.T
 		}
 		var want []string
 		at := 2 * time.Minute
-		for n := range 5 {
+		for n := range 4 {
 			want = append(want, try(at, "tried in vain", "tried in vain", "tried in vain", "tried in vain")...)
-			at += 3*time.Second + time.Minute<<n
+			at += 3*time.Second + 2*time.Minute<<n
 		}
 		want = append(want, try(at, "tried in vain", "tried in vain", "tried")...)
-		want = append(want, "40m17s unmounted", "40m17s select", "40m17s mounted")
+		want = append(want, "40m14s unmounted", "40m14s select", "40m14s mounted")
 		if !slices.Equal(done[attempts+1:], want) {
 			t.Fatalf("%s", strings.Join(done[attempts+1:], "\n"))
 		}

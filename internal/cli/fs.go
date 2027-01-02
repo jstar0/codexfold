@@ -1599,13 +1599,34 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				})
 			} else {
 				startEnrollment()
-				mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
-				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
-					startClearing()
-					service.NotifyReady()
-					mounted()
-				}})
-				mounted()
+				mountOnce := func(ctx context.Context, ready func()) error {
+					mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
+					defer mounted()
+					return mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
+						startClearing()
+						service.NotifyReady()
+						mounted()
+						ready()
+					}})
+				}
+				keeper := &mountKeeper{
+					mount: mountOnce,
+					gone: func() {
+						if err := filesystem.ReleaseAll(); err != nil {
+							_, _ = fmt.Fprintf(command.ErrOrStderr(), "close what was open in the mount: %v\n", err)
+						}
+						// There may be no mount for long. Without clearing, CodexFold
+						// could not be turned off until then.
+						startClearing()
+					},
+					recordPath: filepath.Join(store, "fs", "mount-failures.json"),
+					event:      func(text string) { _, _ = fmt.Fprintln(command.ErrOrStderr(), text) },
+				}
+				if runtime.GOOS == "darwin" {
+					mountErr = mountOnce(ctx, func() {})
+				} else {
+					mountErr = keeper.run(ctx)
+				}
 			}
 			cancel()
 			<-managedHeartbeatDone

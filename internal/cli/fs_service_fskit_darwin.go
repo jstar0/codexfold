@@ -223,6 +223,10 @@ func quiesceNativeFSKitDefinition(ctx context.Context, definitionPath string) er
 
 func reclaimNativeFSKitMount(ctx context.Context, definitionPath string, mountPoint string) error {
 	quiesceErr := quiesceNativeFSKitDefinition(ctx, definitionPath)
+	// Left behind only when a supervisor was killed while it tried the extension.
+	if resource, err := service.DefinitionFSKitResource(service.PlatformLaunchd, definitionPath); err == nil && resource != "" {
+		quiesceErr = errors.Join(quiesceErr, unmountNativeFSKitWithBudget(ctx, service.ExtensionTestFolder(resource), true, 10*time.Second))
+	}
 	// A graceful unmount can consume its whole deadline while an FSKit vnode
 	// operation is still inside the extension. Force must get a fresh budget;
 	// sharing the expired context makes the second call return before umount
