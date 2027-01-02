@@ -1813,6 +1813,9 @@ class CodexFoldVolume: FSVolume, FSVolume.PathConfOperations {
         result.modifyTime = entry.modifyTime
         result.changeTime = entry.changeTime
         result.accessTime = entry.accessTime
+        // The Finder shows no disk on the desktop whose root is hidden. Mounting with
+        // nobrowse does the same, but macOS 26 ignores that.
+        if entry.nodeID == rootItem.entry.nodeID { result.flags = UInt32(UF_HIDDEN) }
         return result
     }
 
