@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"strconv"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/mountid"
@@ -19,7 +21,7 @@ import (
 // systemd starts a service again that ended, and cannot see one that hangs.
 // Without systemd nothing would start the next one, so there is no watch.
 func startServiceWatch(ctx context.Context, event io.Writer, store, mount string, limit time.Duration) {
-	if os.Getenv("NOTIFY_SOCKET") == "" {
+	if !startedBySystemd() {
 		return
 	}
 	go func() {
@@ -35,6 +37,14 @@ func startServiceWatch(ctx context.Context, event io.Writer, store, mount string
 			}
 		}
 	}()
+}
+
+// startedBySystemd is not true for a program that only inherited the variables of
+// one that systemd started. Before version 248, systemd does not say which one it
+// started.
+func startedBySystemd() bool {
+	started := os.Getenv("SYSTEMD_EXEC_PID")
+	return os.Getenv("NOTIFY_SOCKET") != "" && (started == "" || started == strconv.Itoa(os.Getpid()))
 }
 
 func runServiceWatch(store, mount string, limit time.Duration) error {
@@ -84,12 +94,13 @@ func addFSWatchServiceCommand(parent *cobra.Command) {
 				Mounted:    func() (bool, error) { return service.MountPresent(mount) },
 				Ask:        func() (<-chan struct{}, func(), error) { return mountid.Ask(mount) },
 				Progress:   func() string { return service.ProcessProgress(pid) },
-				Processor: func() time.Duration { return service.ProcessorTime(pid) },
+				Processor:  func() time.Duration { return service.ProcessorTime(pid) },
 				OpenFile:   func() (string, error) { return service.OpenFileInMount(mount) },
 				End:        func() error { return service.EndHanging(filepath.Join(store, "fs", "service.lock"), pid) },
 				RecordPath: filepath.Join(store, "fs", "service-hangs.json"),
 				Event:      func(text string) { _, _ = fmt.Fprintf(log, "watch: %s\n", text) },
 			}
+			debug.FreeOSMemory() // It needs hardly any from now on, for as long as the service runs.
 			watch.Run(ctx)
 			return nil
 		},
