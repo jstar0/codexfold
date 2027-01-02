@@ -304,7 +304,7 @@ func (f *Filesystem) SetManagedStore(store string) error {
 			case sourceMatches:
 				n.Move = nil
 			case targetMatches:
-				applyNativeRename(&n)
+				applyNativeRename(&n, false)
 			case n.Move.SHA256 == "" && sourceErr == nil:
 				// An intent written before content hashes were recorded: the
 				// source still being there means the rename never happened.
@@ -314,7 +314,7 @@ func (f *Filesystem) SetManagedStore(store string) error {
 				return errors.New("native rename recovery cannot identify source or target; both preserved")
 			}
 		} else if targetErr == nil && fileObjectIdentity(target) == n.Move.ObjectID {
-			applyNativeRename(&n)
+			applyNativeRename(&n, sourceErr == nil && fileObjectIdentity(source) == n.Move.ObjectID)
 		} else if sourceErr == nil && fileObjectIdentity(source) == n.Move.ObjectID {
 			n.Move = nil
 		} else {
@@ -876,7 +876,8 @@ func (f *Filesystem) cleanupRenamedNativeLocked(name string, cleanup nativeRenam
 // Native replacement is a namespace operation, not a compression job. Record
 // intent first, use the native rename, then publish native authority. A restart
 // completes the intent by matching the source inode, never by guessing bytes.
-func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
+// place renames the file, or gives it a second name.
+func (f *Filesystem) importNative(oldPath, newPath string, place func(source, target string) error) syscall.Errno {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.namespaceStore == "" {
@@ -918,12 +919,13 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	if err := f.publishManagedNamespaceLocked(n); err != nil {
 		return errnoFor(err)
 	}
-	if err := renameNative(source, target); err != nil {
+	if err := place(source, target); err != nil {
 		n.Move = nil
 		_ = f.publishManagedNamespaceLocked(n)
 		return errnoFor(err)
 	}
-	applyNativeRename(&n)
+	stays := sameFile(source, n.Move.ObjectID)
+	applyNativeRename(&n, stays)
 	// The durable intent is sufficient for recovery even if the final metadata
 	// sync fails after the OS rename. Do not report failure for a completed move.
 	if err := f.publishManagedNamespaceLocked(n); err != nil {
@@ -932,7 +934,7 @@ func (f *Filesystem) importNativeRename(oldPath, newPath string) syscall.Errno {
 	delete(f.paths, newPath)
 	f.detachHandlesLocked(newPath)
 	for _, h := range f.handles {
-		if h.nativePath == source {
+		if h.nativePath == source && !stays {
 			h.nativePath = target
 			h.path = newPath
 		}
@@ -1023,7 +1025,9 @@ func (f *Filesystem) nameDeleted(name string) bool {
 	return deleted && f.namespaceStore != "" && f.nativeRoot != "" && f.paths[name] == "" && !f.managedNamespace.Native[name]
 }
 
-func applyNativeRename(n *managedNamespace) {
+// applyNativeRename records that the file is at its target. It is at its source
+// too if stays is set, because it got a second name.
+func applyNativeRename(n *managedNamespace, stays bool) {
 	m := n.Move
 	if m.Displaced != "" {
 		hideManagedName(n, m.Displaced, m.Target)
@@ -1034,7 +1038,9 @@ func applyNativeRename(n *managedNamespace) {
 			hideManagedName(n, id, m.Target)
 		}
 	}
-	delete(n.Native, m.Source)
+	if !stays {
+		delete(n.Native, m.Source)
+	}
 	n.Native[m.Target] = true
 	n.Move = nil
 }

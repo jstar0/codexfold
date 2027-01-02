@@ -20,11 +20,11 @@ import (
 
 func TestIOActivityCounterTracksSuccessfulVisibleBytes(t *testing.T) {
 	counter := &IOActivityCounter{}
-	counter.recordRead(1024)
-	counter.recordRead(0)
-	counter.recordRead(-1)
-	counter.recordWrite(256)
-	counter.recordWrite(768)
+	counter.RecordRead(1024)
+	counter.RecordRead(0)
+	counter.RecordRead(-1)
+	counter.RecordWrite(256)
+	counter.RecordWrite(768)
 	totals := counter.Snapshot()
 	if totals.ReadBytes != 1024 || totals.WrittenBytes != 1024 {
 		t.Fatalf("I/O activity totals = %#v", totals)
