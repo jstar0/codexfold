@@ -56,10 +56,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   built or its superfluous pieces are removed, five minutes at most, and not at all
   when the disk is nearly full.
 - On Fedora and other systems with SELinux, deleted and replaced sessions were never
-  cleared away. They went on taking up space, and with many of them the service kept a
-  quarter of a processor core busy with trying. SELinux gives every file a label, which
-  CodexFold took for data that somebody had added. Those left over are now cleared
-  away by themselves.
+  cleared away. They went on taking up space, with many of them the service kept a
+  quarter of a processor core busy with trying, and CodexFold could not be turned off.
+  SELinux gives every file a label, which CodexFold took for data that somebody had
+  added. Those left over are now cleared away by themselves.
 - On macOS, sessions could stay out of reach until somebody found the cause and
   repaired it by hand: when macOS tried to start the extension of another copy of
   the App, such as an older download or a build, when the App was no longer
