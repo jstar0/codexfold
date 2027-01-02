@@ -43,6 +43,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   `~/Applications` when the first was elsewhere. It now replaces the one in use.
 - A round of folding failed when a deleted session was cleared away in the moment
   in which the list of sessions was read, and nothing was folded until the next one.
+- A round of folding also reported a failure, without one, when a deleted session was
+  cleared away while the round removed its original or read the store. A file that is
+  missing although its session was not deleted is still reported.
 - While many deleted or replaced files were being cleared away, rounds of folding
   failed again and again, because a session went away while a pack was being built.
   The log then said `no such file or directory`. Clearing now waits while a pack is

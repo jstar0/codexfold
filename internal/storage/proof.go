@@ -56,31 +56,38 @@ func ManagedSessionReferences(ctx context.Context, storeDir string) ([]ManagedSe
 
 func (s *scanner) validateManagedReferences() error {
 	for sessionID, state := range s.managedStates {
-		if state.Version != 2 || !validSHA256(state.ManifestSHA256) {
-			return fmt.Errorf("managed session %s has no exact manifest identity", sessionID)
+		if err := s.validateManagedReference(sessionID, state); err != nil && !(errors.Is(err, os.ErrNotExist) && s.deletedDuringScan(sessionID)) {
+			return err
 		}
-		manifestPath, err := cleanPathWithin(filepath.Join(s.store, "manifests"), state.ManifestPath)
+	}
+	return nil
+}
+
+func (s *scanner) validateManagedReference(sessionID string, state stateRecord) error {
+	if state.Version != 2 || !validSHA256(state.ManifestSHA256) {
+		return fmt.Errorf("managed session %s has no exact manifest identity", sessionID)
+	}
+	manifestPath, err := cleanPathWithin(filepath.Join(s.store, "manifests"), state.ManifestPath)
+	if err != nil {
+		return fmt.Errorf("managed session %s manifest escapes the canonical manifest store: %w", sessionID, err)
+	}
+	reference := ManagedSessionReference{
+		StoreDir: s.store, SessionID: sessionID, ManifestPath: manifestPath, ManifestSHA256: state.ManifestSHA256,
+		BaseBytes: state.BaseBytes, BaseSHA256: state.BaseSHA256,
+	}
+	if err := s.manifestCache.validate(reference); err != nil {
+		return fmt.Errorf("load current manifest for managed session %s: %w", sessionID, err)
+	}
+	for label, path := range map[string]string{"delta": state.DeltaPath, "backing": state.BackingPath} {
+		if path == "" {
+			continue
+		}
+		info, err := os.Lstat(path)
 		if err != nil {
-			return fmt.Errorf("managed session %s manifest escapes the canonical manifest store: %w", sessionID, err)
+			return fmt.Errorf("stat managed session %s %s: %w", sessionID, label, err)
 		}
-		reference := ManagedSessionReference{
-			StoreDir: s.store, SessionID: sessionID, ManifestPath: manifestPath, ManifestSHA256: state.ManifestSHA256,
-			BaseBytes: state.BaseBytes, BaseSHA256: state.BaseSHA256,
-		}
-		if err := s.manifestCache.validate(reference); err != nil {
-			return fmt.Errorf("load current manifest for managed session %s: %w", sessionID, err)
-		}
-		for label, path := range map[string]string{"delta": state.DeltaPath, "backing": state.BackingPath} {
-			if path == "" {
-				continue
-			}
-			info, err := os.Lstat(path)
-			if err != nil {
-				return fmt.Errorf("stat managed session %s %s: %w", sessionID, label, err)
-			}
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("managed session %s %s is not a regular file", sessionID, label)
-			}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("managed session %s %s is not a regular file", sessionID, label)
 		}
 	}
 	return nil
