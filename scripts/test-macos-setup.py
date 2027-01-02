@@ -263,8 +263,9 @@ def main():
     else:
         wait_for("it asks for the extension", lambda: b"Turn on CodexFold" in said.read_bytes(), 60)
         sleep(5)
-    picture("5-settings")
+    picture("6-settings")
     assert installation.poll() is None, said.read_text()
+    assert not (GROUP / "incident-acknowledgement.json").exists(), "the App reports what the removed CodexFold wrote"
     allow_extension(True)
     wait_for("it goes on by itself", lambda: installation.poll() is not None, 180)
     assert installation.returncode == 0, said.read_text()

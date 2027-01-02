@@ -37,7 +37,8 @@ private final class CodexFoldIncidentMonitorDelegate: NSObject, NSApplicationDel
         let store = StatusStore(
             appGroupURL: appGroupURL,
             monitorDaemonStatus: true,
-            recordsHistory: false
+            recordsHistory: false,
+            hasService: { CodexFoldRuntimeLocation.hasService }
         )
         let coordinator = IncidentPresentationCoordinator(appGroupURL: appGroupURL, statusStore: store, isNotificationHost: false)
         statusStore = store

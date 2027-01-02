@@ -56,6 +56,7 @@ Once the menu bar app has quit and the session folders are back to normal, remov
 - the files in `~/Library/LaunchAgents` with `codexfold` in their name
 - `CodexFoldFSKit.app` in `/Applications` or `~/Applications`
 - `~/Library/Application Support/CodexFold`
+- `~/Library/Group Containers/group.vip.jstar.codexfold`
 - `~/.codex/fold-store` and `~/.codex/fold-native`
 
 ### Windows

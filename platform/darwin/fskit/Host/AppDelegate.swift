@@ -22,7 +22,8 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             appGroupURL: runtimeRootURL,
             monitorDaemonStatus: true,
             alertsBeforeRuntimeObserved: residency.incidentMonitor.isEnabled
-                || residency.launchAtLogin.isEnabled
+                || residency.launchAtLogin.isEnabled,
+            hasService: { CodexFoldRuntimeLocation.hasService }
         )
         statusStore = store
         store.onChange = { [weak self] in self?.updateStatusItem() }
