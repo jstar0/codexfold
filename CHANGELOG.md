@@ -38,6 +38,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the Finder showed the folder of CodexFold as a disk, on the desktop and
+  in the sidebar, where somebody could eject it. It no longer does, from the next
+  restart on. macOS 26 still lists it in the sidebar. When it is ejected there,
+  CodexFold mounts it again within seconds.
 - On Linux and Windows, the window said for the first hour that 0 KB were saved and
   that the sessions take up more than before. It now says when folding begins, until
   the first session is folded.

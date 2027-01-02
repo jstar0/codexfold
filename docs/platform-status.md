@@ -125,6 +125,8 @@ Not tested: a question or message that macOS itself may show about a network vol
 
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
 
+**Listed in the sidebar on macOS 26**: the Finder shows CodexFold among the locations, with a button to eject it, because macOS 26 ignores the option against that. When it is ejected, CodexFold mounts it again within seconds. There is no disk on the desktop, and on macOS 27 none in the sidebar either.
+
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
 
 **Not tested**: everyday use on macOS 26, a clean install with System Integrity Protection enabled, an upgrade to this signed ZIP, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
