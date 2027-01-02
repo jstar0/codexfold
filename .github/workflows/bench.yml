@@ -1,0 +1,32 @@
+name: Bench setup
+on: { push: { branches: [bench/mac-ask] } }
+permissions: { contents: read }
+jobs:
+  window:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: |
+          go build -tags unsigned_app -o "$HOME/made/codexfold" ./cmd/codexfold
+          ./scripts/install-unsigned-macos-app.sh . "$HOME/made/codexfold" /Applications
+      - run: |
+          mkdir -p pictures; c="$HOME/Library/Group Containers/group.vip.jstar.codexfold"
+          look() { date +%T; find "$c" -type f -exec ls -lT {} + 2>&1 | sed "s|$HOME||"; }
+          echo "== before the App was ever opened"; look
+          ( for i in $(seq 30); do echo "-- $(date +%T)"; find "$c" -type f 2>/dev/null | sed "s|$c/||" | tr '\n' ' '; echo
+              for f in "$c"/incident-acknowledgement.json "$c"/status/*.json "$c"/status-continuity/*.json; do [ -f "$f" ] && { echo "   $(basename "$f") $(head -c 700 "$f" | tr '\n' ' ')"; }; done
+              sleep 2; done > pictures/container.txt 2>&1 ) &
+          PICTURES="$PWD/pictures" python3 -u scripts/test-macos-setup.py
+      - if: always()
+        run: |
+          log show --last 40m --style compact --predicate 'process IN {"fskitd","fskit_agent","CodexFoldFSKit","CodexFoldFSKitModule","lsd","pkd"} OR (process == "launchd" AND eventMessage CONTAINS "codexfold")' > pictures/log.txt 2>&1 || true
+          cp ~/.codex/fold-store/fs/logs/*.log ~/.codex/fold-store/fs/status/*.json pictures/ 2>/dev/null || true
+          cp "$HOME/Library/Group Containers/group.vip.jstar.codexfold/"*.json pictures/ || true; cat pictures/container.txt | head -60
+          find ~/.codex -name "*.log" -size +0 | head; tail -60 $(find ~/.codex -name "stderr.log") || true
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "window-${{ matrix.os }}", path: pictures, retention-days: 3 }
