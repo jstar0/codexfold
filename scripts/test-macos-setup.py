@@ -12,6 +12,7 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 from time import monotonic, sleep, time
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -24,39 +25,7 @@ CODEX = HOME / ".codex"
 SUPPORT = HOME / "Library/Application Support/CodexFold"
 PROGRAM = SUPPORT / "codexfold"
 PICTURES = Path(os.environ.get("PICTURES", HOME / "setup-pictures"))
-# What a person does in the window, through the accessibility of macOS.
-PRESS = '''
-tell application "System Events" to tell process "CodexFoldFSKit"
-  set seen to ""
-  repeat with part in (entire contents of window 1)
-    try
-      if role of part is "AXButton" then
-        set called to {}
-        try
-          set end of called to name of part
-        end try
-        try
-          set end of called to title of part
-        end try
-        try
-          set end of called to description of part
-        end try
-        try
-          set end of called to value of attribute "AXAttributedDescription" of part as text
-        end try
-        set AppleScript's text item delimiters to "/"
-        set seen to seen & " [" & (called as text) & "]"
-        if called contains "%s" then
-          if not enabled of part then return "disabled"
-          perform action "AXPress" of part
-          return "pressed"
-        end if
-      end if
-    end try
-  end repeat
-  return "missing:" & seen
-end tell
-'''
+PRESSER = Path(tempfile.mkdtemp()) / "press-button"
 
 
 def run(*args, timeout=300, check=True):
@@ -76,7 +45,7 @@ def wait_for(what, condition, timeout=120):
     while not condition():
         if monotonic() - begin > timeout:
             picture("timeout")
-            print("   buttons", press("nothing of that name"), flush=True)
+            print("   the window has", press("nothing of that name"), flush=True)
             raise TimeoutError(what)
         sleep(0.5)
     print(f"   {what} after {monotonic() - begin:.1f} s", flush=True)
@@ -88,7 +57,13 @@ def picture(name):
 
 
 def press(button):
-    return run("osascript", "-e", PRESS % button, timeout=60, check=False)
+    """What press-button.swift says about the window that the App has open."""
+    said = "no App"
+    for process in run("pgrep", "-f", APP / "Contents/MacOS", check=False).split():
+        said = run(PRESSER, process, button, timeout=60, check=False)
+        if "AXWindow" in said or not said.startswith("missing"):
+            break
+    return said
 
 
 def made_up_sessions():
@@ -125,9 +100,11 @@ def main():
     files = made_up_sessions()
     assert not PROGRAM.exists() and not is_set_up()
 
+    run("xcrun", "swiftc", "-o", PRESSER, Path(__file__).with_name("press-button.swift"))
+
     step("open the App and press the button")
     run("open", APP)
-    wait_for("the window", lambda: press("nothing of that name").startswith("missing"))
+    wait_for("the window", lambda: "AXWindow" in press("nothing of that name"))
     sleep(4)
     picture("1-before")
     wait_for("the button", lambda: press("Enable CodexFold") == "pressed")

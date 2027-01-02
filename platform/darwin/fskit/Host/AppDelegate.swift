@@ -100,6 +100,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             setupWindow = nil
             setup.end()
             NSApp.setActivationPolicy(.accessory)
+            NSApp.mainMenu = nil
         }
     }
 
@@ -178,6 +179,7 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private func openSetup() {
         popover?.performClose(nil)
         // The person goes to System Settings and to Codex and has to find the way back.
+        NSApp.mainMenu = Self.setupMenu()
         NSApp.setActivationPolicy(.regular)
         defer { NSApp.activate(ignoringOtherApps: true) }
         if let setupWindow { return setupWindow.makeKeyAndOrderFront(nil) }
@@ -203,6 +205,18 @@ final class CodexFoldAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         setupWindow = window
         setup.begin()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// An App in the Dock has a menu. Without one, macOS goes on showing that of the App before.
+    private static func setupMenu() -> NSMenu {
+        let items = NSMenu()
+        let close = items.addItem(withTitle: "", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        close.isHidden = true
+        close.allowsKeyEquivalentWhenHidden = true
+        items.addItem(withTitle: L10n.text(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let menu = NSMenu()
+        menu.addItem(withTitle: L10n.text(.productName), action: nil, keyEquivalent: "").submenu = items
+        return menu
     }
 
     private func openDashboard() {
