@@ -51,6 +51,10 @@ pre-1.0, so a minor version may contain compatibility changes.
   hangs.
 - Without a mount, `fs restore-all --apply` waited up to 30 seconds for the service
   in every round. Now it does so once.
+- A session that Codex had compressed (`.zst`) was emptied when its content went
+  into the store, also when the file had a second name, such as a hard link in a
+  backup. Under that name it then read as zeros. Such files are now left as they
+  are, and those that were emptied before get their bytes back by themselves.
 
 ## [0.6.0-beta.5] - 2027-01-01
 

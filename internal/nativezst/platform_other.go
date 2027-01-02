@@ -33,4 +33,6 @@ func fileTimes(info os.FileInfo) (time.Time, time.Time) { return info.ModTime(),
 
 func changeTime(os.FileInfo) time.Time { return time.Time{} }
 
+func HasOtherName(os.FileInfo) bool { return false }
+
 func supported() bool { return false }

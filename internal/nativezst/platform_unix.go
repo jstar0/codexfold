@@ -87,4 +87,10 @@ func inode(info os.FileInfo) uint64 {
 	return 0
 }
 
+// HasOtherName reports whether the file has a second name, a hard link.
+func HasOtherName(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Nlink > 1
+}
+
 func supported() bool { return true }
