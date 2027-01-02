@@ -1013,6 +1013,19 @@ func TestFSKitAppContentsSwapPreservesBundleRootAndRollsBack(t *testing.T) {
 	if err := unix.Setxattr(target, attribute, value, 0); err != nil {
 		t.Fatalf("set root xattr: %v", err)
 	}
+	// A folder with the date of the exchange would be registered by macOS twice.
+	oldDate, newDate := time.Now().Add(-48*time.Hour).Truncate(time.Second), time.Now().Add(-time.Hour).Truncate(time.Second)
+	for path, date := range map[string]time.Time{target: oldDate, stagePath: newDate} {
+		if err := os.Chtimes(path, date, date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertDate := func(want time.Time) {
+		t.Helper()
+		if info, err := os.Stat(target); err != nil || !info.ModTime().Equal(want) {
+			t.Fatalf("date of the App: %v, %v, want %v", info.ModTime(), err, want)
+		}
+	}
 	before, err := os.Stat(target)
 	if err != nil {
 		t.Fatal(err)
@@ -1024,6 +1037,7 @@ func TestFSKitAppContentsSwapPreservesBundleRootAndRollsBack(t *testing.T) {
 	if err := transaction.promoteStagedApp(); err != nil {
 		t.Fatalf("promote staged app: %v", err)
 	}
+	assertDate(newDate)
 	assertFSKitAppRootUnchanged(t, target, before, attribute, value)
 	assertFSKitAppTestFile(t, filepath.Join(target, "Contents", "new.txt"), "new")
 	assertFSKitAppTestFile(t, filepath.Join(stagePath, "Contents", "old.txt"), "old")
@@ -1031,6 +1045,7 @@ func TestFSKitAppContentsSwapPreservesBundleRootAndRollsBack(t *testing.T) {
 	if err := transaction.rollbackStagedApp(); err != nil {
 		t.Fatalf("rollback staged app: %v", err)
 	}
+	assertDate(oldDate)
 	assertFSKitAppRootUnchanged(t, target, before, attribute, value)
 	assertFSKitAppTestFile(t, filepath.Join(target, "Contents", "old.txt"), "old")
 	if _, err := os.Stat(filepath.Join(target, "Contents", "new.txt")); !errors.Is(err, os.ErrNotExist) {

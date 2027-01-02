@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from time import monotonic, sleep, time
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -103,6 +104,32 @@ def with_the_extension():
     if "nfs" not in lines[0]:
         assert os.stat(CODEX / "fold-fs").st_flags & stat.UF_HIDDEN, "the Finder shows a disk on the desktop"
     return "nfs" not in lines[0]
+
+
+class Reader(threading.Thread):
+    """Reads one session again and again, as Codex would, and notes every answer."""
+
+    def __init__(self, files):
+        super().__init__(daemon=True)
+        self.session, self.content = next(iter(files.items()))
+        self.answers, self.wrong, self.done = [monotonic()], 0, threading.Event()
+        self.start()
+
+    def run(self):
+        while not self.done.wait(0.05):
+            try:
+                self.wrong += (CODEX / self.session).read_bytes() != self.content
+                self.answers.append(monotonic())
+            except OSError:
+                pass
+
+    def pauses(self):
+        """The times without an answer that somebody could notice."""
+        self.done.set()
+        self.join(30)
+        assert not self.wrong, f"{self.wrong} times something else was read"
+        times = [*self.answers, monotonic()]
+        return [round(after - before, 1) for before, after in zip(times, times[1:]) if after - before > 0.3]
 
 
 def allow_extension(allowed):
@@ -208,7 +235,12 @@ def main():
     command = NEW / "Contents/Helpers/codexfold"
     install = [command, "fs", "service", "install", "--apply", "--frontend", "native-fskit", "--canonical-namespace",
                "--binary", PROGRAM, "--binary-source", command, "--fskit-app-source", NEW]
+    reader = Reader(files)
     run(*install)
+    sleep(15)
+    pauses = reader.pauses()
+    print("   times without an answer during the update, in seconds:", pauses, flush=True)
+    assert sum(pauses) < 30, pauses
     assert with_the_extension()
     assert plistlib.loads((APP / "Contents/Info.plist").read_bytes())["CFBundleVersion"] == "999"
     assert not (HOME / "Applications/CodexFoldFSKit.app").exists()

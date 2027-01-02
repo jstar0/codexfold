@@ -73,7 +73,11 @@ const (
 	codexFoldMonitorProcessName     = "CodexFoldIncidentMonitor"
 	fsKitRegistrationWait           = 15 * time.Second
 	fsKitModuleShutdownWait         = 10 * time.Second
-	fsKitMenuBarLaunchWait          = 5 * time.Second
+	// On macOS 27 the extension goes on when it is asked to end, and sessions
+	// cannot be opened meanwhile. Ending it loses nothing: every write waited for
+	// the service, and that is gone by then.
+	fsKitModulePatience    = 2 * time.Second
+	fsKitMenuBarLaunchWait = 5 * time.Second
 )
 
 type darwinFSKitAppTransaction struct {
@@ -545,7 +549,7 @@ func (t *darwinFSKitAppTransaction) promoteStagedApp() error {
 		} else if !info.IsDir() {
 			return errors.New("staged FSKit app Contents is not a directory")
 		}
-		if err := unix.RenamexNp(stagedContents, targetContents, unix.RENAME_SWAP); err != nil {
+		if err := swapFSKitAppContents(t.target, t.stagePath); err != nil {
 			return fmt.Errorf("atomically replace FSKit app Contents: %w", err)
 		}
 		t.contentsSwapped = true
@@ -560,14 +564,34 @@ func (t *darwinFSKitAppTransaction) promoteStagedApp() error {
 	return syncDirectory(filepath.Dir(t.target))
 }
 
+// swapFSKitAppContents exchanges what is in the folders of two Apps, and with it
+// their dates. A folder that changed in the very second in which macOS
+// registered the App makes macOS register it again when the App is opened, and
+// for that macOS ends the extension that has just mounted the sessions.
+func swapFSKitAppContents(one, other string) error {
+	oneInfo, err := os.Stat(one)
+	if err != nil {
+		return err
+	}
+	otherInfo, err := os.Stat(other)
+	if err != nil {
+		return err
+	}
+	if err := unix.RenamexNp(filepath.Join(one, "Contents"), filepath.Join(other, "Contents"), unix.RENAME_SWAP); err != nil {
+		return err
+	}
+	// Without the dates the sessions are only away for another moment.
+	_ = os.Chtimes(one, time.Time{}, otherInfo.ModTime())
+	_ = os.Chtimes(other, time.Time{}, oneInfo.ModTime())
+	return nil
+}
+
 func (t *darwinFSKitAppTransaction) rollbackStagedApp() error {
 	if t == nil {
 		return nil
 	}
 	if t.contentsSwapped {
-		targetContents := filepath.Join(t.target, "Contents")
-		stagedContents := filepath.Join(t.stagePath, "Contents")
-		if err := unix.RenamexNp(stagedContents, targetContents, unix.RENAME_SWAP); err != nil {
+		if err := swapFSKitAppContents(t.target, t.stagePath); err != nil {
 			return fmt.Errorf("restore FSKit app Contents: %w", err)
 		}
 		t.contentsSwapped = false
@@ -1307,7 +1331,7 @@ func stopCodexFoldFSKitModuleProcesses(ctx context.Context, appPath string) erro
 			return fmt.Errorf("stop CodexFold FSKit module process %d: %w", pid, err)
 		}
 	}
-	if err := waitForNoCodexFoldFSKitModuleProcesses(ctx, appPath, fsKitModuleShutdownWait); err != nil {
+	if err := waitForNoCodexFoldFSKitModuleProcesses(ctx, appPath, fsKitModulePatience); err != nil {
 		remaining, inspectErr := fsKitModuleProcessIDs(ctx, appPath)
 		if inspectErr != nil {
 			return errors.Join(err, inspectErr)
