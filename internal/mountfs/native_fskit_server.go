@@ -42,6 +42,8 @@ type NativeFSKitServerOptions struct {
 	StallDiagnosticPath string
 	Activity            *IOActivityCounter
 	OnReady             func()
+	// AlsoServe runs next to the service, with its identity, until ctx ends.
+	AlsoServe func(ctx context.Context, identity []byte)
 }
 
 type IOActivityTotals struct {
@@ -457,6 +459,13 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 	}
 	if err := writeNativeFSKitResource(options.ResourcePath, descriptor); err != nil {
 		return err
+	}
+	if options.AlsoServe != nil {
+		var other sync.WaitGroup
+		otherCtx, end := context.WithCancel(ctx)
+		defer other.Wait()
+		defer end()
+		other.Go(func() { options.AlsoServe(otherCtx, []byte(health)) })
 	}
 	writeStatus("healthy", "File service backend is available", "")
 	if options.OnReady != nil {
