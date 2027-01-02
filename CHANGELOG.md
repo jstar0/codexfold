@@ -8,6 +8,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Added
 
+- A first window sets CodexFold up on macOS, as on Linux and Windows. Move the App to
+  the Applications folder, open it, quit Codex and click one button. The window shows
+  how much space your sessions take and what is still missing, and opens the right
+  page of System Settings. If something goes wrong, it undoes what it did.
+- The App on macOS has a switch for Codex's own compression.
 - On macOS, sessions stay usable when macOS does not start the extension of
   CodexFold, whatever the reason is. When every remedy has failed for a minute,
   CodexFold mounts them through the NFS client that is part of macOS. This needs no
@@ -18,6 +23,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Changed
 
+- Before anything has been folded, the App on macOS says when folding begins instead
+  of showing that 0 KB were saved.
 - On macOS, the App no longer says that something needs attention while CodexFold is
   still repairing it. Only when sessions could not be opened for five minutes does it
   say so, that nothing is lost, and what helps.
@@ -32,6 +39,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, an update that did not say where the App is put a second one into
+  `~/Applications` when the first was elsewhere. It now replaces the one in use.
 - A round of folding failed when a deleted session was cleared away in the moment
   in which the list of sessions was read, and nothing was folded until the next one.
 - While many deleted or replaced files were being cleared away, rounds of folding

@@ -1343,6 +1343,33 @@ final class StatusHistoryTests: XCTestCase {
         ))
     }
 
+    func testNothingFoldedYetSaysWhenItBeginsInsteadOfZero() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codexfold-new-\(UUID().uuidString)", isDirectory: true)
+        let status = root.appendingPathComponent("status", isDirectory: true)
+        try FileManager.default.createDirectory(at: status, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date(timeIntervalSince1970: 10_000)
+        let payload: [String: Any] = [
+            "schemaVersion": 2, "component": "storage", "state": "healthy", "updatedAt": ISO8601DateFormatter().string(from: now),
+            "logical_bytes": 0, "physical_bytes": 274_432,
+        ]
+        try JSONSerialization.data(withJSONObject: payload).write(to: status.appendingPathComponent("storage.json"))
+        try await MainActor.run {
+            let store = StatusStore(appGroupURL: root, enrollmentStoreURL: root, now: { now })
+            store.refresh()
+            XCTAssertEqual(store.menuBarTitle, "")
+            store.setEnrollmentEnabled(true)
+            store.setEnrollmentArchivedOnly(false)
+            store.setEnrollmentIdleFor(.sixHours)
+            XCTAssertEqual(store.whenFoldingBegins, L10n.format(.nothingFoldedDetail, L10n.text(.durationSixHours)))
+            store.setEnrollmentArchivedOnly(true)
+            XCTAssertNil(store.whenFoldingBegins)
+            store.setEnrollmentArchivedOnly(false)
+            store.setEnrollmentEnabled(false)
+            XCTAssertNil(store.whenFoldingBegins)
+        }
+    }
+
     func testStatusStoreCalculatesRealReadAndWriteRatesFromCumulativeCounters() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("codexfold-io-history-\(UUID().uuidString)", isDirectory: true)
