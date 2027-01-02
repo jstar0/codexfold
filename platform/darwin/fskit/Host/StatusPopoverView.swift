@@ -20,7 +20,7 @@ struct StatusPopoverView: View {
             } else {
                 if let m = store.storageMetrics { storage(m) } else { quiet(L10n.text(.noComponents)).padding(16) }
                 Divider().padding(.horizontal, 16).padding(.bottom, 5)
-                if store.overallHealth == .recovering || store.overallHealth == .failed { trouble }
+                if store.overallHealth == .recovering || store.overallHealth == .failed { trouble } else if store.spare != nil { spare }
                 if store.overallHealth == .unknown, store.storageMetrics != nil { row(L10n.text(.components)) { quiet(L10n.text(.statusUnknown)) }.help(store.summary) }
                 autoFold
                 if let approval = store.pendingApproval { row(L10n.text(approval)) { action(.panelAllow, openLoginItems) }.help(store.hostNotice ?? "") }
@@ -51,12 +51,19 @@ struct StatusPopoverView: View {
 
     private var trouble: some View {
         let failed = store.overallHealth == .failed
-        return HStack(spacing: 7) {
-            Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath").font(.system(size: 12, weight: .semibold)).foregroundStyle(failed ? Color.red : .orange)
-            Text(L10n.text(failed ? .statusAttention : .statusRecovering)).font(.system(size: 13, weight: .medium))
+        return state(failed ? .failed : .recovering, failed ? store.isBlocked ? .blockedTitle : .statusAttention : .statusRecovering, review: failed).help(store.summary)
+    }
+
+    /// It works, and it is still said for as long as it lasts: the extension is how it should be.
+    private var spare: some View { state(.spare, .spareTitle, review: true).help(L10n.text(store.extensionIsOff ? .spareExtensionOff : .spareBody)) }
+
+    private func state(_ mark: StateMark, _ text: L10nKey, review: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: mark.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(mark.color).accessibilityHidden(true)
+            Text(L10n.text(text)).font(.system(size: 13, weight: .medium))
             Spacer(minLength: 8)
-            if failed { action(.panelReview, openDashboard) }
-        }.padding(.horizontal, 16).frame(height: 30).help(store.summary)
+            if review { action(.panelReview, openDashboard) }
+        }.padding(.horizontal, 16).frame(height: 30)
     }
 
     private var autoFold: some View {
@@ -83,7 +90,17 @@ struct StatusPopoverView: View {
     }
 }
 
+/// The sign and color in front of a state that is not as it should be.
+enum StateMark {
+    case recovering, spare, failed
+    var symbol: String { self == .recovering ? "arrow.triangle.2.circlepath" : "exclamationmark.triangle.fill" }
+    var color: Color { self == .failed ? .red : .orange }
+}
+
 extension StatusStore {
+    /// What the menu bar shows. The spare way is not how it should be, so it has a mark as well.
+    var menuBarHealth: ComponentHealth { spare != nil && overallHealth == .healthy ? .recovering : overallHealth }
+
     /// The one host notice the user can settle, with one click in System Settings.
     var pendingApproval: L10nKey? {
         switch hostNotice {

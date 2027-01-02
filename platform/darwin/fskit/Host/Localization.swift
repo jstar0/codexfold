@@ -24,6 +24,17 @@ enum L10nKey: String {
     case statusHealthy
     case statusRecovering
     case statusAttention
+    case spareTitle
+    case spareNotification
+    case spareBody
+    case spareExtensionOff
+    case spareDetail
+    case blockedTitle
+    case blockedPart
+    case blockedBody
+    case blockedExtensionOff
+    case blockedDetail
+    case openSettings
     case statusUnavailable
     case statusUnknown
     case statusSummaryHealthy
@@ -246,6 +257,17 @@ enum L10n {
         .statusHealthy: "运行正常",
         .statusRecovering: "正在恢复",
         .statusAttention: "需要处理",
+        .spareTitle: "正在用备用方式",
+        .spareNotification: "换到了备用方式",
+        .spareBody: "会话照常可用。macOS 启动不了 CodexFold 的文件系统扩展，恢复后会自动换回。",
+        .spareExtensionOff: "会话照常可用。CodexFold 的文件系统扩展在系统设置里被关掉了，打开后会自动换回。",
+        .spareDetail: "正常情况下不该走到这一步。诊断里记下了原因，可以发给开发者。",
+        .blockedTitle: "会话暂时打不开",
+        .blockedPart: "没在工作",
+        .blockedBody: "内容都在，没有丢。请重启 Mac。",
+        .blockedExtensionOff: "内容都在，没有丢。CodexFold 的文件系统扩展在系统设置里被关掉了，打开后会自动恢复。",
+        .blockedDetail: "CodexFold 也在继续尝试，好了会自动恢复。",
+        .openSettings: "打开设置…",
         .statusUnavailable: "状态不可用",
         .statusUnknown: "等待状态",
         .statusSummaryHealthy: "CodexFold 运行正常",
@@ -434,6 +456,17 @@ enum L10n {
         .statusHealthy: "運作正常",
         .statusRecovering: "正在復原",
         .statusAttention: "需要處理",
+        .spareTitle: "正在用備用方式",
+        .spareNotification: "換到了備用方式",
+        .spareBody: "工作階段照常可用。macOS 啟動不了 CodexFold 的檔案系統延伸功能，復原後會自動換回。",
+        .spareExtensionOff: "工作階段照常可用。CodexFold 的檔案系統延伸功能在系統設定裡被關掉了，打開後會自動換回。",
+        .spareDetail: "正常情況下不該走到這一步。診斷裡記下了原因，可以傳給開發者。",
+        .blockedTitle: "工作階段暫時打不開",
+        .blockedPart: "沒在工作",
+        .blockedBody: "內容都在，沒有遺失。請重新啟動 Mac。",
+        .blockedExtensionOff: "內容都在，沒有遺失。CodexFold 的檔案系統延伸功能在系統設定裡被關掉了，打開後會自動復原。",
+        .blockedDetail: "CodexFold 也在繼續嘗試，好了會自動復原。",
+        .openSettings: "打開設定…",
         .statusUnavailable: "狀態無法使用",
         .statusUnknown: "等待狀態",
         .statusSummaryHealthy: "CodexFold 運作正常",
@@ -622,6 +655,17 @@ enum L10n {
         .statusHealthy: "Running normally",
         .statusRecovering: "Recovering",
         .statusAttention: "Needs attention",
+        .spareTitle: "In backup mode",
+        .spareNotification: "Switched to backup mode",
+        .spareBody: "Your sessions work as usual. macOS cannot start CodexFold's file system extension. CodexFold switches back by itself when it works again.",
+        .spareExtensionOff: "Your sessions work as usual. CodexFold's file system extension is turned off in System Settings. Turn it on, and CodexFold switches back by itself.",
+        .spareDetail: "This should not normally happen. The diagnostics say why, and you can send them to the developer.",
+        .blockedTitle: "Sessions unavailable",
+        .blockedPart: "Not working",
+        .blockedBody: "Nothing is lost. Please restart your Mac.",
+        .blockedExtensionOff: "Nothing is lost. CodexFold's file system extension is turned off in System Settings. Turn it on, and the sessions come back.",
+        .blockedDetail: "CodexFold keeps trying, and the sessions come back by themselves when it succeeds.",
+        .openSettings: "Open Settings…",
         .statusUnavailable: "Status unavailable",
         .statusUnknown: "Waiting for status",
         .statusSummaryHealthy: "CodexFold is running normally",

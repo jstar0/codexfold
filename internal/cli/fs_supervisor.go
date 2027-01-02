@@ -66,7 +66,7 @@ func newFSNativeSupervisorCommand() *cobra.Command {
 			return service.RunNativeFSKitSupervisor(command.Context(), service.NativeFSKitSupervisorOptions{
 				ResourcePath: result.ResourcePath, MountPoint: result.MountPoint, FSKitType: result.FSKitType,
 				Interval: result.Interval, ProbeTimeout: result.ProbeTimeout, RecoveryTimeout: result.Recovery,
-				SilenceLimit: silenceLimit, Repairs: newFSKitRepairs(result.ResourcePath, event),
+				SilenceLimit: silenceLimit, Repairs: newFSKitRepairs(result.ResourcePath, result.FSKitType, event),
 				StatusPath: service.FSKitStatusPath(result.ResourcePath, "supervisor"),
 				Event:      event,
 			})

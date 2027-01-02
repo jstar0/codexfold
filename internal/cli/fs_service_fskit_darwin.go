@@ -227,8 +227,15 @@ func reclaimNativeFSKitMount(ctx context.Context, definitionPath string, mountPo
 	// operation is still inside the extension. Force must get a fresh budget;
 	// sharing the expired context makes the second call return before umount
 	// runs, and the mount stays attached.
-	unmountErr := unmountNativeFSKitWithBudget(ctx, mountPoint, false, 10*time.Second)
-	if unmountErr != nil {
+	//
+	// Without the extension, an unmount asks the service, which is gone by now.
+	// Force loses nothing there, because every write waited for the service.
+	var unmountErr error
+	force := service.IsSpareMount(mountPoint)
+	if !force {
+		unmountErr = unmountNativeFSKitWithBudget(ctx, mountPoint, false, 10*time.Second)
+	}
+	if force || unmountErr != nil {
 		unmountErr = unmountNativeFSKitWithBudget(ctx, mountPoint, true, 10*time.Second)
 	}
 	return errors.Join(quiesceErr, unmountErr)

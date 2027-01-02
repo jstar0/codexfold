@@ -26,3 +26,10 @@ func fileOwnershipAndTimes(info os.FileInfo) (uint32, uint32, time.Time, time.Ti
 		time.Unix(stat.Atim.Sec, stat.Atim.Nsec),
 		time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec)
 }
+
+func fileNames(info os.FileInfo) uint32 {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		return uint32(stat.Nlink)
+	}
+	return 0
+}

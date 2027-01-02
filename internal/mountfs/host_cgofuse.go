@@ -184,7 +184,7 @@ func (f *fuseFilesystem) Read(name string, destination []byte, offset int64, han
 		f.recordIO("read", name, handle, offset, len(destination), result)
 		return result
 	}
-	f.activity.recordRead(n)
+	f.activity.RecordRead(n)
 	f.recordIO("read", name, handle, offset, len(destination), n)
 	return n
 }
@@ -196,7 +196,7 @@ func (f *fuseFilesystem) Write(name string, data []byte, offset int64, handle ui
 		f.recordIO("write", name, handle, offset, len(data), result)
 		return result
 	}
-	f.activity.recordWrite(n)
+	f.activity.RecordWrite(n)
 	f.recordIO("write", name, handle, offset, len(data), n)
 	return n
 }
