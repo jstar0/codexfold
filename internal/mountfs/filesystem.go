@@ -1925,7 +1925,7 @@ func (f *Filesystem) Rename(oldName string, newName string) syscall.Errno {
 			return syscall.ENOENT
 		}
 		if importTarget && namespaceFilePath(newPath) {
-			return f.importNative(oldPath, newPath, renameNative)
+			return f.importNative(oldPath, newPath, renameNative, false)
 		}
 		if err := renameNative(oldNative, newNative); err != nil {
 			return errnoFor(err)
