@@ -2,9 +2,10 @@
 """Lets an installed CodexFold hang in several ways and waits for it to repair itself.
 
 Only for GitHub's machines: it installs the service for the user it runs as.
-Arguments: the program, then the cases to run; without any, all but the slow disk and large writes.
+Arguments: the program, then the cases to run; without any, all but the slow or busy disk and large writes.
 --limit=180 takes the time of everyday use instead of a short one, and
 --no-repairs is for a version that cannot repair itself, to compare."""
+import json
 import os
 from pathlib import Path
 import random
@@ -18,6 +19,7 @@ from time import monotonic, sleep, time
 if os.environ.get("GITHUB_ACTIONS") != "true":
     sys.exit("this test changes the computer it runs on; it is meant for GitHub's machines")
 
+WINDOWS = os.name == "nt"
 PROGRAM = Path(sys.argv[1]).resolve(strict=True)
 REPAIRS = "--no-repairs" not in sys.argv
 CHOSEN = [a for a in sys.argv[2:] if not a.startswith("--")]
@@ -28,7 +30,7 @@ WORK = Path.home() / "codexfold-repair-test"
 HOME, EXPECTED = WORK / "codex", WORK / "expected"
 STORE, MOUNT = HOME / "fold-store", HOME / "fold-fs"
 UNIT = "com.codexfold.fs.service"
-INSTALLED = Path.home() / ".config/systemd/user" / UNIT
+INSTALLED = Path.home() / (".codexfold/com.codexfold.fs.json" if WINDOWS else f".config/systemd/user/{UNIT}")
 DAY = "sessions/2026/01/02"
 os.environ["CODEX_HOME"] = str(HOME)
 
@@ -54,11 +56,91 @@ def run(*args, check=True, timeout=120):
 
 
 def service():
-    return int(run("systemctl", "--user", "show", "-P", "MainPID", UNIT))  # 0 while it is not running
+    """The process of the service, 0 while there is none."""
+    if not WINDOWS:
+        return int(run("systemctl", "--user", "show", "-P", "MainPID", UNIT))
+    try:
+        pid = int((STORE / "fs/service.lock").read_bytes() or 0)
+    except (OSError, ValueError):
+        return 0
+    return pid if process_runs(pid) else 0
+
+
+def leads_elsewhere(path):
+    """Whether this is a link, without following it."""
+    if not os.path.lexists(path):
+        return False
+    return os.path.islink(path) or bool(getattr(os.lstat(path), "st_file_attributes", 0) & 0x400)
 
 
 def mounted():
+    if WINDOWS:
+        return leads_elsewhere(MOUNT)  # otherwise an ordinary folder is there
     return any(line.split()[4] == str(MOUNT) for line in Path("/proc/self/mountinfo").read_text().splitlines())
+
+
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel, ntdll = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CreateNamedPipeW.restype = wintypes.HANDLE
+    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    ntdll.NtSuspendProcess.argtypes = ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+
+
+def with_process(pid, access, do):
+    handle = kernel.OpenProcess(access, False, pid)
+    if not handle:
+        return None
+    try:
+        return do(handle)
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def process_runs(pid):
+    code = wintypes.DWORD()
+    return bool(with_process(pid, 0x1000, lambda handle: kernel.GetExitCodeProcess(handle, code) and code.value == 259))
+
+
+def silent_pipe(name):
+    """Whoever reads from it waits. It lasts as long as this program. Following a link to it takes more than one."""
+    for _ in range(16):
+        if kernel.CreateNamedPipeW(name, 2, 0, 255, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def stop_process(pid):
+    if not WINDOWS:
+        os.kill(pid, signal.SIGSTOP)
+    elif with_process(pid, 0x0800, ntdll.NtSuspendProcess) != 0:
+        raise ProcessLookupError(pid)
+
+
+def continue_process(pid):
+    if not WINDOWS:
+        os.kill(pid, signal.SIGCONT)
+    else:
+        with_process(pid, 0x0800, ntdll.NtResumeProcess)
+
+
+def kill_process(pid):
+    if not WINDOWS:
+        os.kill(pid, signal.SIGKILL)
+    else:
+        with_process(pid, 1, lambda handle: kernel.TerminateProcess(handle, 1))
+
+
+def watched(pid):
+    """Whether something would notice that the service hangs."""
+    if WINDOWS or not REPAIRS:
+        return True
+    return bool(watches(pid))
 
 
 def watches(pid):
@@ -69,6 +151,18 @@ def watches(pid):
         return [child for child in children if b"watch-service" in Path(f"/proc/{child}/cmdline").read_bytes()]
     except OSError:
         return []
+
+
+def restart(between=lambda: None):
+    """Without waiting until it has started."""
+    if WINDOWS:
+        run(PROGRAM, "fs", "service", "stop", "--apply")
+        between()
+        subprocess.Popen([str(PROGRAM), "fs", "service", "start", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        run("systemctl", "--user", "stop", UNIT)
+        between()
+        run("systemctl", "--user", "start", "--no-block", UNIT)
 
 
 def same():
@@ -107,7 +201,7 @@ def until(what, condition, limit=90):
 
 
 def suspend():
-    os.kill(service(), signal.SIGSTOP)
+    stop_process(service())
 
 
 def at_work():
@@ -116,16 +210,15 @@ def at_work():
 
 def while_it_starts():
     for _ in range(20):
-        run("systemctl", "--user", "stop", UNIT)
-        run("systemctl", "--user", "start", "--no-block", UNIT)
+        restart()
         end = monotonic() + 20
         while monotonic() < end:
             pid = service()
-            if pid and (watches(pid) or not REPAIRS):
-                os.kill(pid, signal.SIGSTOP)
+            if pid and watched(pid):
+                stop_process(pid)
                 if not mounted():
                     return
-                os.kill(pid, signal.SIGCONT)
+                continue_process(pid)
                 break
     raise AssertionError("the service was always faster")
 
@@ -144,7 +237,12 @@ def taken_away():
 
 
 def killed():
-    os.kill(service(), signal.SIGKILL)
+    kill_process(service())
+
+
+def supervisor_killed():
+    """The task scheduler starts it again within a minute."""
+    run("taskkill", "/F", "/IM", "codexfold-service.exe")
 
 
 def taken_away_and_suspended():
@@ -152,14 +250,14 @@ def taken_away_and_suspended():
     pid = service()
     run("fusermount3", "-uz", MOUNT)
     try:
-        os.kill(pid, signal.SIGSTOP)
+        stop_process(pid)
     except ProcessLookupError:
         pass
 
 
 def ended_by_itself(name):
     """Waits for the end of a service that nobody stopped. It waits for something, and the rest of it goes on."""
-    until("a service with a watch", lambda: service() and watches(service()))
+    until("a service with a watch", lambda: service() and watched(service()))
     begin, pid = monotonic(), service()
     until(f"{name}: the service still waits", lambda: service() != pid, 4 * LIMIT)
     print(f"{name}: ended after {monotonic() - begin:.0f} s", flush=True)
@@ -169,10 +267,15 @@ def waits_in_its_start():
     """It reads the names of the files from a pipe that nobody writes to."""
     names = STORE / "fs/namespace.json"
     aside = names.with_suffix(".aside")
-    run("systemctl", "--user", "stop", UNIT)
-    names.rename(aside)
-    os.mkfifo(names)
-    run("systemctl", "--user", "start", "--no-block", UNIT)
+
+    def put():
+        names.rename(aside)
+        if WINDOWS:
+            silent_pipe(r"\\.\pipe\codexfold-repair-test")
+            names.symlink_to(r"\\.\pipe\codexfold-repair-test")
+        else:
+            os.mkfifo(names)
+    restart(put)
     try:
         ended_by_itself("waits_in_its_start")
     finally:
@@ -217,7 +320,7 @@ def again_and_again():
     as soon as they start, while the mount of the last one is still there."""
     times = []
     for _ in range(3):
-        until("a service", lambda: service() and watches(service()) and mounted())
+        until("a service", lambda: service() and watched(service()) and mounted())
         suspend()
         begin, pid = monotonic(), service()
         until("the next service", lambda: service() not in (0, pid), 8 * LIMIT)
@@ -232,7 +335,7 @@ def again_and_again():
 WRITER = """
 import os, random, sys, time
 path, confirmed = sys.argv[1:3]
-file = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+file = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0))
 with open(confirmed, "w", buffering=1) as log:
     for number in range(10**9):
         random.seed(number)
@@ -278,13 +381,14 @@ def open_file(size=100000):
           confirmed.read_text().splitlines()[-1], flush=True)
     if waited < OPEN_LIMIT * 0.9:
         raise AssertionError("it did not wait for the program")
-    if f"python3 (process {writer.pid}) had a file open" not in log_text():
+    if f"(process {writer.pid}) had a file open" not in log_text():
         raise AssertionError("the log does not say who had a file open")
     until("the file", lambda: finish(["stat", HOME / name], LIMIT)[0] == 0)
     found = (HOME / name).read_bytes()
     # The kernel passes on at most 128 KiB at once. What the program was told about is in content already,
     # so only a longer write can be there in part without the program knowing.
-    partly = size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
+    # WinFsp passes on a write of any length at once.
+    partly = not WINDOWS and size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
     if found not in (content, content + waiting) and not partly:
         raise AssertionError(f"{len(found)} bytes, and the program was told {len(content)}, then {len(waiting)}")
     print(f"open_file: of the write that waited, {len(found) - len(content):,} of {len(waiting):,} bytes are there", flush=True)
@@ -306,7 +410,7 @@ def without_end(name, seconds):
     pid, slowest, rounds, end = service(), 0.0, 0, monotonic() + seconds
     while monotonic() < end:
         begin = monotonic()
-        finish(["stat", MOUNT / f"absent-{begin}"], 10 * LIMIT)
+        finish([sys.executable, "-c", "import os, sys; os.path.exists(sys.argv[1])", MOUNT / f"absent-{begin}"], 10 * LIMIT)
         slowest, rounds = max(slowest, monotonic() - begin), rounds + 1
         finish(["diff", "-rq", EXPECTED / "sessions", f"{HOME}/sessions/"], LIMIT)
         if service() != pid:
@@ -314,14 +418,22 @@ def without_end(name, seconds):
     print(f"{name}: not ended in {seconds:.0f} s, {rounds} rounds, slowest answer {slowest:.1f} s", flush=True)
 
 
+WRITE_FILES = """
+import sys, time
+for number in range(10**9):
+    with open(f"{sys.argv[1]}/rollout-new-{number % 50}.jsonl", "w") as file:
+        file.writelines(f"{number + line}\\n" for line in range(60000))
+    time.sleep(0.5)
+"""
+
+
 def write_new_files():
     """Folding has something to do meanwhile."""
-    return subprocess.Popen(["bash", "-c", 'for i in $(seq 1 100000); do seq "$i" 60000 > "$0/rollout-new-$((i % 50)).jsonl"; sleep 0.5; done',
-                             HOME / DAY / ".."])
+    return subprocess.Popen([sys.executable, "-c", WRITE_FILES, HOME / DAY / ".."])
 
 
 def full_processor():
-    busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(16 * os.cpu_count())]
+    busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(16 * os.cpu_count())]
     files = write_new_files()
     try:
         without_end("full_processor", OPEN_LIMIT)
@@ -331,6 +443,33 @@ def full_processor():
     for path in (HOME / DAY / "..").glob("rollout-new-*"):
         path.unlink()
     if not repaired("full_processor, afterwards", 60):
+        raise AssertionError("it does not work afterwards")
+
+
+DISK_WORK = """
+import os, random, sys
+with open(sys.argv[1], "wb") as file:
+    while True:
+        file.seek(random.randrange(256) << 20)
+        file.write(os.urandom(1 << 20))
+        file.flush()
+        os.fsync(file.fileno())
+"""
+
+
+def busy_disk():
+    """Programs write as much as the disk takes, and wait for it each time."""
+    busy = [subprocess.Popen([sys.executable, "-c", DISK_WORK, WORK / f"busy-{n}"]) for n in range(16)]
+    files = write_new_files()
+    try:
+        without_end("busy_disk", OPEN_LIMIT)
+    finally:
+        for process in [files, *busy]:
+            process.kill()
+            process.wait()
+    for path in [*(HOME / DAY / "..").glob("rollout-new-*"), *WORK.glob("busy-*")]:
+        path.unlink()
+    if not repaired("busy_disk, afterwards", 60):
         raise AssertionError("it does not work afterwards")
 
 
@@ -410,7 +549,13 @@ def main():
         os.utime(HOME / DAY / name, (time() - 7200, time() - 7200))
     run(PROGRAM, "setup", "start", "--apply", "--install-argument=--enrollment-interval=2s",
         "--install-argument=--enrollment-stable-for=1s", "--install-argument=--enrollment-batch-size=8")
-    if REPAIRS:
+    if REPAIRS and WINDOWS:
+        run(PROGRAM, "fs", "service", "stop", "--apply")
+        definition = json.loads(INSTALLED.read_bytes())
+        definition["arguments"] += ["--silence-limit", f"{LIMIT}s"]
+        INSTALLED.write_text(json.dumps(definition))
+        run(PROGRAM, "fs", "service", "start", "--apply")
+    elif REPAIRS:
         command = next(line for line in INSTALLED.read_text().splitlines() if line.startswith("ExecStart="))
         extra = INSTALLED.with_name(UNIT + ".d") / "limit.conf"
         extra.parent.mkdir()
@@ -419,22 +564,23 @@ def main():
         run("systemctl", "--user", "restart", UNIT)
     until("folding", lambda: folded() >= 200, 300)
     failed = not repaired("at first", 60)
-    if REPAIRS:
+    if REPAIRS and not WINDOWS:
         child = watches(service())[0]
         sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
-    cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, taken_away_and_suspended, waits_in_its_start, mounting_never_ends]
+    cases = [killed, at_work, while_it_starts, while_it_folds, waits_in_its_start]
+    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended, mounting_never_ends]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
             continue
         case()
-        if not repaired(case.__name__, 8 * LIMIT if REPAIRS else 60):
+        if not repaired(case.__name__, max(8 * LIMIT, 100) if REPAIRS or case is supervisor_killed else 60):
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk, slow_start) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk, slow_start)):
+    for case in (again_and_again, open_file, large_writes, full_processor, busy_disk, slow_disk, slow_start) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, busy_disk, slow_disk, slow_start)):
             continue
         try:
             case()
@@ -448,12 +594,13 @@ def main():
         run(PROGRAM, "fs", "restore-all", "--apply", timeout=300)
         run(PROGRAM, "fs", "service", "stop", "--apply")
         run(PROGRAM, "fs", "namespace", "deactivate", "--apply")
-        ordinary = not (HOME / "sessions").is_symlink() and not mounted() and same()
+        ordinary = not leads_elsewhere(HOME / "sessions") and not mounted() and same()
         print("turned off:", "every file is the same" if ordinary else "FAILED", flush=True)
         failed = failed or not ordinary
     print("--- service")
     print(log_text()[-12000:])
-    run("systemctl", "--user", "disable", "--now", UNIT, check=False)
+    if not WINDOWS:
+        run("systemctl", "--user", "disable", "--now", UNIT, check=False)
     sys.exit(failed)
 
 

@@ -46,8 +46,8 @@ pre-1.0, so a minor version may contain compatibility changes.
   this by itself. When one remedy does not help, it goes on to the next stronger
   one and takes longer breaks. As long as a program has a session open, it never
   takes the folder away from it.
-- On Linux, a service that hung kept the sessions out of reach until somebody
-  ended it, because systemd only starts a service again that has ended. CodexFold
+- On Linux and Windows, a service that hung kept the sessions out of reach until
+  somebody ended it, because only a service that has ended is started again. CodexFold
   now notices this by itself and ends the service after three minutes, or after ten
   while a program has a session open. That program gets an error and has to open the
   file again. A service that is only slow or busy goes on. When it does not help,

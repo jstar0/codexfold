@@ -271,6 +271,34 @@ jobs:
           CODEXFOLD_RUN_WINFSP_TEST: "1"
         run: go test ./internal/mountfs ./internal/service -run "TestWindows|TestKilledService" -count=1 -timeout 5m
 
+  windows-repair:
+    name: windows-repair
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install WinFsp and let it register mounts
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
+          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
+          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
+      - shell: bash
+        run: |
+          mkdir programs
+          go build -o programs/codexfold.exe ./cmd/codexfold
+          go build -ldflags=-H=windowsgui -o programs/codexfold-service.exe ./cmd/codexfold-service
+          PYTHONUTF8=1 python3 -u scripts/test-repair.py programs/codexfold.exe
+
   # One file and no command: install, update and remove, with and without WinFsp.
   windows-setup:
     name: windows-setup

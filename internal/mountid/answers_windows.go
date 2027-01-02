@@ -21,6 +21,9 @@ import (
 // too, and cannot even be ended. Waiting for a pipe can be cancelled, so whoever
 // wants to know how the service is asks there first.
 
+// ErrNoMountYet means that there is a service, and its mount is not usable.
+var ErrNoMountYet = errors.New("the service has no mount yet")
+
 // Answers reports whether the service of the mount at mountPoint still answers.
 // When it does not, nothing in the mount may be touched.
 func Answers(mountPoint string, timeout time.Duration) error {
@@ -52,7 +55,9 @@ func Answers(mountPoint string, timeout time.Duration) error {
 			value, err := io.ReadAll(io.LimitReader(file, 256))
 			_ = file.Close()
 			if err == nil || errors.Is(err, windows.ERROR_BROKEN_PIPE) {
-				err = Validate(value)
+				if err = Validate(value); len(value) == 0 {
+					err = ErrNoMountYet
+				}
 			}
 			answers <- err
 			return
@@ -72,13 +77,10 @@ func listen(mount Own) (end func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	// Only the person whose service this is, and the system.
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;OW)(A;;GA;;;SY)")
+	security, err := ownerOnly()
 	if err != nil {
 		return nil, err
 	}
-	security := &windows.SecurityAttributes{SecurityDescriptor: descriptor}
-	security.Length = uint32(unsafe.Sizeof(*security))
 	open := func(flags uint32) (windows.Handle, error) {
 		return windows.CreateNamedPipe(name, windows.PIPE_ACCESS_OUTBOUND|flags,
 			windows.PIPE_TYPE_BYTE|windows.PIPE_REJECT_REMOTE_CLIENTS, windows.PIPE_UNLIMITED_INSTANCES, 256, 0, 0, security)
@@ -136,10 +138,25 @@ func answer(pipe windows.Handle, identity func() ([]byte, error)) {
 }
 
 func pipeName(mountPoint string) (*uint16, error) {
+	return objectName(`\\.\pipe\codexfold-`, mountPoint)
+}
+
+func objectName(prefix, mountPoint string) (*uint16, error) {
 	absolute, err := filepath.Abs(mountPoint)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256([]byte(strings.ToLower(absolute)))
-	return windows.UTF16PtrFromString(`\\.\pipe\codexfold-` + hex.EncodeToString(digest[:16]))
+	return windows.UTF16PtrFromString(prefix + hex.EncodeToString(digest[:16]))
+}
+
+// ownerOnly lets in the person whose service this is, and the system.
+func ownerOnly() (*windows.SecurityAttributes, error) {
+	descriptor, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;OW)(A;;GA;;;SY)")
+	if err != nil {
+		return nil, err
+	}
+	security := &windows.SecurityAttributes{SecurityDescriptor: descriptor}
+	security.Length = uint32(unsafe.Sizeof(*security))
+	return security, nil
 }
