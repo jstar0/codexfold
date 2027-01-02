@@ -109,9 +109,10 @@ def process_runs(pid):
 
 
 def silent_pipe(name):
-    """Whoever reads from it waits. It has room for one, and lasts as long as this program."""
-    if kernel.CreateNamedPipeW(name, 2, 0, 1, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
-        raise ctypes.WinError(ctypes.get_last_error())
+    """Whoever reads from it waits. It lasts as long as this program. Following a link to it takes more than one."""
+    for _ in range(16):
+        if kernel.CreateNamedPipeW(name, 2, 0, 255, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def stop_process(pid):
@@ -283,16 +284,23 @@ def waits_in_its_start():
 
 
 def mounting_never_ends():
-    """The system's program for mounting does nothing, and does not end either."""
-    program = Path(shutil.which("fusermount3")).resolve()
+    """The service finds a program for mounting that does nothing, and does not end either."""
+    programs = WORK / "programs"
+    programs.mkdir()
+    (programs / "fusermount3").write_text("#!/bin/sh\nexec sleep 100000\n")
+    (programs / "fusermount3").chmod(0o755)
+    extra = INSTALLED.with_name(UNIT + ".d") / "path.conf"
+    extra.parent.mkdir(exist_ok=True)
+    extra.write_text(f'[Service]\nEnvironment="PATH={programs}:/usr/bin:/bin"\n')
     run("systemctl", "--user", "stop", UNIT)
-    run("sudo", "mv", program, f"{program}.aside")
+    run("systemctl", "--user", "daemon-reload")
+    run("systemctl", "--user", "start", "--no-block", UNIT)
     try:
-        run("sudo", "sh", "-c", f"printf '#!/bin/sh\nexec sleep 100000\n' > {program}; chmod 755 {program}")
-        run("systemctl", "--user", "start", "--no-block", UNIT)
         ended_by_itself("mounting_never_ends")
     finally:
-        run("sudo", "mv", f"{program}.aside", program)
+        extra.unlink()
+        run("systemctl", "--user", "daemon-reload")
+        (programs / "fusermount3").unlink()
 
 
 def repaired(name, limit):
