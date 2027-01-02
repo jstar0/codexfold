@@ -59,9 +59,9 @@ s = p.read_text(encoding="utf8")
 old = "	purged, err := vfs.AdvanceSessionDeletion(store, deletion)\n"
 assert s.count(old) == 1
 s = s.replace(old, """		runtime.LockOSThread()
-		began, busy, written := time.Now(), benchThreadTime(), vfs.BenchPurgeWrites.Load()
+		began, busy, written, noted := time.Now(), benchThreadTime(), vfs.BenchPurgeWrites.Load(), vfs.BenchPurgeNotes.Load()
 		purged, err := vfs.AdvanceSessionDeletion(store, deletion)
-		fmt.Fprintf(os.Stderr, "PURGE id=%s purged=%t ms=%d cpu_ms=%d writes=%d\\n", deletion.SessionID, purged, time.Since(began).Milliseconds(), (benchThreadTime() - busy).Milliseconds(), vfs.BenchPurgeWrites.Load()-written)
+		fmt.Fprintf(os.Stderr, "PURGE id=%s purged=%t ms=%d cpu_ms=%d writes=%d notes_us=%d\\n", deletion.SessionID, purged, time.Since(began).Milliseconds(), (benchThreadTime() - busy).Milliseconds(), vfs.BenchPurgeWrites.Load()-written, (vfs.BenchPurgeNotes.Load()-noted)/1000)
 		runtime.UnlockOSThread()
 """)
 old = "				observation.CleanupError = cleanupErr\n"
@@ -75,7 +75,7 @@ p = Path("internal/vfs/session_deletion_purge.go")
 s = p.read_text(encoding="utf8")
 old = "func commitSessionDeletionPurge(root string, receipt SessionDeletionPurge, replace bool) error {\n"
 assert s.count(old) == 1
-s = s.replace(old, "var BenchPurgeWrites atomic.Int64\n\n" + old + "	BenchPurgeWrites.Add(1)\n").replace('	"strings"\n', '	"strings"\n	"sync/atomic"\n', 1)
+s = s.replace(old, "var BenchPurgeWrites, BenchPurgeNotes atomic.Int64\n\n" + old + "	BenchPurgeWrites.Add(1)\n	defer func(began time.Time) { BenchPurgeNotes.Add(int64(time.Since(began))) }(time.Now())\n").replace('	"strings"\n', '	"strings"\n	"sync/atomic"\n', 1)
 p.write_text(s, encoding="utf8", newline="\n")
 
 # CPU profiles: of the service between two files the test makes, of each child over its whole life.

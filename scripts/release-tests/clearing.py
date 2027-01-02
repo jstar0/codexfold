@@ -189,7 +189,7 @@ def main():
         rows = [dict(x.split("=") for x in line.split()[1:]) for line in service.lines if line.startswith("PURGE ")]
         done = [x for x in rows if x["purged"] == "true"]
         for name, some in (("finished", done), ("unfinished", [x for x in rows if x["purged"] != "true"])):
-            for key in ("ms", "cpu_ms", "writes"):
+            for key in ("ms", "cpu_ms", "writes", "notes_us"):
                 values = sorted(int(x[key]) for x in some) or [0]
                 print(f"BENCH purges {name}={len(some)} {key} total={sum(values)} median={values[len(values)//2]} max={values[-1]}")
         passes = [dict(x.split("=") for x in line.split()[1:]) for line in service.lines if line.startswith("CLEARED ")]

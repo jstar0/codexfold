@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-26.04]
-        mode: [pressure]
-        build: [main, packing, list]
+        mode: [delete, replace]
+        build: [main]
         round: [1, 2]
     defaults: { run: { shell: bash } }
     env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
@@ -22,7 +22,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ matrix.build == 'main' && '1c77d639aaf4dff01d47333308325926e72f5437' || matrix.build == 'packing' && '406ebf0d54e8df33e17abfe08d221f392297cf06' || 'e9688515bd41f9e049b88aff61b7465c1bd1a15c' }}
+          ref: 3cd72eb0a0484f013aab6b35a51c6c1e1c22c1f4
           path: candidate
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
