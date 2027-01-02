@@ -30,6 +30,7 @@ var (
 	sessionDeletionStatxLinux      = unix.Statx
 	sessionDeletionGenerationLinux = readSessionDeletionGenerationLinux
 	sessionDeletionIoctlLinux      = invokeSessionDeletionIoctlLinux
+	sessionDeletionListXattrLinux  = unix.Flistxattr
 )
 
 func sessionDeletionObjectFromFile(file *os.File, info os.FileInfo) (SessionDeletionPurgeObject, error) {
@@ -200,8 +201,11 @@ func captureSessionDeletionXattrsOnceLinux(file *os.File, path string) (SessionD
 	return SessionDeletionPurgeXattrs{Count: len(names), Bytes: total, SHA256: hex.EncodeToString(hasher.Sum(nil))}, nil
 }
 
+// sessionDeletionXattrNamesLinux leaves out the label that SELinux gives to every
+// file by itself. It says which programs may use the file and is nobody's data,
+// and the system may change it at any time.
 func sessionDeletionXattrNamesLinux(file *os.File) ([]string, error) {
-	size, err := unix.Flistxattr(int(file.Fd()), nil)
+	size, err := sessionDeletionListXattrLinux(int(file.Fd()), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +216,7 @@ func sessionDeletionXattrNamesLinux(file *os.File) ([]string, error) {
 		return nil, errors.New("extended attribute name list exceeds the exact purge proof limit")
 	}
 	buffer := make([]byte, size)
-	read, err := unix.Flistxattr(int(file.Fd()), buffer)
+	read, err := sessionDeletionListXattrLinux(int(file.Fd()), buffer)
 	if err != nil || read != size {
 		if err == nil {
 			err = errors.New("extended attribute name list changed while reading")
@@ -229,7 +233,9 @@ func sessionDeletionXattrNamesLinux(file *os.File) ([]string, error) {
 		if strings.ContainsRune(name, '\x00') {
 			return nil, errors.New("extended attribute name contains NUL")
 		}
-		names = append(names, name)
+		if name != "security.selinux" {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return names, nil

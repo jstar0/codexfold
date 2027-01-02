@@ -207,3 +207,34 @@ func sessionDeletionStatxForInfoLinux(t *testing.T, info os.FileInfo) unix.Statx
 		Dev_minor: unix.Minor(device),
 	}
 }
+
+// Only the system itself may set the label of SELinux, so the list is made up.
+func TestSessionDeletionPassesOnlyTheLabelOfSELinux(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "label-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	old := sessionDeletionListXattrLinux
+	t.Cleanup(func() { sessionDeletionListXattrLinux = old })
+	with := func(list string) (SessionDeletionPurgeXattrs, error) {
+		sessionDeletionListXattrLinux = func(_ int, buffer []byte) (int, error) {
+			copy(buffer, list)
+			return len(list), nil
+		}
+		return captureSessionDeletionXattrs(file, nil, file.Name())
+	}
+
+	none, err := with("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labeled, err := with("security.selinux\x00"); err != nil || labeled != none {
+		t.Fatalf("a file with only the label: %#v, %v; without one: %#v", labeled, err, none)
+	}
+	for _, list := range []string{"user.comment\x00", "security.selinux\x00user.comment\x00", "security.capability\x00"} {
+		if _, err := with(list); err == nil {
+			t.Errorf("%q passed", list)
+		}
+	}
+}
