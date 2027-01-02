@@ -1609,6 +1609,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 						if err := filesystem.ReleaseAll(); err != nil {
 							_, _ = fmt.Fprintf(command.ErrOrStderr(), "close what was open in the mount: %v\n", err)
 						}
+						// There may be no mount for long. Without clearing, CodexFold
+						// could not be turned off until then.
+						startClearing()
 					},
 					recordPath: filepath.Join(store, "fs", "mount-failures.json"),
 					event:      func(text string) { _, _ = fmt.Fprintln(command.ErrOrStderr(), text) },
