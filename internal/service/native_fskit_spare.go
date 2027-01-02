@@ -77,6 +77,8 @@ func (r *nativeFSKitRepairer) useSpare(reason string) {
 		tries = r.spare.tries // it worked in the other folder only
 	}
 	r.spare = nativeFSKitSpare{use: &SpareUse{Since: time.Now(), Reason: reason}, used: true, tries: tries}
+	// What was done for the other mount says nothing about this one.
+	r.answersSince, r.patience, r.remediesDone, r.madeAgain = time.Time{}, 0, 0, false
 	r.spare.wait()
 }
 

@@ -41,6 +41,9 @@ const (
 	selectionTimeout             = 10 * time.Second
 	repairTimeout                = time.Minute
 	defaultSilenceLimit          = 3 * time.Minute
+	// A mount that was repaired has to answer for this long. One that answers for a
+	// moment and hangs again is no better than one that never answers.
+	repairProved = 10 * time.Minute
 )
 
 // nativeFSKitFailure says which part failed. Its text is that of the error.
@@ -80,7 +83,8 @@ type nativeFSKitRepairer struct {
 	lastRemedy   time.Time
 	patience     time.Duration // until the next remedy
 	remediesDone int
-	madeAgain    bool // and not one answer since
+	madeAgain    bool // and not proved since
+	answersSince time.Time
 }
 
 func newNativeFSKitRepairer(options NativeFSKitSupervisorOptions, operations NativeFSKitOperations) *nativeFSKitRepairer {
@@ -142,7 +146,7 @@ func (r *nativeFSKitRepairer) mount(ctx context.Context) error {
 	if err := r.operations.Mount(mountCtx, r.resourcePath, r.mountPoint); err != nil {
 		return &nativeFSKitFailure{error: fmt.Errorf("mount native FSKit volume: %w", err), hung: mountCtx.Err() != nil}
 	}
-	r.spare.use = nil
+	r.spare.use, r.answersSince = nil, time.Time{}
 	return nil
 }
 
@@ -226,13 +230,20 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 	cancel()
 	if err == nil {
 		r.nextLookup = time.Now().Add(r.limit / 3)
-		r.unanswered, r.patience, r.remediesDone, r.madeAgain = time.Time{}, 0, 0, false
-		r.spare.used, r.spare.silent = r.spare.use != nil, nil
+		r.unanswered, r.spare.silent = time.Time{}, nil
+		if r.answersSince.IsZero() {
+			r.answersSince = now
+		}
+		if now.Sub(r.answersSince) >= repairProved {
+			r.patience, r.remediesDone, r.madeAgain = 0, 0, false
+			r.spare.used = r.spare.use != nil
+		}
 		return false
 	}
 	if ctx.Err() != nil {
 		return false
 	}
+	r.answersSince = time.Time{}
 	r.lookupErr = fmt.Errorf("the mount does not answer: %w", err)
 	r.nextLookup = time.Now().Add(r.limit / 9)
 	if r.unanswered.IsZero() {

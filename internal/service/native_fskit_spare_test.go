@@ -256,6 +256,54 @@ func TestASilentExtensionLeavesOnlyTheSpareWay(t *testing.T) {
 	})
 }
 
+// Each new mount answers for a moment and then no more.
+func TestAnExtensionThatHangsAgainAndAgainIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &brokenMount{mounted: true, backend: works, release: works, mountErr: works, spareErr: works, extensionErr: works}
+		mountedAt := time.Now()
+		b.remedied = func(what string) {
+			if what == "mounted" {
+				mountedAt = time.Now()
+			}
+		}
+		b.lookup = func() error {
+			if b.spare || time.Since(mountedAt) < 30*time.Second {
+				return nil
+			}
+			return errors.New("no answer")
+		}
+		a := &awayFor{brokenMount: b}
+		b.started = time.Now()
+		supervise(t, t.TempDir(), a, a, "", 12*time.Hour)
+		first := slices.IndexFunc(b.done, func(what string) bool { return strings.HasSuffix(what, " spare") })
+		if first < 0 || !slices.Contains([]string{"6m", "7m", "8m"}, b.done[first][:2]) {
+			t.Errorf("%q", b.done[:min(len(b.done), 12)])
+		}
+		if !b.spare || a.times > 30 {
+			t.Errorf("spare %t, taken away %d times in 12 hours", b.spare, a.times)
+		}
+	})
+}
+
+// After ten minutes of answers everything before is forgotten.
+func TestAnExtensionThatProvedItselfStartsAnew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &brokenMount{mounted: true, backend: works, release: works, mountErr: works, spareErr: works, extensionErr: works}
+		begun := time.Now()
+		b.lookup = func() error {
+			if since := time.Since(begun); since < 5*time.Minute || since > 30*time.Minute && since < 35*time.Minute {
+				return errors.New("no answer")
+			}
+			return nil
+		}
+		for _, what := range superviseBrokenMount(t, b, time.Hour) {
+			if strings.HasSuffix(what, " spare") {
+				t.Errorf("%q", b.done)
+			}
+		}
+	})
+}
+
 func TestMountsThatHangDoNotTakeTenMinutes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := &brokenMount{backend: works, lookup: works, spareErr: works, extensionErr: func() error { return errors.New("no") }, started: time.Now()}
