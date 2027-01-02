@@ -221,6 +221,7 @@ def main():
     service, hog = Service(binary, home), Hog()
     if pressure.MACOS:
         service.resource.mkdir(parents=True, exist_ok=True)
+        service.mount.mkdir()
     try:
         service.start()
         run(binary, "fs", "namespace", "activate", "--apply")
