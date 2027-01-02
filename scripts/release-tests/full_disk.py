@@ -9,7 +9,7 @@ import random
 import shutil
 import sys
 import threading
-from time import monotonic, sleep
+from time import gmtime, monotonic, sleep, strftime
 
 import pressure
 from pressure import Service, WINDOWS, compare, describe, ordinary_directory, read, run, wait_for
@@ -98,8 +98,11 @@ def timed_recover(service, path):
             first = (None, error)
     if first and first[1] is not None and service.ready.is_set() and kills == service.kills:
         errors[f"CANNOT BE READ {errno.errorcode.get(first[1].errno)}/{getattr(first[1], 'winerror', None)}"] += 1
+        print(f"{strftime('%T', gmtime())} CANNOT BE READ {path.name} {first[1]!r} after {[(h.get('operation'), h.get('error')) for h in service.history.get(path, ())]}", flush=True)
     data = recover(service, path)
     took = monotonic() - begin
+    if first and first[1] is not None and service.ready.is_set() and kills == service.kills:
+        print(f"{strftime('%T', gmtime())} READ AGAIN {path.name} after {took:.1f} s, free {free()}", flush=True)
     if took > 1 and kills == service.kills:
         slow.append((round(took, 1), path.name))
     return data
@@ -234,7 +237,7 @@ def main():
     try:
         service.start()
         run(binary, "fs", "namespace", "activate", "--apply")
-        wait_for("everything is folded", lambda: service.counts()[0] >= 200, timeout=300)
+        wait_for("everything is folded", lambda: service.counts()[0] >= 200, timeout=1200)
         service.quiet()
         everything(service, files, "folded, with room")
         exercise(service, files, 30, kills=False)

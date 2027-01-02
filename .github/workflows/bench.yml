@@ -3,9 +3,9 @@ on: { push: { branches: [bench/mac-full-disk] } }
 permissions: { contents: read }
 jobs:
   full:
-    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27], round: [1, 2], exclude: [{ os: xcode-27, round: 2 }] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.0.0

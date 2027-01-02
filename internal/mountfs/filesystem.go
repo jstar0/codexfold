@@ -11,6 +11,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -2654,7 +2656,32 @@ func cleanPath(name string) string {
 	return path.Clean("/" + strings.TrimPrefix(name, "/"))
 }
 
+var benchSeen sync.Map
+
+// errnoFor says on this branch where a full disk came from.
 func errnoFor(err error) syscall.Errno {
+	errno := plainErrnoFor(err)
+	if errno == syscall.ENOSPC {
+		text := regexp.MustCompile(`[0-9a-f]{6,}|[0-9]+`).ReplaceAllString(err.Error(), "#")
+		var callers [14]uintptr
+		frames := runtime.CallersFrames(callers[:runtime.Callers(2, callers[:])])
+		names := ""
+		for {
+			frame, more := frames.Next()
+			names += " < " + filepath.Base(frame.Function)
+			if !more {
+				break
+			}
+		}
+		count, _ := benchSeen.LoadOrStore(text+names, new(atomic.Int64))
+		if n := count.(*atomic.Int64).Add(1); n <= 3 || n == 100 {
+			fmt.Fprintf(os.Stderr, "%s BENCH full, time %d: %s%s\n", time.Now().UTC().Format("15:04:05.000"), n, err, names)
+		}
+	}
+	return errno
+}
+
+func plainErrnoFor(err error) syscall.Errno {
 	if err == nil {
 		return 0
 	}
