@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jstar0/codexfold/internal/buildid"
@@ -97,6 +98,9 @@ func hurryWhileRestoring(ctx context.Context, store string, filesystem *mountfs.
 // back, after at least three tries. The background work may hold a file for a
 // while when many were written. restorePause is how long it waits between tries.
 var restorePatience, restorePause = 30 * time.Second, 2 * time.Second
+
+// restoreLook is how often restoring looks whether the service still works.
+var restoreLook = 5 * time.Second
 
 // deletionClock tells how long no deletion has ended. Tests have their own.
 var deletionClock = time.Now
@@ -272,6 +276,27 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 			if inventory, err := storage.Scan(ctx, storage.Options{StoreDir: store, AllowMetadataIssues: true}); err == nil {
 				known = append(known, "--store-bytes", strconv.FormatInt(inventory.TotalPhysicalBytes, 10))
 			}
+			// The service may hang or end in the middle. Every file would then
+			// wait in vain, so the rest is left to the next round.
+			var changed atomic.Bool
+			var watchErr error
+			roundDone, watchDone := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(watchDone)
+				for {
+					select {
+					case <-roundDone:
+						return
+					case <-time.After(restoreLook):
+					}
+					now, err := owner.takeOver(ctx)
+					if err != nil || now != withoutMount {
+						watchErr = err
+						changed.Store(true)
+						return
+					}
+				}
+			}()
 			next := make(chan string)
 			var mu sync.Mutex
 			var workers sync.WaitGroup
@@ -293,14 +318,16 @@ func restoreAll(ctx context.Context, home, store, mount, nativeRoot string, appl
 				})
 			}
 			for _, id := range pending {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || changed.Load() {
 					break
 				}
 				next <- id
 			}
 			close(next)
 			workers.Wait()
-			if err := ctx.Err(); err != nil {
+			close(roundDone)
+			<-watchDone
+			if err := cmp.Or(ctx.Err(), watchErr); err != nil {
 				return result, err
 			}
 		}
