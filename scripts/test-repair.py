@@ -614,7 +614,7 @@ def package(install):
 
 
 def missing():
-    return json.loads(run(PROGRAM, "setup", "status", "--json"))["missing"]
+    return json.loads(run(PROGRAM, "setup", "status", "--json")).get("missing", "")
 
 
 def package_missing():
