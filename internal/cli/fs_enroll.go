@@ -1246,6 +1246,10 @@ func runEnrollmentMaintenanceWithProgress(ctx context.Context, home string, stor
 			report()
 			return
 		}
+		if errors.Is(err, os.ErrNotExist) && storage.SessionDeleted(store, state.SessionID) {
+			report() // It was cleared away meanwhile, and its original with it.
+			return
+		}
 		result.NativeDeferred++
 		result.DeferredSessionIDs = append(result.DeferredSessionIDs, state.SessionID)
 		if strings.Contains(err.Error(), "active writer") || errors.Is(err, storage.ErrManagedSessionBusy) {

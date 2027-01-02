@@ -40,7 +40,7 @@ const (
 	mountCommandTimeout          = time.Minute
 	selectionTimeout             = 10 * time.Second
 	repairTimeout                = time.Minute
-	defaultSilenceLimit          = 3 * time.Minute
+	DefaultSilenceLimit          = 3 * time.Minute
 	// A mount that was repaired has to answer for this long. One that answers for a
 	// moment and hangs again is no better than one that never answers.
 	repairProved = 10 * time.Minute
@@ -90,7 +90,7 @@ type nativeFSKitRepairer struct {
 func newNativeFSKitRepairer(options NativeFSKitSupervisorOptions, operations NativeFSKitOperations) *nativeFSKitRepairer {
 	limit := options.SilenceLimit
 	if limit <= 0 {
-		limit = defaultSilenceLimit
+		limit = DefaultSilenceLimit
 	}
 	r := &nativeFSKitRepairer{
 		repairs: options.Repairs, operations: operations, resourcePath: options.ResourcePath, mountPoint: options.MountPoint,

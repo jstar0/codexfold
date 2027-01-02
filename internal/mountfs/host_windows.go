@@ -40,6 +40,10 @@ type windowsHost struct {
 	recorder func(string)
 	identity []byte
 	statRoot string
+	// openFiles tells others which programs have a file open, and may be nil.
+	// closed has what to do for each handle when it is closed.
+	openFiles *mountid.OpenFiles
+	closed    sync.Map
 	// ready is set once Windows knows the mount by its volume name. Until then
 	// the mount does not identify itself, so nothing takes it for usable.
 	ready atomic.Bool
@@ -89,6 +93,8 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		core: options.Filesystem, recorder: options.OperationRecorder,
 		identity: []byte(identity), statRoot: statRoot,
 	}
+	// Without the list nobody knows that a file is open, and nothing else changes.
+	filesystem.openFiles, _ = mountid.ShareOpenFiles(options.MountPoint)
 	end, err := mountid.Serve(mountid.Own{
 		MountPoint: options.MountPoint, Identity: filesystem.ownIdentity, Lstat: filesystem.ownLstat,
 	})
@@ -317,6 +323,10 @@ func (h *windowsHost) open(operation, name string, flags int) (int, uint64) {
 	if errno != 0 {
 		return h.answer(operation, errno), noHandle
 	}
+	if h.openFiles != nil {
+		_, _, pid := fuse.Getcontext()
+		h.closed.Store(handle, h.openFiles.Opened(uint32(pid)))
+	}
 	return h.answer(operation, 0), handle
 }
 
@@ -389,6 +399,9 @@ func (h *windowsHost) Fsync(_ string, _ bool, handle uint64) int {
 func (h *windowsHost) Release(_ string, handle uint64) int {
 	if handle == identityHandle {
 		return 0
+	}
+	if closed, open := h.closed.LoadAndDelete(handle); open {
+		defer closed.(func())()
 	}
 	return h.answer("release", h.core.Release(handle))
 }

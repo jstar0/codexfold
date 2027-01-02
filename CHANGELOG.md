@@ -35,6 +35,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 - A round of folding failed when a deleted session was cleared away in the moment
   in which the list of sessions was read, and nothing was folded until the next one.
+- A round of folding also reported a failure, without one, when a deleted session was
+  cleared away while the round removed its original or read the store. A file that is
+  missing although its session was not deleted is still reported.
 - While many deleted or replaced files were being cleared away, rounds of folding
   failed again and again, because a session went away while a pack was being built.
   The log then said `no such file or directory`. Clearing now waits while a pack is
@@ -47,6 +50,12 @@ pre-1.0, so a minor version may contain compatibility changes.
   this by itself. When one remedy does not help, it goes on to the next stronger
   one and takes longer breaks. As long as a program has a session open, it never
   takes the folder away from it.
+- On Linux and Windows, a service that hung kept the sessions out of reach until
+  somebody ended it, because only a service that has ended is started again. CodexFold
+  now notices this by itself and ends the service after three minutes, or after ten
+  while a program has a session open. That program gets an error and has to open the
+  file again. A service that is only slow or busy goes on. When it does not help,
+  the breaks become longer.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
