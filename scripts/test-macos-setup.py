@@ -27,16 +27,34 @@ PICTURES = Path(os.environ.get("PICTURES", HOME / "setup-pictures"))
 # What a person does in the window, through the accessibility of macOS.
 PRESS = '''
 tell application "System Events" to tell process "CodexFoldFSKit"
+  set seen to ""
   repeat with part in (entire contents of window 1)
     try
-      if role of part is "AXButton" and (name of part is "%s" or title of part is "%s") then
-        if not enabled of part then return "disabled"
-        perform action "AXPress" of part
-        return "pressed"
+      if role of part is "AXButton" then
+        set called to {}
+        try
+          set end of called to name of part
+        end try
+        try
+          set end of called to title of part
+        end try
+        try
+          set end of called to description of part
+        end try
+        try
+          set end of called to value of attribute "AXAttributedDescription" of part as text
+        end try
+        set AppleScript's text item delimiters to "/"
+        set seen to seen & " [" & (called as text) & "]"
+        if called contains "%s" then
+          if not enabled of part then return "disabled"
+          perform action "AXPress" of part
+          return "pressed"
+        end if
       end if
     end try
   end repeat
-  return "missing"
+  return "missing:" & seen
 end tell
 '''
 
@@ -58,6 +76,7 @@ def wait_for(what, condition, timeout=120):
     while not condition():
         if monotonic() - begin > timeout:
             picture("timeout")
+            print("   buttons", press("nothing of that name"), flush=True)
             raise TimeoutError(what)
         sleep(0.5)
     print(f"   {what} after {monotonic() - begin:.1f} s", flush=True)
@@ -69,7 +88,7 @@ def picture(name):
 
 
 def press(button):
-    return run("osascript", "-e", PRESS % (button, button), timeout=60, check=False)
+    return run("osascript", "-e", PRESS % button, timeout=60, check=False)
 
 
 def made_up_sessions():
@@ -108,7 +127,7 @@ def main():
 
     step("open the App and press the button")
     run("open", APP)
-    wait_for("the window", lambda: press("nothing of that name") == "missing")
+    wait_for("the window", lambda: press("nothing of that name").startswith("missing"))
     sleep(4)
     picture("1-before")
     wait_for("the button", lambda: press("Enable CodexFold") == "pressed")
