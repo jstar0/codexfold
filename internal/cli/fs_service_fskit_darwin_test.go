@@ -15,17 +15,43 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jstar0/codexfold/internal/service"
 	"golang.org/x/sys/unix"
 )
 
-func TestFSKitSettingsPermissionDenied(t *testing.T) {
-	if !fsKitSettingsPermissionDenied([]byte("Operation not permitted"), errors.New("exit status 1")) {
-		t.Fatal("expected Operation not permitted to be treated as TCC denial")
-	}
-	if fsKitSettingsPermissionDenied([]byte("file does not exist"), errors.New("exit status 1")) {
-		t.Fatal("did not expect missing-file errors to be treated as TCC denial")
+func TestInstallingWaitsUntilTheExtensionIsAllowed(t *testing.T) {
+	state, settings := fsKitExtensionState, openFSKitExtensionSettings
+	look, noticed, allowed := fsKitExtensionLook, fsKitExtensionNoticed, fsKitExtensionAllowed
+	t.Cleanup(func() {
+		fsKitExtensionState, openFSKitExtensionSettings = state, settings
+		fsKitExtensionLook, fsKitExtensionNoticed, fsKitExtensionAllowed = look, noticed, allowed
+	})
+	fsKitExtensionLook, fsKitExtensionNoticed, fsKitExtensionAllowed = time.Millisecond, 40*time.Millisecond, 200*time.Millisecond
+	for name, test := range map[string]struct {
+		states []string // the last one stays
+		asked  int
+		failed bool
+	}{
+		"allowed before":             {[]string{"allowed"}, 0, false},
+		"noticed late, then allowed": {[]string{"unknown", "unknown", "missing", "missing", "allowed"}, 1, false},
+		"nobody can tell":            {[]string{"unknown"}, 0, false},
+		"never allowed":              {[]string{"missing"}, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			looks, opened := 0, 0
+			fsKitExtensionState = func(context.Context, string) string {
+				looks++
+				return test.states[min(looks, len(test.states))-1]
+			}
+			openFSKitExtensionSettings = func(context.Context) error { opened++; return errors.New("no window here") }
+			var said strings.Builder
+			err := waitForFSKitExtension(t.Context(), "/Applications/CodexFoldFSKit.app", &said)
+			if (err != nil) != test.failed || opened != test.asked || strings.Count(said.String(), "Turn on CodexFold") != test.asked {
+				t.Fatalf("opened %d times, said %q, %v", opened, said.String(), err)
+			}
+		})
 	}
 }
 

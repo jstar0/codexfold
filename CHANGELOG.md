@@ -45,6 +45,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the first installation by command often failed after two minutes and
+  took the App away again. It put the extension on the list of allowed ones by
+  itself, and macOS did not look there. Now it opens the right page of System
+  Settings and goes on as soon as you have turned CodexFold on.
 - On macOS, the App said that something needs attention ten seconds after it was first
   opened, although CodexFold had not been set up yet.
 - On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold

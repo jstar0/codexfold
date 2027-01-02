@@ -2,14 +2,17 @@
 """Sets CodexFold up through the window of its App on a Mac that never had it.
 
 Then it updates the App, writes every file back and removes everything, the way
-docs/install.md and docs/turn-off.md say. Only for GitHub's machines, after
+docs/install.md and docs/turn-off.md say. At last it installs by command, before
+the extension is allowed. Only for GitHub's machines, after
 install-unsigned-macos-app.sh has put the App into /Applications."""
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -92,6 +95,38 @@ def is_set_up():
     return json.loads(run(APP / "Contents/Helpers/codexfold", "setup", "status", "--json"))["active"]
 
 
+def with_the_extension():
+    lines = [line for line in run("mount").splitlines() if f" on {CODEX / 'fold-fs'} " in line]
+    assert len(lines) == 1, lines
+    # macOS 26 ignores nobrowse. There a hidden root at least keeps the disk off the desktop.
+    assert "nobrowse" in lines[0] or platform.mac_ver()[0].startswith("26."), lines
+    if "nfs" not in lines[0]:
+        assert os.stat(CODEX / "fold-fs").st_flags & stat.UF_HIDDEN, "the Finder shows a disk on the desktop"
+    return "nfs" not in lines[0]
+
+
+def allow_extension(allowed):
+    """Stands in for the switch in System Settings. macOS reads its list only when this agent starts."""
+    path = HOME / "Library/Group Containers/group.com.apple.fskit.settings/enabledModules.plist"
+    identifier = "vip.jstar.codexfold.fskitprofileprobe.module"
+    others = [other for other in plistlib.loads(path.read_bytes()) if other != identifier]
+    path.write_bytes(plistlib.dumps(others + [identifier] * allowed))
+    run("sudo", "killall", "-9", "fskitd", "fskit_agent", check=False)
+
+
+def remove():
+    run("osascript", "-e", 'tell application id "vip.jstar.codexfold.fskitprofileprobe" to quit', check=False)
+    print(run(PROGRAM, "fs", "restore-all", "--apply").splitlines()[-1])
+    run(PROGRAM, "fs", "service", "stop", "--apply")
+    run(PROGRAM, "fs", "namespace", "deactivate", "--apply")
+    assert not any((CODEX / name).is_symlink() for name in ("sessions", "archived_sessions"))
+    for left in [*HOME.glob("Library/LaunchAgents/*codexfold*"), PROGRAM]:
+        left.unlink()
+    for left in (APP, HOME / "Applications/CodexFoldFSKit.app", SUPPORT, CODEX / "fold-store", CODEX / "fold-native"):
+        if left.exists():
+            shutil.rmtree(left)
+
+
 def numbers():
     """How large the folded sessions were, and what CodexFold takes up now."""
     written = GROUP / "status/storage.json"
@@ -137,6 +172,7 @@ def main():
     sleep(3)
     picture("3-done")
     print(run(PROGRAM, "fs", "service", "status"))
+    assert with_the_extension()
     assert all((CODEX / name).is_symlink() for name in ("sessions", "archived_sessions"))
     compare(files)
     wait_for("the last button", lambda: press("Done") == "pressed", 20)
@@ -170,24 +206,40 @@ def main():
     entitlements.write_bytes(subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", APP], check=True, stdout=subprocess.PIPE).stdout)
     run("codesign", "--force", "--sign", "-", "--entitlements", entitlements, NEW)
     command = NEW / "Contents/Helpers/codexfold"
-    run(command, "fs", "service", "install", "--apply", "--frontend", "native-fskit", "--canonical-namespace",
-        "--binary", PROGRAM, "--binary-source", command, "--fskit-app-source", NEW)
+    install = [command, "fs", "service", "install", "--apply", "--frontend", "native-fskit", "--canonical-namespace",
+               "--binary", PROGRAM, "--binary-source", command, "--fskit-app-source", NEW]
+    run(*install)
+    assert with_the_extension()
     assert plistlib.loads((APP / "Contents/Info.plist").read_bytes())["CFBundleVersion"] == "999"
     assert not (HOME / "Applications/CodexFoldFSKit.app").exists()
     print(run(PROGRAM, "fs", "service", "status"))
     compare(files)
 
     step("turn it off and remove it")
-    run("osascript", "-e", 'tell application id "vip.jstar.codexfold.fskitprofileprobe" to quit', check=False)
-    print(run(PROGRAM, "fs", "restore-all", "--apply").splitlines()[-1])
-    run(PROGRAM, "fs", "service", "stop", "--apply")
-    run(PROGRAM, "fs", "namespace", "deactivate", "--apply")
-    assert not any((CODEX / name).is_symlink() for name in ("sessions", "archived_sessions"))
+    remove()
     compare(files)
-    for left in [*HOME.glob("Library/LaunchAgents/*codexfold*"), PROGRAM]:
-        left.unlink()
-    for left in (APP, SUPPORT, CODEX / "fold-store", CODEX / "fold-native"):
-        shutil.rmtree(left)
+
+    step("install it by command, and allow the extension while it waits")
+    allow_extension(False)
+    said = HOME / "installation.txt"
+    with said.open("wb") as output:
+        installation = subprocess.Popen([str(part) for part in install], stdout=output, stderr=subprocess.STDOUT)
+    if "TeamIdentifier=not set" in run("codesign", "-d", "-vv", NEW):
+        # macOS answers only Apps of a known developer. Nobody is asked then, and
+        # the service goes on trying.
+        sleep(30)
+    else:
+        wait_for("it asks for the extension", lambda: b"Turn on CodexFold" in said.read_bytes(), 60)
+        sleep(5)
+    picture("5-settings")
+    assert installation.poll() is None, said.read_text()
+    allow_extension(True)
+    wait_for("it goes on by itself", lambda: installation.poll() is not None, 180)
+    assert installation.returncode == 0, said.read_text()
+    assert with_the_extension()
+    run(PROGRAM, "fs", "namespace", "activate", "--apply")
+    compare(files)
+    remove()
     compare(files)
     print("setup: PASS")
 
