@@ -2,7 +2,7 @@
 """Lets an installed CodexFold hang in several ways and waits for it to repair itself.
 
 Only for GitHub's machines: it installs the service for the user it runs as.
-Arguments: the program, then the cases to run; without any, all but the slow disk.
+Arguments: the program, then the cases to run; without any, all but the slow disk and large writes.
 --limit=180 takes the time of everyday use instead of a short one, and
 --no-repairs is for a version that cannot repair itself, to compare."""
 import os
@@ -185,7 +185,7 @@ def again_and_again():
 
 
 WRITER = """
-import os, random, sys
+import os, random, sys, time
 path, confirmed = sys.argv[1:3]
 file = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 with open(confirmed, "w", buffering=1) as log:
@@ -200,26 +200,27 @@ with open(confirmed, "w", buffering=1) as log:
         print(number, written, len(line), file=log)
         if written != len(line):
             break
+        time.sleep(0.002)
 """
 
 
 def written_by(confirmed, size):
     """What the program was told that it has written, and the line after that."""
-    content = b""
+    content = bytearray()
     for entry in confirmed.read_text().splitlines():
         number, written = (int(value) for value in entry.split()[:2])
         random.seed(number)
         line = (f"{number} " + "x" * random.randrange(size)).encode() + b"\n"
         content += line[:written]
         if written != len(line):
-            return content, line if not written else b""
+            return bytes(content), line[written:]
     raise AssertionError("the program got no error")
 
 
-def open_file():
+def open_file(size=100000):
     """With an open file it takes longer, and every write is there or reported."""
-    name, confirmed = f"{DAY}/rollout-open.jsonl", WORK / "confirmed"
-    writer = subprocess.Popen([sys.executable, "-c", WRITER, HOME / name, confirmed, "100000"])
+    name, confirmed = f"{DAY}/rollout-open-{size}.jsonl", WORK / "confirmed"
+    writer = subprocess.Popen([sys.executable, "-c", WRITER, HOME / name, confirmed, str(size)])
     sleep(2)
     pid = service()
     begin = monotonic()
@@ -227,7 +228,7 @@ def open_file():
     until("the next service", lambda: service() not in (0, pid), 3 * OPEN_LIMIT)
     waited = monotonic() - begin
     writer.wait(30)
-    content, waiting = written_by(confirmed, 100000)
+    content, waiting = written_by(confirmed, size)
     print(f"open_file: ended after {waited:.0f} s, {len(content):,} bytes were confirmed;",
           confirmed.read_text().splitlines()[-1], flush=True)
     if waited < OPEN_LIMIT * 0.9:
@@ -236,11 +237,18 @@ def open_file():
         raise AssertionError("the log does not say who had a file open")
     until("the mount", mounted)
     found = (HOME / name).read_bytes()
-    if found not in (content, content + waiting):
+    # The kernel passes on at most 128 KiB at once, so only a longer write can be there in part.
+    partly = size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
+    if found not in (content, content + waiting) and not partly:
         raise AssertionError(f"{len(found)} bytes, and the program was told {len(content)}, then {len(waiting)}")
+    print(f"open_file: of the write that waited, {len(found) - len(content):,} of {len(waiting):,} bytes are there", flush=True)
     (EXPECTED / name).write_bytes(found)
     if not repaired("open_file", 60):
         raise AssertionError("it did not come back")
+
+
+def large_writes():
+    open_file(900000)
 
 
 def log_text():
@@ -358,8 +366,8 @@ def main():
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, full_processor, slow_disk) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case is slow_disk):
+    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk)):
             continue
         try:
             case()
@@ -367,7 +375,8 @@ def main():
             print(f"{case.__name__}: {error}", flush=True)
             failed = True
             mend()
-        sleep(2 * LIMIT)
+        if len(CHOSEN) != 1:
+            sleep(1.5 * LIMIT)
     if service() and mounted():
         run(PROGRAM, "fs", "restore-all", "--apply", timeout=300)
         run(PROGRAM, "fs", "service", "stop", "--apply")
