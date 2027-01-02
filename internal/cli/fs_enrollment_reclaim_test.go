@@ -411,6 +411,51 @@ func TestEnrollmentRetriesLooseAfterWriterClosesWithoutNewFold(t *testing.T) {
 	}
 }
 
+// A session can be cleared away while its original is about to be.
+func TestASessionThatIsClearedDuringTheRoundIsNoFailure(t *testing.T) {
+	for _, change := range []string{"deleted", "no record", "its folder is there"} {
+		t.Run(change, func(t *testing.T) {
+			store := t.TempDir()
+			folder := filepath.Join(store, "fs", "sessions", "file-a")
+			for _, path := range []string{folder, filepath.Join(store, "fs", "deletions"), filepath.Join(store, "manifests")} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			oldDiscover, oldRunner := discoverEnrollmentSessionStates, runEnrollmentCommand
+			t.Cleanup(func() { discoverEnrollmentSessionStates, runEnrollmentCommand = oldDiscover, oldRunner })
+			discoverEnrollmentSessionStates = func(string) ([]vfs.SessionState, error) {
+				return []vfs.SessionState{{SessionID: "file-a", NativeSnapshot: vfs.NativeFile{Path: "original"}}}, nil
+			}
+			runEnrollmentCommand = func(ctx context.Context, args []string) error {
+				if args[1] != "retire-native" {
+					return nil
+				}
+				if change != "no record" {
+					record := []byte(`{"kind":"codexfold-managed-session-deletion","session_id":"file-a"}`)
+					if err := os.WriteFile(filepath.Join(store, "fs", "deletions", "file-a.json"), record, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if change != "its folder is there" {
+					if err := os.Remove(folder); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return runInProcessNativeRetirement(ctx, args)
+			}
+			result, err := runEnrollmentMaintenance(t.Context(), t.TempDir(), store, 0, true)
+			failed := err != nil && strings.Contains(err.Error(), "retire native snapshot for file-a")
+			if failed != (change != "deleted") || result.NativeRetired != 0 {
+				t.Fatalf("%+v, %v", result, err)
+			}
+			if change == "deleted" && (err != nil || result.NativeDeferred != 0) {
+				t.Fatalf("%+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestEnrollmentResumesUnpackedManifestBeforeAnyRetirement(t *testing.T) {
 	for _, buildFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "budget-refused"}[buildFailure], func(t *testing.T) {

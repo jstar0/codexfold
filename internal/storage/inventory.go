@@ -225,6 +225,9 @@ func (s *scanner) loadManifests() error {
 		}
 		seen[path] = struct{}{}
 		manifest, err := s.manifestCache.decode(path)
+		if errors.Is(err, os.ErrNotExist) && filepath.Dir(path) == root && SessionDeleted(s.store, strings.TrimSuffix(entry.Name(), ".json")) {
+			return nil // It went away with its session.
+		}
 		if err != nil {
 			return s.metadataIssue(err)
 		}
@@ -271,54 +274,75 @@ func (s *scanner) loadStatesAndJournals() error {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), initialSessionStagingPrefix) {
 			continue
 		}
-		directory := filepath.Join(root, entry.Name())
-		directoryInfo, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("inspect managed session directory %s: %w", entry.Name(), err)
-		}
-		statePath := filepath.Join(directory, "state.json")
-		stateInfo, err := os.Lstat(statePath)
-		if err != nil {
-			return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
-		}
-		if !stateInfo.Mode().IsRegular() {
-			return fmt.Errorf("managed session state %s is not a regular file", entry.Name())
-		}
-		data, err := replacefile.Read(statePath)
-		if err != nil {
-			return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
-		}
-		var state stateRecord
-		if err := json.Unmarshal(data, &state); err != nil {
-			return fmt.Errorf("decode managed session state %s: %w", entry.Name(), err)
-		}
-		state.directory = directoryInfo
-		state.digest, state.stateBytes = sha256.Sum256(data), int64(len(data))
-		if (state.Version != 1 && state.Version != 2) || state.SessionID != entry.Name() || state.Generation == 0 || state.ManifestPath == "" || (state.Version == 2 && !validSHA256(state.ManifestSHA256)) || state.BaseBytes < 0 || !validSHA256(state.BaseSHA256) || state.DeltaPath == "" {
-			return fmt.Errorf("invalid managed session state %s", statePath)
-		}
-		state.DeltaPath, err = cleanPathWithin(directory, state.DeltaPath)
-		if err != nil {
-			return fmt.Errorf("invalid managed delta for %s: %w", state.SessionID, err)
-		}
-		if state.BackingPath != "" {
-			state.BackingPath, err = cleanPathWithin(directory, state.BackingPath)
-			if err != nil {
-				return fmt.Errorf("invalid writable backing for %s: %w", state.SessionID, err)
-			}
-			s.backings[state.BackingPath] = struct{}{}
-		} else {
-			s.activeDeltas[state.DeltaPath] = struct{}{}
-		}
-		if state.Native.Path != "" {
-			state.Native.Path = cleanAbsolutePath(state.Native.Path)
-		}
-		s.managedStates[state.SessionID] = state
-		if err := s.loadJournal(directory); err != nil {
+		if err := s.loadStateAndJournal(root, entry); err != nil && !(errors.Is(err, os.ErrNotExist) && s.deletedDuringScan(entry.Name())) {
 			return err
 		}
 	}
 	return nil
+}
+
+// deletedDuringScan forgets a session that was deleted and cleared away since the
+// scan began. Its manifest goes as well, and is still counted if it is there.
+func (s *scanner) deletedDuringScan(id string) bool {
+	deleted, manifest := sessionDeletion(s.store, id)
+	if !deleted {
+		return false
+	}
+	state := s.managedStates[id]
+	delete(s.managedStates, id)
+	delete(s.activeDeltas, state.DeltaPath)
+	delete(s.backings, state.BackingPath)
+	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
+		delete(s.primaryManifests, id)
+	}
+	return true
+}
+
+func (s *scanner) loadStateAndJournal(root string, entry os.DirEntry) error {
+	directory := filepath.Join(root, entry.Name())
+	directoryInfo, err := entry.Info()
+	if err != nil {
+		return fmt.Errorf("inspect managed session directory %s: %w", entry.Name(), err)
+	}
+	statePath := filepath.Join(directory, "state.json")
+	stateInfo, err := os.Lstat(statePath)
+	if err != nil {
+		return fmt.Errorf("inspect managed session state %s: %w", entry.Name(), err)
+	}
+	if !stateInfo.Mode().IsRegular() {
+		return fmt.Errorf("managed session state %s is not a regular file", entry.Name())
+	}
+	data, err := replacefile.Read(statePath)
+	if err != nil {
+		return fmt.Errorf("read managed session state %s: %w", entry.Name(), err)
+	}
+	var state stateRecord
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("decode managed session state %s: %w", entry.Name(), err)
+	}
+	state.directory = directoryInfo
+	state.digest, state.stateBytes = sha256.Sum256(data), int64(len(data))
+	if (state.Version != 1 && state.Version != 2) || state.SessionID != entry.Name() || state.Generation == 0 || state.ManifestPath == "" || (state.Version == 2 && !validSHA256(state.ManifestSHA256)) || state.BaseBytes < 0 || !validSHA256(state.BaseSHA256) || state.DeltaPath == "" {
+		return fmt.Errorf("invalid managed session state %s", statePath)
+	}
+	state.DeltaPath, err = cleanPathWithin(directory, state.DeltaPath)
+	if err != nil {
+		return fmt.Errorf("invalid managed delta for %s: %w", state.SessionID, err)
+	}
+	if state.BackingPath != "" {
+		state.BackingPath, err = cleanPathWithin(directory, state.BackingPath)
+		if err != nil {
+			return fmt.Errorf("invalid writable backing for %s: %w", state.SessionID, err)
+		}
+		s.backings[state.BackingPath] = struct{}{}
+	} else {
+		s.activeDeltas[state.DeltaPath] = struct{}{}
+	}
+	if state.Native.Path != "" {
+		state.Native.Path = cleanAbsolutePath(state.Native.Path)
+	}
+	s.managedStates[state.SessionID] = state
+	return s.loadJournal(directory)
 }
 
 // WholeLines is data without a last line that has no end. In a journal that is a
@@ -445,6 +469,9 @@ func (s *scanner) calculateLogicalBytes() error {
 				delete(s.managedStates, sessionID)
 				delete(s.activeDeltas, path)
 				delete(s.backings, path)
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) && s.deletedDuringScan(sessionID) {
 				continue
 			}
 			return fmt.Errorf("stat %s for %s: %w", kind, sessionID, err)
