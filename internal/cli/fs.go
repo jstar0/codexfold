@@ -1601,6 +1601,11 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 			} else {
 				startEnrollment()
 				mountOnce := func(ctx context.Context, ready func()) error {
+					// A process that looked for WinFsp once and did not find it never
+					// finds it again, also when somebody installs it meanwhile.
+					if name := service.MissingDriver(); name != "" {
+						return fmt.Errorf("%s is not installed", name)
+					}
 					mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
 					defer mounted()
 					return mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
