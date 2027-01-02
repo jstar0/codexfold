@@ -32,7 +32,7 @@ jobs:
       - run: |
           mkdir programs
           go build -trimpath -o programs/codexfold ./cmd/codexfold
-          PYTHONUTF8=1 timeout 2400 python3 -u scripts/test-linux-repair.py programs/codexfold ${{ matrix.cases }}
+          PYTHONUTF8=1 timeout 2400 python3 -u scripts/test-repair.py programs/codexfold ${{ matrix.cases }}
       - if: always() && matrix.cases == 'full_processor'
         run: CODEXFOLD_RUN_FUSE3_TEST=1 timeout 300 go test ./internal/service ./internal/mountid -count=1 -v -run 'Hang|AService|OpenFile|ProcessProgress|Folder'
       - if: failure()

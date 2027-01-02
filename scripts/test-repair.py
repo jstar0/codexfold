@@ -62,10 +62,11 @@ def mounted():
 
 
 def watches(pid):
-    """The processes that the service started."""
+    """The process that watches over the service, on Linux. It starts others as well."""
     try:
-        return [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
-                for child in (task / "children").read_text().split()]
+        children = [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
+                    for child in (task / "children").read_text().split()]
+        return [child for child in children if b"watch-service" in Path(f"/proc/{child}/cmdline").read_bytes()]
     except OSError:
         return []
 
