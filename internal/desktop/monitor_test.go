@@ -184,6 +184,9 @@ func TestNeedsAttentionOnlyOnAFullDisk(t *testing.T) {
 	if title, text := language.notice(states["failed"]); title != "Sessions unavailable" || text != "Nothing is lost. Please restart your computer." {
 		t.Errorf("%q, %q", title, text)
 	}
+	if title, text := language.notice(states["no-package"]); title != "Sessions unavailable" || text != "Nothing is lost. Please install fuse3, and the sessions come back." {
+		t.Errorf("%q, %q", title, text)
+	}
 	if title, text := language.notice(states["disk"]); title != "CodexFold needs attention" || text != language.text("diskSpaceExhausted") {
 		t.Errorf("%q, %q", title, text)
 	}

@@ -74,6 +74,7 @@ type snapshot struct {
 	Health    Health
 	Parts     []part
 	Problem   string // "", "disk", "service" or "sessions"
+	Missing   string // a package without which nothing can be mounted
 
 	Sizes    *sizes
 	Sessions *int
@@ -115,6 +116,7 @@ type monitor struct {
 	diskSince         time.Time
 	asked             time.Time
 	answer            *checkResult
+	missing           string
 	managed           *fskitstatus.Snapshot
 	diskFull          bool
 	totals            *totals
@@ -145,7 +147,7 @@ func (m *monitor) refresh(now time.Time) (state snapshot, notify bool) {
 	if readJSON(m.statusPath("managed"), &managed) {
 		m.managed = &managed
 	}
-	state = snapshot{Store: m.store, Managed: m.managed, Check: m.answer, Unsaved: m.unsaved}
+	state = snapshot{Store: m.store, Managed: m.managed, Check: m.answer, Missing: m.missing, Unsaved: m.unsaved}
 	if readJSON(m.statusPath("storage"), &storage) && storage.LogicalBytes != nil && storage.PhysicalBytes != nil {
 		state.Sizes = &sizes{Original: *storage.LogicalBytes, OnDisk: *storage.PhysicalBytes}
 	}

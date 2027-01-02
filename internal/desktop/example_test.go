@@ -25,7 +25,7 @@ func examples() map[string]snapshot {
 			Free:     90 << 30,
 		}
 	}
-	states := map[string]snapshot{"ok": good(), "folding": good(), "space": good(), "review": good(), "unsaved": good(), "recovering": good(), "disk": good(), "failed": good(), "small": good(), "new": good(),
+	states := map[string]snapshot{"ok": good(), "folding": good(), "space": good(), "review": good(), "unsaved": good(), "recovering": good(), "disk": good(), "failed": good(), "no-package": good(), "small": good(), "new": good(),
 		"none": {Settings: defaultSettings, Health: Unknown}}
 	states["folding"].Progress.Phase, states["folding"].Progress.WaitingKnown, states["folding"].Progress.WaitingCount = "folding", true, 12
 	states["space"].Progress.LastError, states["space"].Progress.ErrorKind = "no space", "budget"
@@ -41,6 +41,8 @@ func examples() map[string]snapshot {
 	change("failed", func(s *snapshot) {
 		s.Health, s.Problem, s.Parts[0].Health, s.Parts[2].Health = Failed, "service", Failed, Failed
 	})
+	states["no-package"] = states["failed"]
+	change("no-package", func(s *snapshot) { s.Missing = "fuse3" })
 	return states
 }
 
