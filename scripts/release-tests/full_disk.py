@@ -38,8 +38,18 @@ class Hog:
             self.file.truncate(size)
         elif sys.platform == "darwin":
             # macOS refuses to reserve that much at once.
-            while free() > leave + (4 << 20):
-                self.file.write(b"h" * (4 << 20))
+            for piece in range(4096):
+                if free() <= leave + (4 << 20):
+                    break
+                try:
+                    self.file.write(b"h" * (4 << 20))
+                except OSError:  # what is free is told a little late
+                    break
+                if piece % 32 == 0:
+                    os.fsync(self.file.fileno())
+            os.fsync(self.file.fileno())
+            if free() < leave // 2:
+                self.file.truncate(os.fstat(self.file.fileno()).st_size - leave)
         else:
             os.posix_fallocate(self.file.fileno(), 0, size)
         self.file.seek(0, 2)
