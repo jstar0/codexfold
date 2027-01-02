@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -296,6 +297,65 @@ func TestRestoreAllWaitsForSeveralFilesAtOnce(t *testing.T) {
 	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
 	if err != nil || len(result.Restored) != len(names) || !result.Ready {
 		t.Fatalf("restore = %+v, %v", result, err)
+	}
+}
+
+// Without its mount the service answers no file any more. Each of them would wait
+// for it, one after another, so the rest is written back without the mount.
+func TestRestoreAllGoesOnWhenTheMountGoesAwayInTheMiddle(t *testing.T) {
+	home := t.TempDir()
+	store, native := filepath.Join(home, "fold-store"), filepath.Join(home, "fold-native")
+	lock, err := service.AcquireProcessLock(filepath.Join(store, "fs", "service.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := os.MkdirAll(filepath.Join(store, "fs", "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	filesystem := mountfs.NewCanonical()
+	filesystem.SetNativeRoot(native)
+	if err := filesystem.SetManagedStore(store); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for i := range 200 {
+		names[fmt.Sprint("file-", i)] = fmt.Sprint("/sessions/", i)
+	}
+	if err := filesystem.PublishRouteBackfill(names, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	setMountHealth(t, nil)
+	var gone atomic.Bool
+	mountHealthProbe = func(string) error {
+		if gone.Load() {
+			return errors.New("nothing is mounted")
+		}
+		return nil
+	}
+	oldRunner, oldLook, oldPause, oldPatience := runEnrollmentCommand, restoreLook, restorePause, mountPatience
+	t.Cleanup(func() {
+		runEnrollmentCommand, restoreLook, restorePause, mountPatience = oldRunner, oldLook, oldPause, oldPatience
+	})
+	restoreLook, restorePause, mountPatience = 10*time.Millisecond, 10*time.Millisecond, 50*time.Millisecond
+	var inVain atomic.Int32
+	runEnrollmentCommand = func(_ context.Context, args []string) error {
+		if args[1] != "rollback" {
+			return nil
+		}
+		if !slices.Contains(args, "--without-mount") && gone.Swap(true) {
+			inVain.Add(1)
+			time.Sleep(100 * time.Millisecond)
+			return errors.New("the mount does not answer")
+		}
+		return filesystem.ForgetManagedName(args[2])
+	}
+	result, err := restoreAll(t.Context(), home, store, filepath.Join(home, "fold-fs"), native, true)
+	if err != nil || len(result.Restored) != len(names) || !result.Ready {
+		t.Fatalf("restored %d of %d, ready %t, %v", len(result.Restored), len(names), result.Ready, err)
+	}
+	if count := inVain.Load(); count > 100 {
+		t.Fatalf("%d files waited for a mount that was gone", count)
 	}
 }
 
