@@ -5426,8 +5426,13 @@ func stubNoEnrollmentSessionDeletions(t *testing.T) {
 	t.Cleanup(func() { discoverEnrollmentSessionDeletions = previous })
 }
 
+type writerFunc func([]byte) (int, error)
+
+func (w writerFunc) Write(text []byte) (int, error) { return w(text) }
+
 // Clearing one deleted session can take seconds, and nobody can read a file
-// before the mount is there. So a service that never gets a mount clears none.
+// before the mount is there. So it waits for the first attempt to mount. If that
+// fails, clearing goes on, as CodexFold could not be turned off without it.
 func TestServiceClearsNoDeletionBeforeItServes(t *testing.T) {
 	home, store, nativePath := fsFixture(t, true)
 	snapshot := filepath.Join(store, "fs", "snapshots", "session", "native.jsonl")
@@ -5459,22 +5464,52 @@ func TestServiceClearsNoDeletionBeforeItServes(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	tried := false
+	log := writerFunc(func(text []byte) (int, error) {
+		t.Logf("%s", text)
+		if bytes.Contains(text, []byte("there is no mount")) {
+			tried = true
+			if _, err := os.Lstat(tombstone.SessionPath); err != nil {
+				t.Errorf("a deleted session was cleared before the service tried to mount: %v", err)
+			}
+		}
+		return len(text), nil
+	})
 	root := NewRootCommand()
-	var log bytes.Buffer
-	root.SetOut(&log)
-	root.SetErr(&log)
+	root.SetOut(log)
+	root.SetErr(log)
 	root.SetArgs([]string{
 		"fs", "serve", "--apply", "--canonical-namespace", "--codex-home", home, "--store", store,
 		"--native-root", filepath.Join(home, "fold-native"), "--mount", filepath.Join(file, "mount"),
 	})
-	if err := root.ExecuteContext(t.Context()); err == nil {
-		t.Fatal("the service mounted below a file")
+	if runtime.GOOS == "darwin" { // It tries once there.
+		if err := root.ExecuteContext(ctx); err == nil {
+			t.Error("the service mounted below a file")
+		}
+		if _, err := os.Lstat(tombstone.SessionPath); err != nil {
+			t.Errorf("a deleted session was cleared before anything was served: %v", err)
+		}
+		return
 	}
-	if _, err := os.Lstat(tombstone.SessionPath); err != nil {
-		t.Fatalf("a deleted session was cleared before anything was served: %v\n%s", err, log.String())
+	ended := make(chan error, 1)
+	go func() { ended <- root.ExecuteContext(ctx) }()
+	for ctx.Err() == nil {
+		if _, err := os.Lstat(tombstone.SessionPath); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if purged, err := vfs.AdvanceSessionDeletion(store, tombstone); err != nil || !purged {
-		t.Fatalf("the deletion cannot be finished later: purged=%t %v\n%s", purged, err, log.String())
+	if ctx.Err() != nil {
+		t.Error("the deleted session was not cleared without a mount")
+	}
+	cancel()
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	if !tried {
+		t.Error("the service did not try to mount")
 	}
 }
 

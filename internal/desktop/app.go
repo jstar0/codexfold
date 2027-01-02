@@ -215,7 +215,7 @@ func (a *app) refresh() {
 	state, notify := a.monitor.refresh(now)
 	a.last = state
 	if notify {
-		a.tray.notify(a.language.text("incidentTitle"), a.language.line(state))
+		a.tray.notify(a.language.notice(state))
 		a.told = true
 	} else if a.told && state.Health == Healthy {
 		a.tray.notify("", "")

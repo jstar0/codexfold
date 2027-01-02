@@ -170,7 +170,14 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 	if !mounted {
 		return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
 	}
-	return nameErr
+	// Ctrl+Break is how the service is asked to end. Once a mount was up, WinFsp
+	// keeps it from this program and only ends the mount. So that is no error, and
+	// whatever ended this mount, this process must not mount again: it would not
+	// notice that it was asked to end.
+	if nameErr != nil {
+		return fmt.Errorf("%w: %w", ErrNeedsNewProcess, nameErr)
+	}
+	return nil
 }
 
 const windowsFilesystemName = "CodexFold"

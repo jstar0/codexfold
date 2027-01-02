@@ -65,6 +65,14 @@ Every platform is still a preview. This page says what has been tested on each s
 
 "Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
 
+**A mount that does not come up, on January 2, 2027**, on the same systems, once [before and after the change](https://github.com/jstar0/codexfold/actions/runs/53265666452). The service now stays and tries again. Before, it ended and was started again every two seconds, and read the whole store each time. CI does this on every change.
+
+| | Before | Now |
+|---|---|---|
+| Nobody may mount for a minute | 27 or 28 services one after the other. Back 0.7 to 1.1 seconds after the cause is gone | 2 services. Back after 2.5 to 2.6 seconds |
+| A file is where the mount belongs, for 12 seconds | 6 services. Back after 1.1 to 1.7 seconds | 1 service. Back after 3.1 to 3.3 seconds |
+| The mount is taken away | Back after 2.3 to 2.5 seconds | Back after 1.3 seconds |
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
 **Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
@@ -189,6 +197,8 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 | Sixteen programs write as much as the disk takes, for ten minutes | | The service goes on. The slowest answer took 7.9 seconds |
 
 A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. A disk that stands still was only tested on Linux.
+
+The service also stays when the mount does not come up. With a file where the mount belongs, [for 12 seconds](https://github.com/jstar0/codexfold/actions/runs/53265666452), there was 1 service instead of 3, and the mount was back 3.7 seconds after the file was gone instead of 4.6. When a mount that was up is taken away, the service ends and the next one mounts: [back after 3.6 seconds](https://github.com/jstar0/codexfold/actions/runs/53284051480).
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 

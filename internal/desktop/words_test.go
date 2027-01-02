@@ -16,7 +16,7 @@ func TestWordsAreTheMacOSAppsWords(t *testing.T) {
 	}
 	// Things the macOS App has no words for, or says differently in a tray.
 	own := []string{
-		"more", "quit", "revealStatusFiles", "windowNeedsWebKit", "windowNeedsWebView2",
+		"more", "quit", "blockedBody", "revealStatusFiles", "windowNeedsWebKit", "windowNeedsWebView2",
 		"setupPackage", "setupPackageDone", "setupFailedPackage",
 		"setupDoneTray", "setupDoneTrayOff", "setupDoneTrayCompression", "setupDoneList", "setupDoneListOff", "setupDoneListCompression",
 	}
