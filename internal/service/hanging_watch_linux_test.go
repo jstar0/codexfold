@@ -99,7 +99,7 @@ func endStuckService(t *testing.T, open bool, atLeast, atMost time.Duration) {
 	watch := &HangingWatch{
 		Limit:      1800 * time.Millisecond,
 		Mounted:    func() (bool, error) { return MountPresent(mount) },
-		Ask:        func() (<-chan struct{}, func(), error) { return mountid.Ask(mount) },
+		Ask:        func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
 		Progress:   func() string { return ProcessProgress(pid) },
 		Processor:  func() time.Duration { return ProcessorTime(pid) },
 		OpenFile:   func() (string, error) { return OpenFileInMount(mount) },
@@ -124,6 +124,19 @@ func endStuckService(t *testing.T, open bool, atLeast, atMost time.Duration) {
 	cancel()
 	<-done
 	close(events)
+	// The next service finds the mount, which answers that nobody is there.
+	answered, _, err := mountid.AskService(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case served := <-answered:
+		if served {
+			t.Error("the mount of a service that is gone counts as served")
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("the mount of a service that is gone does not answer")
+	}
 	last := ""
 	for last = range events {
 		t.Log(last)

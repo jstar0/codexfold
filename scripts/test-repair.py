@@ -2,7 +2,7 @@
 """Lets an installed CodexFold hang in several ways and waits for it to repair itself.
 
 Only for GitHub's machines: it installs the service for the user it runs as.
-Arguments: the program, then the cases to run; without any, all but the slow disk and large writes.
+Arguments: the program, then the cases to run; without any, all but the slow or busy disk and large writes.
 --limit=180 takes the time of everyday use instead of a short one, and
 --no-repairs is for a version that cannot repair itself, to compare."""
 import json
@@ -136,10 +136,11 @@ def watched(pid):
 
 
 def watches(pid):
-    """The processes that the service started, on Linux."""
+    """The process that watches over the service, on Linux. It starts others as well."""
     try:
-        return [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
-                for child in (task / "children").read_text().split()]
+        children = [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
+                    for child in (task / "children").read_text().split()]
+        return [child for child in children if b"watch-service" in Path(f"/proc/{child}/cmdline").read_bytes()]
     except OSError:
         return []
 
@@ -257,7 +258,8 @@ def mend():
 
 
 def again_and_again():
-    """Each time that did not help makes the next break longer."""
+    """Each time that did not help makes the next break longer. The later ones hang
+    as soon as they start, while the mount of the last one is still there."""
     times = []
     for _ in range(3):
         until("a service", lambda: service() and watched(service()) and mounted())
@@ -323,9 +325,10 @@ def open_file(size=100000):
         raise AssertionError("it did not wait for the program")
     if f"(process {writer.pid}) had a file open" not in log_text():
         raise AssertionError("the log does not say who had a file open")
-    until("the mount", mounted)
+    until("the file", lambda: finish(["stat", HOME / name], LIMIT)[0] == 0)
     found = (HOME / name).read_bytes()
-    # The kernel passes on at most 128 KiB at once, so only a longer write can be there in part.
+    # The kernel passes on at most 128 KiB at once. What the program was told about is in content already,
+    # so only a longer write can be there in part without the program knowing.
     # WinFsp passes on a write of any length at once.
     partly = not WINDOWS and size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
     if found not in (content, content + waiting) and not partly:
@@ -382,6 +385,33 @@ def full_processor():
     for path in (HOME / DAY / "..").glob("rollout-new-*"):
         path.unlink()
     if not repaired("full_processor, afterwards", 60):
+        raise AssertionError("it does not work afterwards")
+
+
+DISK_WORK = """
+import os, random, sys
+with open(sys.argv[1], "wb") as file:
+    while True:
+        file.seek(random.randrange(256) << 20)
+        file.write(os.urandom(1 << 20))
+        file.flush()
+        os.fsync(file.fileno())
+"""
+
+
+def busy_disk():
+    """Programs write as much as the disk takes, and wait for it each time."""
+    busy = [subprocess.Popen([sys.executable, "-c", DISK_WORK, WORK / f"busy-{n}"]) for n in range(16)]
+    files = write_new_files()
+    try:
+        without_end("busy_disk", OPEN_LIMIT)
+    finally:
+        for process in [files, *busy]:
+            process.kill()
+            process.wait()
+    for path in [*(HOME / DAY / "..").glob("rollout-new-*"), *WORK.glob("busy-*")]:
+        path.unlink()
+    if not repaired("busy_disk, afterwards", 60):
         raise AssertionError("it does not work afterwards")
 
 
@@ -470,8 +500,8 @@ def main():
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk)):
+    for case in (again_and_again, open_file, large_writes, full_processor, busy_disk, slow_disk) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, busy_disk, slow_disk)):
             continue
         try:
             case()

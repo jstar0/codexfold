@@ -21,8 +21,7 @@ codexfold fs service start --apply
 还是空的话：
 
 - **macOS**：CodexFold 会一直自己修，有程序卡死时最多要十分钟左右。还不行的话，退出 Codex，让它放开文件夹，或者重启 Mac。另外，系统更新后，扩展可能被关掉。在“系统设置 > 通用 > 登录项与扩展”里重新打开 CodexFold。
-- **Linux**：CodexFold 卡死时会自己恢复，大约要五分钟。有程序正打开着会话时，最多十二分钟左右。那个程序会报错，要重新打开会话。还不行的话，看日志 `~/.codex/fold-store/service/logs/stderr.log`。
-- **Windows**：看同一个日志。
+- **Linux 和 Windows**：CodexFold 卡死时会自己恢复，大约要五分钟。有程序正打开着会话时，最多十二分钟左右。那个程序会报错，要重新打开会话。还不行的话，看日志 `~/.codex/fold-store/service/logs/stderr.log`。
 
 ## 一直没在折
 

@@ -19,6 +19,8 @@ jobs:
           - { code: after, cases: open_file }
           - { code: after, cases: large_writes }
           - { code: after, cases: full_processor }
+          - { code: after, cases: busy_disk }
+          - { code: after, cases: busy_disk --limit=180 }
           - { code: after, cases: open_file --limit=180 }
           - { code: after, cases: full_processor --limit=180 }
     defaults: { run: { shell: bash } }

@@ -18,9 +18,10 @@ type HangingWatch struct {
 	Limit time.Duration
 	// Mounted reads the list of mounts and never the mount.
 	Mounted func() (bool, error)
-	// Ask asks the mount for something and does not wait. The channel is closed
-	// when it has answered.
-	Ask func() (answered <-chan struct{}, giveUp func(), err error)
+	// Ask asks the mount for something and does not wait. The channel gets one
+	// answer: true from a service, and false from a mount whose service is gone.
+	// The next service only takes that one away while it starts.
+	Ask func() (answered <-chan bool, giveUp func(), err error)
 	// Progress changes when the service runs, and is empty when that is not known.
 	Progress func() string
 	// Processor is how much processor time the service has used.
@@ -34,7 +35,7 @@ type HangingWatch struct {
 	RecordPath string
 	Event      func(string)
 
-	answered      <-chan struct{}
+	answered      <-chan bool
 	giveUp        func()
 	progress      string
 	processor     time.Duration
@@ -96,7 +97,8 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 		return w.Limit / 3
 	}
 	busy := w.busy()
-	if w.alive(ctx, mounted) {
+	alive, mounted := w.alive(ctx, mounted)
+	if alive {
 		w.silentSince, w.said = time.Time{}, ""
 		if !mounted {
 			w.answeredSince = time.Time{}
@@ -142,7 +144,7 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	// The last look, because the one question may have been lost in another way,
 	// and a disk that hangs may have kept this process waiting as well.
 	w.forgetQuestion()
-	if w.alive(ctx, mounted) || ctx.Err() != nil {
+	if alive, _ := w.alive(ctx, mounted); alive || ctx.Err() != nil {
 		return 0
 	}
 	said := fmt.Sprintf("the service gave no sign of life for %s and is ended", time.Since(w.silentSince).Round(time.Second))
@@ -156,34 +158,43 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	return again
 }
 
-// alive looks for a sign of life. Without a mount, which takes long with a big
-// store, the service only has to do something.
-func (w *HangingWatch) alive(ctx context.Context, mounted bool) bool {
+// alive looks for a sign of life, and reports whether the service has a mount.
+// Until then, which takes long with a big store, it only has to do something.
+func (w *HangingWatch) alive(ctx context.Context, mounted bool) (alive, served bool) {
 	if !mounted {
 		w.forgetQuestion()
-		before := w.progress
-		w.progress = w.Progress()
-		return w.progress == "" || w.progress != before
+		return w.moves(), false
 	}
-	w.progress = ""
 	if w.answered == nil {
 		answered, giveUp, err := w.Ask()
 		if err != nil {
 			w.say(fmt.Sprintf("ask the mount: %v", err))
-			return true // It is not known, so nothing is done.
+			return true, true // It is not known, so nothing is done.
 		}
 		w.answered, w.giveUp = answered, giveUp
 	}
 	// One question at a time. A program that asks may get stuck in the mount, and
 	// they must not pile up.
 	select {
-	case <-w.answered:
+	case served := <-w.answered:
 		w.answered, w.giveUp = nil, nil
-		return true
+		if !served {
+			return w.moves(), false
+		}
+		w.progress = ""
+		return true, true
 	case <-ctx.Done():
 	case <-time.After(w.Limit / 9):
 	}
-	return false
+	w.progress = ""
+	return false, true
+}
+
+// moves reports whether the service did anything since the last look.
+func (w *HangingWatch) moves() bool {
+	before := w.progress
+	w.progress = w.Progress()
+	return w.progress == "" || w.progress != before
 }
 
 // busy reports whether the service used the processor since the last look.
