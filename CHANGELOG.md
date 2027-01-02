@@ -24,7 +24,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   say so, that nothing is lost, and what helps.
 - On Linux and Windows, the window and the tray do the same. Before, they said after
   ten seconds that something needs attention, although CodexFold was still repairing
-  it. A full disk is still said at once, because only a person can make room.
+  it. A full disk is still said at once, because only a person can make room. So is
+  a missing `fuse3` or WinFsp: the window and the notification name it, instead of
+  asking for a restart that does not help.
 - A file that a program puts in the place of a folded one is folded after the same
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
@@ -64,6 +66,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On Linux and Windows, a service that could not mount its file system ended and was
   started again every few seconds, and read the whole store each time. It now stays
   and tries again, with breaks of up to ten seconds, until the cause is gone.
+- When WinFsp was missing and then installed, a service that was already running
+  did not find it. `setup status` also took WinFsp for installed after it had been
+  removed, as long as the setting was there that CodexFold had changed.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
