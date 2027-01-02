@@ -185,7 +185,7 @@ def again_and_again():
 
 
 WRITER = """
-import os, random, sys
+import os, random, sys, time
 path, confirmed = sys.argv[1:3]
 file = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 with open(confirmed, "w", buffering=1) as log:
@@ -200,19 +200,20 @@ with open(confirmed, "w", buffering=1) as log:
         print(number, written, len(line), file=log)
         if written != len(line):
             break
+        time.sleep(0.002)
 """
 
 
 def written_by(confirmed, size):
     """What the program was told that it has written, and the line after that."""
-    content = b""
+    content = bytearray()
     for entry in confirmed.read_text().splitlines():
         number, written = (int(value) for value in entry.split()[:2])
         random.seed(number)
         line = (f"{number} " + "x" * random.randrange(size)).encode() + b"\n"
         content += line[:written]
         if written != len(line):
-            return content, line if not written else b""
+            return bytes(content), line if not written else b""
     raise AssertionError("the program got no error")
 
 

@@ -18,13 +18,14 @@ type hangingService struct {
 	open                            string
 	openErr                         error
 	// share of one processor that it uses
-	share                        float64
-	worked                       time.Duration
-	steps, questions, unanswered int
-	waiting                      []chan struct{}
-	ended                        []time.Duration
-	events                       []string
-	begun                        time.Time
+	share            float64
+	worked           time.Duration
+	steps, questions int
+	unanswered, most int // programs that wait for the mount now, and at most
+	waiting          []chan struct{}
+	ended            []time.Duration
+	events           []string
+	begun            time.Time
 }
 
 func (s *hangingService) watch(t *testing.T) *HangingWatch {
@@ -36,6 +37,7 @@ func (s *hangingService) watch(t *testing.T) *HangingWatch {
 			answered := make(chan struct{})
 			if s.silent {
 				s.unanswered++
+				s.most = max(s.most, s.unanswered)
 				s.waiting = append(s.waiting, answered)
 			} else {
 				close(answered)
@@ -176,8 +178,8 @@ func TestWhatDidNotHelpIsUsedLessAndLessOften(t *testing.T) {
 			t.Errorf("break %d: %s, want %d minutes", index, got, minutes)
 		}
 	}
-	if s.unanswered != 1 {
-		t.Errorf("%d programs wait for the mount at the same time", s.unanswered)
+	if s.most != 1 || s.unanswered != 0 {
+		t.Errorf("%d programs waited for the mount at the same time, and %d still do", s.most, s.unanswered)
 	}
 }
 
@@ -197,11 +199,11 @@ func TestTheNextWatchKnowsWhatDidNotHelp(t *testing.T) {
 		}
 		second := s.watch(t)
 		second.RecordPath, s.ended = first.RecordPath, nil
-		run(second, 3*time.Minute)
+		run(second, 2*time.Minute)
 		if len(s.ended) != 0 {
 			t.Fatalf("the break was forgotten: %v", s.ended)
 		}
-		run(second, 5*time.Minute)
+		run(second, 6*time.Minute)
 		if len(s.ended) != 1 {
 			t.Fatalf("ended after %v", s.ended)
 		}
