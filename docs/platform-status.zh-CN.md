@@ -102,6 +102,7 @@
 **2027 年 1 月 2 日测了没有扩展时的备用方式**，同样是 macOS 26 和 27 的机器。系统启动不了扩展，别的办法都试过了，CodexFold 才改用 macOS 自带的 NFS 客户端挂载会话：
 
 - **换过去再换回来**（[记录](https://github.com/jstar0/codexfold/actions/runs/53258813612)）：macOS 26 上 70 秒后会话恢复可用，其中 60 秒是先把别的办法试一遍。扩展修好后，CodexFold 在下一次尝试时发现，等没有程序开着文件就换了回去。
+- **扩展能启动，但一直不回答**（[记录](https://github.com/jstar0/codexfold/actions/runs/53286057289)）：测试把每个新启动的扩展都冻住，挂载 18 秒不回答就算卡死，平时是三分钟，所以平时要等得更久。macOS 27 上 94 秒、macOS 26 上 215 秒后会话恢复可用。不再冻住后，大约一分钟换回了扩展。
 - **日常使用**（[同一次](https://github.com/jstar0/codexfold/actions/runs/53258813612)）：服务被强行杀掉后，40 秒内有新的接上；更新要 0.5 到 3.1 秒，不用重新挂载；停用后，146 个生成的文件都完整。
 - **磁盘写满**（[记录](https://github.com/jstar0/codexfold/actions/runs/53262543546)）：程序马上得到提示，确认写入的内容都在，所有文件都还能读。
 - **服务一直没有回来**（[记录](https://github.com/jstar0/codexfold/actions/runs/53258461934)）：程序会得到错误，不会一直等下去。

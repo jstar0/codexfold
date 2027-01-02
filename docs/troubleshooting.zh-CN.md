@@ -25,7 +25,7 @@ codexfold fs service start --apply
 
 ## macOS 启动不了 CodexFold 的扩展
 
-CodexFold 先用大约一分钟把能修的都试一遍，还不行就绕开扩展，改用 macOS 自带的 NFS 客户端挂载会话。你可以照常用，数据也不会离开这台 Mac。这只是应急：每次写入都要等磁盘写完，大约 4 毫秒，期间 Codex 也没法压缩旧会话。从什么时候开始、因为什么，`codexfold fs service status` 里都有。
+CodexFold 先用大约一分钟把能修的都试一遍，扩展完全没有响应时要几分钟，还不行就绕开扩展，改用 macOS 自带的 NFS 客户端挂载会话。你可以照常用，数据也不会离开这台 Mac。这只是应急：每次写入都要等磁盘写完，大约 4 毫秒，期间 Codex 也没法压缩旧会话。从什么时候开始、因为什么，`codexfold fs service status` 里都有。
 
 CodexFold 一分钟后会再试扩展，之后越试越少，最后每半小时一次。扩展能用了，等没有程序在用会话时，它就自动换回去。一直没换回去的话：
 

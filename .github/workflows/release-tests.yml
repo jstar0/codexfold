@@ -127,7 +127,7 @@ jobs:
           fi
       - name: Lose the extension and get it back
         if: matrix.spare
-        run: python3 -u .tmp/source/scripts/test-macos-repair.py "$PWD/.tmp/release/codexfold" without_extension
+        run: python3 -u .tmp/source/scripts/test-macos-repair.py "$PWD/.tmp/release/codexfold" without_extension silent_extension
       - if: always()
         env:
           OUTCOME: ${{ job.status }}
