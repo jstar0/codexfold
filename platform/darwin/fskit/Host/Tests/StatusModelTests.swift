@@ -1504,6 +1504,52 @@ final class StatusStoreIntegrationTests: XCTestCase {
         }
     }
 
+    /// The extension notes that it lost the service when CodexFold is removed. That
+    /// note stays, and another installation must not take it for its own.
+    @MainActor
+    func testWhatARemovedServiceWroteIsNoFault() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = root.appendingPathComponent("status")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var current = Date(timeIntervalSince1970: 10_000)
+        func write(_ component: String, _ state: String) throws {
+            try JSONSerialization.data(withJSONObject: [
+                "schemaVersion": 1, "component": component, "state": state, "summary": state, "detail": "",
+                "updatedAt": ISO8601DateFormatter().string(from: current), "incidentID": "old",
+            ] as [String: Any]).write(to: directory.appendingPathComponent("\(component).json"))
+        }
+        for component in ["frontend", "supervisor"] { try write(component, "recovering") }
+
+        var installed = false
+        let store = StatusStore(
+            appGroupURL: root, repairIncidentTimeout: 300, monitorDaemonStatus: true, recordsHistory: false,
+            now: { current }, hasService: { installed }
+        )
+        for _ in 0..<20 {
+            current += 60
+            store.refresh()
+            XCTAssertNil(store.currentIncident)
+            XCTAssertEqual(store.overallHealth, .unknown)
+        }
+
+        // Installed again. It starts, and then waits for the extension.
+        installed = true
+        for second in 0..<200 {
+            current += 1
+            if second > 5 { try write("supervisor", "recovering") }
+            store.refresh()
+            XCTAssertNil(store.currentIncident, "after \(second) seconds")
+        }
+
+        // What does not end by itself is still reported.
+        current += 600
+        store.refresh()
+        current += 30
+        store.refresh()
+        XCTAssertNotNil(store.currentIncident)
+    }
+
     func testStandaloneMenuBarLaunchDoesNotReportMissingRuntimeAsAnIncident() async throws {
         let root = try managedStatusFixtureRoot()
         defer { try? FileManager.default.removeItem(at: root) }

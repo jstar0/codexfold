@@ -56,6 +56,7 @@ rm -r ~/.codex/fold-store ~/.codex/fold-native
 - `~/Library/LaunchAgents` 里名字带 `codexfold` 的文件
 - `/Applications` 或 `~/Applications` 里的 `CodexFoldFSKit.app`
 - `~/Library/Application Support/CodexFold`
+- `~/Library/Group Containers/group.vip.jstar.codexfold`
 - `~/.codex/fold-store` 和 `~/.codex/fold-native`
 
 ### Windows
