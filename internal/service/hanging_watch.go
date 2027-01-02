@@ -22,8 +22,10 @@ type HangingWatch struct {
 	// answer: true from a service, and false from a mount whose service is gone.
 	// The next service only takes that one away while it starts.
 	Ask func() (answered <-chan bool, giveUp func(), err error)
-	// Progress changes when the service runs, and is empty when that is not known.
-	Progress func() string
+	// Transferred is how many bytes the service has read and written so far. A
+	// program that waits for something still runs for a moment now and then, and
+	// gives up the processor often if it looks again and again. It moves no bytes.
+	Transferred func() (bytes uint64, known bool)
 	// Processor is how much processor time the service has used.
 	Processor func() time.Duration
 	// OpenFile says which program has a file open in the mount, if any.
@@ -37,14 +39,17 @@ type HangingWatch struct {
 
 	answered      <-chan bool
 	giveUp        func()
-	progress      string
+	now           func() time.Time
 	processor     time.Duration
-	lookedAt      time.Time
+	transferred   uint64
+	measuredAt    time.Time
+	lookAgainAt   time.Time
 	silentSince   time.Time
 	busyAt        time.Time // the last time that it was silent and worked
 	answeredSince time.Time
 	searched      chan openFileResult
 	said          string
+	unasked       bool // the last question could not be asked
 }
 
 type openFileResult struct {
@@ -69,16 +74,23 @@ const (
 	// busyShare of one processor is work. What a service does by itself every
 	// second is far less.
 	busyShare = 0.1
+	// workingBytes a second are enough for a service that starts. On a disk where
+	// each access takes 0.1 seconds it reads thousands.
+	workingBytes = 100
 )
 
 // Run watches until ctx is done.
 func (w *HangingWatch) Run(ctx context.Context) {
 	if w.Limit <= 0 {
-		w.Limit = defaultSilenceLimit
+		w.Limit = DefaultSilenceLimit
+	}
+	if w.now == nil {
+		w.now = time.Now
 	}
 	defer w.forgetQuestion()
 	for {
 		pause := w.look(ctx)
+		w.lookAgainAt = w.now().Add(pause)
 		select {
 		case <-ctx.Done():
 			return
@@ -90,21 +102,27 @@ func (w *HangingWatch) Run(ctx context.Context) {
 // look asks once, ends the service if it is time to, and returns when to look
 // again.
 func (w *HangingWatch) look(ctx context.Context) time.Duration {
-	begun := time.Now()
+	begun := w.now()
+	if !w.lookAgainAt.IsZero() && begun.Sub(w.lookAgainAt) > w.Limit/3 {
+		w.startAgain()
+	}
 	mounted, err := w.Mounted()
 	if err != nil {
 		w.say(fmt.Sprintf("read the list of mounts: %v", err))
 		return w.Limit / 3
 	}
-	busy := w.busy()
-	alive, mounted := w.alive(ctx, mounted)
+	busy, works := w.measure()
+	alive, mounted := w.alive(ctx, mounted, works)
 	if alive {
-		w.silentSince, w.said = time.Time{}, ""
+		w.silentSince = time.Time{}
+		if !w.unasked {
+			w.said = ""
+		}
 		if !mounted {
 			w.answeredSince = time.Time{}
 		} else if w.answeredSince.IsZero() {
 			w.answeredSince = begun
-		} else if time.Since(w.answeredSince) >= w.Limit {
+		} else if w.now().Sub(w.answeredSince) >= w.Limit {
 			_ = os.Remove(w.RecordPath)
 		}
 		return w.Limit / 3
@@ -117,17 +135,17 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 		w.silentSince, w.busyAt = begun, begun
 	}
 	if busy {
-		w.busyAt = time.Now()
+		w.busyAt = w.now()
 	}
 	again := w.Limit / 9
-	silent := time.Since(w.silentSince)
-	if time.Since(w.busyAt) < w.Limit && silent < busyPatience*w.Limit {
+	silent := w.now().Sub(w.silentSince)
+	if w.now().Sub(w.busyAt) < w.Limit && silent < busyPatience*w.Limit {
 		return again
 	}
 	record := w.record()
 	// What did not help is used less and less often: 3, 6, 12, 24 and 48 minutes
 	// apart. A time in the future only says that the clock was changed.
-	if since := time.Since(record.Last); record.Times != 0 && since >= 0 && since < w.Limit<<min(record.Times-1, 4) {
+	if since := w.now().Sub(record.Last); record.Times != 0 && since >= 0 && since < w.Limit<<min(record.Times-1, 4) {
 		return again
 	}
 	who := ""
@@ -140,14 +158,21 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 			return again
 		}
 	}
-	w.remember(hangingRecord{Times: record.Times + 1, Last: time.Now().UTC()})
+	w.remember(hangingRecord{Times: record.Times + 1, Last: w.now().UTC()})
 	// The last look, because the one question may have been lost in another way,
 	// and a disk that hangs may have kept this process waiting as well.
 	w.forgetQuestion()
-	if alive, _ := w.alive(ctx, mounted); alive || ctx.Err() != nil {
+	_, works = w.measure()
+	if alive, _ := w.alive(ctx, mounted, works); alive || ctx.Err() != nil {
 		return 0
 	}
-	said := fmt.Sprintf("the service gave no sign of life for %s and is ended", time.Since(w.silentSince).Round(time.Second))
+	// This look takes a third of the limit at most. If it took much longer, the
+	// computer slept, and nobody can have answered meanwhile.
+	if w.now().Sub(begun) > w.Limit*2/3 {
+		w.startAgain()
+		return again
+	}
+	said := fmt.Sprintf("the service gave no sign of life for %s and is ended", w.now().Sub(w.silentSince).Round(time.Second))
 	if who != "" {
 		said += fmt.Sprintf(". %s had a file open", who)
 	}
@@ -158,16 +183,26 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	return again
 }
 
+// startAgain forgets for how long the service was silent or answered. Only time
+// in which this process really looked counts. While the computer sleeps, or this
+// process gets no turn, the clock goes on and nobody could answer.
+func (w *HangingWatch) startAgain() {
+	w.silentSince, w.answeredSince = time.Time{}, time.Time{}
+	w.forgetQuestion()
+}
+
 // alive looks for a sign of life, and reports whether the service has a mount.
-// Until then, which takes long with a big store, it only has to do something.
-func (w *HangingWatch) alive(ctx context.Context, mounted bool) (alive, served bool) {
+// Until then, which takes long with a big store, it only has to work.
+func (w *HangingWatch) alive(ctx context.Context, mounted, works bool) (alive, served bool) {
+	w.unasked = false
 	if !mounted {
 		w.forgetQuestion()
-		return w.moves(), false
+		return works, false
 	}
 	if w.answered == nil {
 		answered, giveUp, err := w.Ask()
 		if err != nil {
+			w.unasked = true
 			w.say(fmt.Sprintf("ask the mount: %v", err))
 			return true, true // It is not known, so nothing is done.
 		}
@@ -178,31 +213,27 @@ func (w *HangingWatch) alive(ctx context.Context, mounted bool) (alive, served b
 	select {
 	case served := <-w.answered:
 		w.answered, w.giveUp = nil, nil
-		if !served {
-			return w.moves(), false
-		}
-		w.progress = ""
-		return true, true
+		return served || works, served
 	case <-ctx.Done():
 	case <-time.After(w.Limit / 9):
 	}
-	w.progress = ""
 	return false, true
 }
 
-// moves reports whether the service did anything since the last look.
-func (w *HangingWatch) moves() bool {
-	before := w.progress
-	w.progress = w.Progress()
-	return w.progress == "" || w.progress != before
-}
-
-// busy reports whether the service used the processor since the last look.
-func (w *HangingWatch) busy() bool {
-	before, lookedAt := w.processor, w.lookedAt
-	w.processor, w.lookedAt = w.Processor(), time.Now()
-	used := w.processor - before
-	return !lookedAt.IsZero() && used > 0 && float64(used) >= busyShare*float64(w.lookedAt.Sub(lookedAt))
+// measure reports what the service did since the last time: busy if it used the
+// processor, and works if it did that or moved bytes, or if that is not known.
+func (w *HangingWatch) measure() (busy, works bool) {
+	processor, transferred, measuredAt := w.processor, w.transferred, w.measuredAt
+	var known bool
+	w.processor, w.measuredAt = w.Processor(), w.now()
+	w.transferred, known = w.Transferred()
+	if measuredAt.IsZero() {
+		return false, true
+	}
+	passed := w.measuredAt.Sub(measuredAt)
+	used := w.processor - processor
+	busy = used > 0 && float64(used) >= busyShare*float64(passed)
+	return busy, busy || !known || w.transferred > transferred && float64(w.transferred-transferred) >= workingBytes*passed.Seconds()
 }
 
 func (w *HangingWatch) forgetQuestion() {

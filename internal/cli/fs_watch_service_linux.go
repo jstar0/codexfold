@@ -90,15 +90,15 @@ func addFSWatchServiceCommand(parent *cobra.Command) {
 			}()
 			log := newTimestampedWriter(command.ErrOrStderr())
 			watch := &service.HangingWatch{
-				Limit:      limit,
-				Mounted:    func() (bool, error) { return service.MountPresent(mount) },
-				Ask:        func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
-				Progress:   func() string { return service.ProcessProgress(pid) },
-				Processor:  func() time.Duration { return service.ProcessorTime(pid) },
-				OpenFile:   func() (string, error) { return service.OpenFileInMount(mount) },
-				End:        func() error { return service.EndHanging(filepath.Join(store, "fs", "service.lock"), pid) },
-				RecordPath: filepath.Join(store, "fs", "service-hangs.json"),
-				Event:      func(text string) { _, _ = fmt.Fprintf(log, "watch: %s\n", text) },
+				Limit:       limit,
+				Mounted:     func() (bool, error) { return service.MountPresent(mount) },
+				Ask:         func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
+				Transferred: func() (uint64, bool) { return service.ProcessTransferred(pid) },
+				Processor:   func() time.Duration { return service.ProcessorTime(pid) },
+				OpenFile:    func() (string, error) { return service.OpenFileInMount(mount) },
+				End:         func() error { return service.EndHanging(filepath.Join(store, "fs", "service.lock"), pid) },
+				RecordPath:  filepath.Join(store, "fs", "service-hangs.json"),
+				Event:       func(text string) { _, _ = fmt.Fprintf(log, "watch: %s\n", text) },
 			}
 			debug.FreeOSMemory() // It needs hardly any from now on, for as long as the service runs.
 			watch.Run(ctx)

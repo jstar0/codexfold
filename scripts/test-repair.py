@@ -157,6 +157,42 @@ def taken_away_and_suspended():
         pass
 
 
+def ended_by_itself(name):
+    """Waits for the end of a service that nobody stopped. It waits for something, and the rest of it goes on."""
+    until("a service with a watch", lambda: service() and watches(service()))
+    begin, pid = monotonic(), service()
+    until(f"{name}: the service still waits", lambda: service() != pid, 4 * LIMIT)
+    print(f"{name}: ended after {monotonic() - begin:.0f} s", flush=True)
+
+
+def waits_in_its_start():
+    """It reads the names of the files from a pipe that nobody writes to."""
+    names = STORE / "fs/namespace.json"
+    aside = names.with_suffix(".aside")
+    run("systemctl", "--user", "stop", UNIT)
+    names.rename(aside)
+    os.mkfifo(names)
+    run("systemctl", "--user", "start", "--no-block", UNIT)
+    try:
+        ended_by_itself("waits_in_its_start")
+    finally:
+        names.unlink()
+        aside.rename(names)
+
+
+def mounting_never_ends():
+    """The system's program for mounting does nothing, and does not end either."""
+    program = Path(shutil.which("fusermount3")).resolve()
+    run("systemctl", "--user", "stop", UNIT)
+    run("sudo", "mv", program, f"{program}.aside")
+    try:
+        run("sudo", "sh", "-c", f"printf '#!/bin/sh\nexec sleep 100000\n' > {program}; chmod 755 {program}")
+        run("systemctl", "--user", "start", "--no-block", UNIT)
+        ended_by_itself("mounting_never_ends")
+    finally:
+        run("sudo", "mv", f"{program}.aside", program)
+
+
 def repaired(name, limit):
     waited = wait_until_same(limit)
     print(f"{name}: {'stays broken' if waited is None else f'back after {waited:.1f} s'}", flush=True)
@@ -360,7 +396,7 @@ def main():
         sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
-    cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, taken_away_and_suspended]
+    cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, taken_away_and_suspended, waits_in_its_start, mounting_never_ends]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
             continue
