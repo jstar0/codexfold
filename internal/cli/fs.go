@@ -1596,10 +1596,13 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				})
 			} else {
 				startEnrollment()
+				mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
 				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
 					startClearing()
 					service.NotifyReady()
+					mounted()
 				}})
+				mounted()
 			}
 			cancel()
 			<-managedHeartbeatDone

@@ -97,15 +97,15 @@ func endStuckService(t *testing.T, open bool, atLeast, atMost time.Duration) {
 	ctx, cancel := context.WithCancel(t.Context())
 	events := make(chan string, 100)
 	watch := &HangingWatch{
-		Limit:      1800 * time.Millisecond,
-		Mounted:    func() (bool, error) { return MountPresent(mount) },
-		Ask:        func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
-		Progress:   func() string { return ProcessProgress(pid) },
-		Processor:  func() time.Duration { return ProcessorTime(pid) },
-		OpenFile:   func() (string, error) { return OpenFileInMount(mount) },
-		End:        func() error { return EndHanging(filepath.Join(folder, "service.lock"), pid) },
-		RecordPath: filepath.Join(folder, "service-hangs.json"),
-		Event:      func(text string) { events <- text },
+		Limit:       1800 * time.Millisecond,
+		Mounted:     func() (bool, error) { return MountPresent(mount) },
+		Ask:         func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
+		Transferred: func() (uint64, bool) { return ProcessTransferred(pid) },
+		Processor:   func() time.Duration { return ProcessorTime(pid) },
+		OpenFile:    func() (string, error) { return OpenFileInMount(mount) },
+		End:         func() error { return EndHanging(filepath.Join(folder, "service.lock"), pid) },
+		RecordPath:  filepath.Join(folder, "service-hangs.json"),
+		Event:       func(text string) { events <- text },
 	}
 	done := make(chan struct{})
 	begun := time.Now()
