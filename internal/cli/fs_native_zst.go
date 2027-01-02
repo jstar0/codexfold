@@ -247,6 +247,18 @@ func (z *nativeZstFolder) pass(ctx context.Context) error {
 			return nil
 		}
 		identity := nativeZstIdentityOf(file.Info)
+		if nativezst.HasOtherName(file.Info) {
+			// Up to v0.6.0-beta.5 such files were emptied, and somebody may have
+			// made the link since. Under its other name the file reads as zeros.
+			if z.skips(file.Path, identity) || spaceIsShort(z.store) {
+				continue
+			}
+			if err := z.filesystem.RestoreNativeZst(file.Path); err != nil {
+				z.skip(file.Path, identity)
+				_, _ = fmt.Fprintf(z.diagnostics, "give Codex .zst %s its bytes back, as it has another name: %v\n", file.Path, err)
+			}
+			continue
+		}
 		if nativezst.DataReleased(file.Info) || z.skips(file.Path, identity) {
 			continue
 		}
@@ -284,7 +296,7 @@ func (z *nativeZstFolder) pass(ctx context.Context) error {
 		if z.skips(file.Path, nativeZstIdentityOf(file.Info)) {
 			continue
 		}
-		if file.Info.Size() < nativeZstMinimumBytes || nativezst.ChangedAfter(file.Info, settledBefore) {
+		if file.Info.Size() < nativeZstMinimumBytes || nativezst.ChangedAfter(file.Info, settledBefore) || nativezst.HasOtherName(file.Info) {
 			continue
 		}
 		candidates = append(candidates, file)
