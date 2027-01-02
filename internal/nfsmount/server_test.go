@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -332,6 +333,8 @@ type mounted struct {
 	native  string
 	options Options
 	stop    func()
+	// around replaces what is served, if it is not nil.
+	around func(Files) Files
 }
 
 func start(t testing.TB) *mounted {
@@ -362,7 +365,11 @@ func (m *mounted) run(t testing.TB) {
 	filesystem.SetNativeRoot(m.native)
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- Serve(ctx, filesystem, m.options) }()
+	var files Files = filesystem
+	if m.around != nil {
+		files = m.around(files)
+	}
+	go func() { ended <- Serve(ctx, files, m.options) }()
 	m.stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-ended; err != nil {
@@ -547,6 +554,66 @@ func TestTheSecondOfTwoProgramsDoesNotHearThatItWorked(t *testing.T) {
 	m.run(t)
 	if folder, move := again(); folder != 13 || move != 13 {
 		t.Errorf("another program was faster: %d, %d", folder, move)
+	}
+	m.stop()
+}
+
+// busy refuses to delete for a while, or to open for writing.
+type busy struct {
+	Files
+	until time.Time
+}
+
+func (b busy) Unlink(name string) syscall.Errno {
+	if time.Now().Before(b.until) {
+		return syscall.EBUSY
+	}
+	return b.Files.Unlink(name)
+}
+
+func (b busy) Open(name string, flags int) (uint64, syscall.Errno) {
+	if flags&os.O_CREATE == 0 && flags&(os.O_WRONLY|os.O_RDWR) != 0 && time.Now().Before(b.until) {
+		return 0, syscall.EAGAIN
+	}
+	return b.Files.Open(name, flags)
+}
+
+// A file that something else has is waited for. If that takes too long, the program
+// hears it. The answer "later" of the protocol would make it wait without an end.
+func TestABusyFileIsWaitedForButNotForever(t *testing.T) {
+	m := start(t)
+	sessions := m.sessions()
+	for _, name := range []string{"one", "two"} {
+		m.create(sessions, name, createNew, 0)
+	}
+	before := busyPatience
+	defer func() { busyPatience = before }()
+	again := func(busyFor, patience time.Duration) (file, sessions []byte) {
+		m.stop()
+		busyPatience = patience
+		m.around = func(files Files) Files { return busy{files, time.Now().Add(busyFor)} }
+		m.run(t)
+		sessions = m.sessions()
+		file, _, _ = m.lookup(sessions, "two")
+		return file, sessions
+	}
+	file, sessions := again(300*time.Millisecond, time.Minute)
+	if _, status := m.write(file, 0, []byte("content"), 2); status != 0 {
+		t.Errorf("write to a file that is busy for a moment: %d", status)
+	}
+	file, sessions = again(300*time.Millisecond, time.Minute)
+	if status := m.remove(12, sessions, "one"); status != 0 {
+		t.Errorf("delete a file that is busy for a moment: %d", status)
+	}
+	file, sessions = again(time.Hour, 200*time.Millisecond)
+	if _, status := m.write(file, 0, []byte("other"), 2); status != 16 {
+		t.Errorf("write to a file that stays busy: %d", status)
+	}
+	if status := m.remove(12, sessions, "two"); status != 16 {
+		t.Errorf("delete a file that stays busy: %d", status)
+	}
+	if data, _ := m.read(file, 0, 100); string(data) != "content" {
+		t.Errorf("the file has %q", data)
 	}
 	m.stop()
 }

@@ -59,8 +59,6 @@ const (
 	errNotSame      = 10002
 	errNotSupported = 10004
 	errTooSmall     = 10005
-	errLater        = 10008
-	errBadType      = 10007
 )
 
 const (
@@ -229,7 +227,10 @@ func (s *server) putChange(reply *encoder, f file, before mountfs.Attr, known bo
 	s.putAfter(reply, f)
 }
 
-func (s *server) status(reply *encoder, errno syscall.Errno) { reply.uint32(result(errno)) }
+func (s *server) status(reply *encoder, errno syscall.Errno) {
+	reply.busy = errno == syscall.EBUSY || errno == syscall.EAGAIN
+	reply.uint32(result(errno))
+}
 
 func result(errno syscall.Errno) uint32 {
 	switch errno {
@@ -266,8 +267,9 @@ func result(errno syscall.Errno) uint32 {
 	case syscall.ENOSYS, syscall.ENOTSUP:
 		return errNotSupported
 	case syscall.EBUSY, syscall.EAGAIN:
-		// Something else has the file for a moment. macOS asks again by itself.
-		return errLater
+		// The protocol has an answer for this, to come back later. macOS then asks
+		// every 15 to 30 seconds, for as long as it takes, and the program waits.
+		return 16
 	default:
 		return 5 // EIO
 	}

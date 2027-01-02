@@ -54,7 +54,11 @@ func (d *decoder) opaque(limit uint32) []byte {
 	return value
 }
 
-type encoder struct{ data []byte }
+type encoder struct {
+	data []byte
+	// busy is true if something else has the file, which usually takes a moment.
+	busy bool
+}
 
 func (e *encoder) uint32(value uint32) { e.data = binary.BigEndian.AppendUint32(e.data, value) }
 func (e *encoder) uint64(value uint64) { e.data = binary.BigEndian.AppendUint64(e.data, value) }
