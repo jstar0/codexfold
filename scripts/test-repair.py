@@ -156,6 +156,13 @@ def watches(pid):
         return []
 
 
+def time_a_stop():
+    begin = monotonic()
+    run(PROGRAM, "fs", "service", "stop", "--apply")
+    print(f"BENCH stopped after {monotonic() - begin:.1f} s", flush=True)
+    run(PROGRAM, "fs", "service", "start", "--apply")
+
+
 def restart(between=lambda: None):
     """Without waiting until it has started."""
     if WINDOWS:
@@ -654,6 +661,8 @@ def main():
         sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
+    time_a_stop()
+    repaired("after a stop", 60)
     cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, waits_in_its_start]
     cases += [supervisor_killed] if WINDOWS else [taken_away_and_suspended, mounting_never_ends, mounting_is_forbidden]
     cases += [something_in_the_way]
