@@ -117,7 +117,7 @@ An unmounted `fold-fs` stays empty and read-only until a mount that identifies i
 
 **When macOS does not start the extension**, the supervisor first uses every remedy it has. After nine failed attempts and at least a minute it mounts without the extension, through the NFS client of macOS. The daemon answers that client on `spare.sock` in its own folder (`internal/nfsmount`), and nothing goes over the network. This is the last resort and never a choice: every write waits for the disk, a rename that must not overwrite is refused, and a daemon that does not answer makes programs wait instead of giving them an error. It is reported for as long as it lasts. The extension is tried again after 1, 2, 4, 8, 16 and then every 30 minutes, read-only and in another folder. Once it works and no program uses the mount, the supervisor goes back to it.
 
-A failure that heals within ten seconds is recorded and not shown. After that there is one window with the reason, the effect and what to do.
+While CodexFold repairs something, it only says that it is recovering. When nothing has worked for five minutes, it says once that the sessions are unavailable, that nothing is lost, and what to do.
 
 ## Space
 
