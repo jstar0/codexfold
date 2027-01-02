@@ -24,12 +24,15 @@ def flags():
     for name in ("", "sessions"):
         try: print(f"   flags of /{name}:", hex(os.stat(f"{mount}/{name}").st_flags), flush=True)
         except OSError as error: print(f"   /{name}:", error, flush=True)
-for name, options in (("1-hidden-plain", []), ("2-hidden-nobrowse", ["-o", "nobrowse"])):
+
+sh("defaults", "write", "com.apple.finder", "ShowExternalHardDrivesOnDesktop", "-bool", "true")
+for name, options in (("1-plain", []), ("2-nobrowse", ["-o", "nobrowse"])):
     print("==", name)
     if os.path.ismount(mount): sh("umount", mount); time.sleep(1)
-    sh("mount", "-F", *options, "-t", "codexfoldnative", resource, mount); tell("now"); flags(); shot(name)
-    print("   files:", sorted(os.listdir(mount)))
-    # Is it in the sidebar or in an open panel?
-    script = 'use framework "Foundation"\nset u to current application\'s NSURL\'s fileURLWithPath:"%s"\nset {ok, v} to u\'s getResourceValue:(reference) forKey:(current application\'s NSURLVolumeIsBrowsableKey) |error|:(missing value)\nreturn v as text' % mount
-    sh("osascript", "-e", script)
-    sh("osascript", "-e", 'tell application "Finder" to get name of every disk')
+    sh("mount", "-F", *options, "-t", "codexfoldnative", resource, mount); tell("now"); flags()
+    sh("osascript", "-e", 'tell application "Finder" to close every window')
+    sh("open", "-a", "Finder", "/Applications"); time.sleep(4)
+    sh("osascript", "-e", 'tell application "Finder" to set sidebar width of front Finder window to 260')
+    sh("osascript", "-e", 'tell application "Finder" to set bounds of front Finder window to {60, 60, 900, 740}'); time.sleep(3)
+    shot(name + "-window")
+    sh("open", "computer:///"); time.sleep(3); shot(name + "-computer")
