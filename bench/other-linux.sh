@@ -15,7 +15,7 @@ guest "$3" > "$vm/packages.log" 2>&1 || { tail -30 "$vm/packages.log"; exit 1; }
 guest 'sudo npm install --global @openai/codex@0.177.3 2>&1 | tail -2; echo "RESULT after the packages: $(fusermount3 --version), $(codex --version)"; new/codexfold setup status --json'
 
 say "the install test, with the real Codex"
-guest 'cd repo && PATH=$HOME/go/bin:$PATH GOTOOLCHAIN=local ./scripts/test-install.sh ~/old/codexfold codex ~/new/codexfold'
+guest 'mkdir -p ~/work && export TMPDIR=~/work && cd repo && PATH=$HOME/go/bin:$PATH GOTOOLCHAIN=local ./scripts/test-install.sh ~/old/codexfold codex ~/new/codexfold'
 echo "RESULT the install test passed"
 
 say "the ordinary ~/.codex"
@@ -59,7 +59,7 @@ guest 'set -e; c=~/.local/bin/codexfold; $c fs restore-all --apply | tail -12; $
 restart; guest 'python3 repo/bench/machine.py same "restarted after the removal"; systemctl --user list-units --all | grep -i codexfold || echo "RESULT nothing of CodexFold runs"; mount | grep -i fold || true'
 
 say "kills while four programs write, ten minutes"
-guest 'cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; tail -60 "$vm/pressure.log"; }
+guest 'export TMPDIR=~/work && cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; tail -60 "$vm/pressure.log"; }
 tail -12 "$vm/pressure.log"
 
 if guest 'command -v getenforce >/dev/null'; then
