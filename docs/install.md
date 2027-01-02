@@ -18,7 +18,7 @@ Tested on Ubuntu 22.04, 24.04 and 26.04. It needs a systemd user session and FUS
 
 2. Quit Codex and click **Enable CodexFold**. The window says what is still missing, and when you can open Codex again.
 
-That is all. Both programs are now in `~/.local/bin`, and you can delete the download. The tray icon shows how much space you have saved and has the switch for automatic folding. GNOME on Debian and Fedora has no tray; open CodexFold from the app list there. If no window opens, run `sudo apt install libwebkit2gtk-4.1-0`.
+That is all. Both programs are now in `~/.local/bin`, and you can delete the download. The tray icon shows how much space you have saved and has the switch for automatic folding. GNOME on Debian and Fedora has no tray; open CodexFold from the app list there. If no window opens, WebKitGTK is missing. Run `sudo apt install libwebkit2gtk-4.1-0`, on Fedora `sudo dnf install webkit2gtk4.1`, or on Arch `sudo pacman -S webkit2gtk-4.1`.
 
 The window can also turn off Codex's own compression, which works against folding. [Settings](settings.md#codexs-own-compression) says why.
 

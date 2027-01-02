@@ -86,13 +86,15 @@
 
 **托盘和窗口**：CI 每次都在 Ubuntu 22.04 和 26.04 上打开真正的窗口，并安装、移除一遍。另外在 Ubuntu 26.04 的 GNOME 上手动用过，包括深色、浅色、大字号、中文和英文。
 
-**没测过**：长期日常使用、KDE 等其他桌面、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
+**2027 年 1 月 2 日，KDE**，v0.6.0-beta.5 之后的版本：Fedora 45，KDE Plasma 6.8（Wayland），虚拟机里放了 300 个生成的文件，由[一个会按键、移动鼠标和截图的程序](https://github.com/jstar0/codexfold/actions/runs/53302355121)操作。窗口能打开，也能启用 CodexFold。托盘图标会出现，点一下打开窗口，右键打开菜单。面板是深色或浅色时都看得清，并且[会跟着变](https://github.com/jstar0/codexfold/actions/runs/53300323213)。重启后自己出现。移除后什么都不留下。装了 KDE 的 Fedora 没有 WebKitGTK，这时会有通知说明要装什么。启用 CodexFold 之前，窗口标题栏上是 Wayland 的通用图标。
+
+**没测过**：长期日常使用、GNOME 和 KDE 以外的桌面、X11 上的 KDE、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
 
 ## macOS
 
 **签名下载版（构建号 127）**。2027 年 1 月 1 日，[四台全新的 GitHub 测试机](https://github.com/jstar0/codexfold/actions/runs/53157124327)在 macOS 26.7.3 和 27.0.1 上验证了这份 ZIP。每台都核对了校验值、签名和公证票据，安装 App 与后台服务，挂载后读取并续写一个生成的文件，再退出菜单栏、还原目录，逐字节比对文件。每个系统一台用默认设置，另一台缩短闲置时间，确认文件已经折叠再续写。四台都通过。测试机均为 Apple 芯片，系统完整性保护处于关闭状态。
 
-[此前一次 macOS 26 安装](https://github.com/jstar0/codexfold/actions/runs/53156791650/job/164608094880)中，两个后台进程都在运行，但等到超时仍未挂载，原因尚未确定。安装失败时请保留原目录，先[检查服务](troubleshooting.zh-CN.md)，暂勿启用会话目录。停服务前请先[退出菜单栏](turn-off.zh-CN.md#停用)，否则系统可能重新启动菜单栏程序。
+[此前一次 macOS 26 安装](https://github.com/jstar0/codexfold/actions/runs/53156791650/job/164608094880)中，等到超时仍未挂载。2027 年 1 月 2 日，[另外两台新机器](https://github.com/jstar0/codexfold/actions/runs/53281252575)上也出现了。原因是 macOS 认为扩展没有被允许：v0.6.0-beta.5 自己把扩展写进了系统的名单，而运行中的系统不会重新读它。之后的版本会请你打开扩展，并等你打开。用 v0.6.0-beta.5 时，请先打开一次 App、允许扩展，再安装。安装失败时请保留原目录，先[检查服务](troubleshooting.zh-CN.md)，暂勿启用会话目录。停服务前请先[退出菜单栏](turn-off.zh-CN.md#停用)，否则系统可能重新启动菜单栏程序。
 
 **测过**：作者的 Mac 天天在用，目前管理着 2,765 段会话，桌面 App 和命令行都在上面跑，期间经历过系统重启、程序崩溃和多次更新。读写速度见[速度和开销](performance.zh-CN.md)。这台 Mac 用的是 macOS 27。
 

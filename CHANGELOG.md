@@ -45,6 +45,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the first installation by command often failed after two minutes and
+  took the App away again. It put the extension on the list of allowed ones by
+  itself, and macOS did not look there. Now it opens the right page of System
+  Settings and goes on as soon as you have turned CodexFold on.
 - On macOS, the App said that something needs attention ten seconds after it was first
   opened, although CodexFold had not been set up yet.
 - On macOS, the menu bar and System Settings now call the App CodexFold, not CodexFold
@@ -84,6 +88,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On Linux and Windows, a service that could not mount its file system ended and was
   started again every few seconds, and read the whole store each time. It now stays
   and tries again, with breaks of up to ten seconds, until the cause is gone.
+- On KDE with light windows and a dark panel, as on Fedora, the tray icon was dark on
+  dark and hardly visible. It now goes by the colors of the panel.
+- When WebKitGTK is missing, the message names the package of Fedora and Arch too.
 - When WinFsp was missing and then installed, a service that was already running
   did not find it. `setup status` also took WinFsp for installed after it had been
   removed, as long as the setting was there that CodexFold had changed.

@@ -37,6 +37,7 @@ macOS keeps some state of its own that is easy to break:
 
 - **Never run `pluginkit -r` on an installed module.** The extension can then stay unavailable until the next login. Replace the App's `Contents` in place and register it again, which `fs service install` does.
 - **Stop the service before replacing the App by hand.** Otherwise `fskitd` keeps the old mount point, and every mount fails with `exit status 69` and `NSCocoaErrorDomain 516` in the log. `sudo killall -9 fskitd` clears it.
+- **Never write into the list of allowed extensions** (`enabledModules.plist` of `group.com.apple.fskit.settings`). `fskit_agent` keeps it in memory, does not read it again and writes its own over it. Only the switch in System Settings works, or ending `fskitd` and `fskit_agent` as an administrator, which our tests do on throw-away machines. macOS tells only an App with the signature of a developer team whether its extension is allowed.
 - **Look at the module's path after a restart**, with `pluginkit -mAvvv -p com.apple.fskit.fsmodule`. Every copy of the App that macOS has ever seen is a candidate, also one in a backup folder.
 - **A slow answer is not an outage.** On a busy Mac, the check for the mount runs out of time while everything works. The supervisor then asks the daemon, and reports a problem only when the daemon does not answer either.
 
