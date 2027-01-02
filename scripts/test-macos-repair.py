@@ -134,7 +134,10 @@ def backend_hangs():
 
 def extension_hangs():
     for pid in modules():
-        os.kill(pid, signal.SIGSTOP)
+        try:
+            os.kill(pid, signal.SIGSTOP)
+        except ProcessLookupError:
+            pass  # CodexFold ended it meanwhile.
 
 
 def extension_killed():
@@ -266,7 +269,7 @@ def silent_extension():
         works.set()
         thread.join()
         for pid in modules():
-            os.kill(pid, signal.SIGCONT)
+            os.kill(pid, signal.SIGKILL)
     print(f"  with the extension after {wait_for_mount('codexfold', 400):.1f} s", flush=True)
 
 
