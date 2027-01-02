@@ -50,7 +50,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 561 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
-**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold had to repair a service that hangs by itself. CI does the first five again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
+**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold by itself had to repair a service that hangs. CI does the first five again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
 
 | | Before | Now |
 |---|---|---|
