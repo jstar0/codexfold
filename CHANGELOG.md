@@ -67,6 +67,11 @@ pre-1.0, so a minor version may contain compatibility changes.
 - When WinFsp was missing and then installed, a service that was already running
   did not find it. `setup status` also took WinFsp for installed after it had been
   removed, as long as the setting was there that CodexFold had changed.
+- When a program had replaced a file on a full disk, the service could not start any
+  more after it had ended, and after a crash on a full disk it started without opening
+  a single folded file, until there was room. Nothing was lost. It now starts and opens
+  them without any room. Windows itself can still refuse the mount on a full disk after
+  several crashes. CodexFold then says so, and mounts by itself when there is room.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
