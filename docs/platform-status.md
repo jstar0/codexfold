@@ -50,19 +50,20 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 561 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
-**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold by itself had to repair a service that hangs. CI does the first five again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
+**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold by itself had to repair a service that hangs. CI does all but the last two again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
 
 | | Before | Now |
 |---|---|---|
 | The service is killed, or the mount is taken away | Back after 2.4 to 2.6 seconds | The same |
 | The service hangs: at work, while it starts, or while it folds | Gone for good | Back after 25 to 33 seconds |
 | The mount is taken away and the service hangs, both at once | Ubuntu 22.04: gone for good. The others: back after 2.5 seconds | Back after 3 to 29 seconds |
+| The service waits for ever while it starts, and the rest of it goes on | | Back after about 33 seconds, and [after 5 minutes with the times of everyday use](https://github.com/jstar0/codexfold/actions/runs/53268331752) |
 | The service hangs three times in a row, twice as soon as it starts | | Ended each time, with a longer break after each |
 | The service hangs while a program writes to an open file | | Ended later, after 68 to 70 seconds. Every confirmed write is there. The write that waited got an error, and nothing of it is there |
 | Every processor is busy for ten minutes | | The service goes on. The slowest answer took 0.2 seconds |
-| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 93 seconds |
+| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 93 seconds. It also [starts on such a disk](https://github.com/jstar0/codexfold/actions/runs/53268331752), in 46 to 52 seconds |
 
-"Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
+"Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
