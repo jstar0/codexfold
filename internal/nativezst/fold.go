@@ -50,6 +50,9 @@ func Prepare(ctx context.Context, source *Source, path string) (Prepared, error)
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return Prepared{}, fmt.Errorf("%s is not a non-empty regular file", path)
 	}
+	if HasOtherName(info) {
+		return Prepared{}, ErrOtherName
+	}
 	if _, folded, err := ReadMarker(path); err != nil || folded {
 		return Prepared{}, errors.Join(err, errors.New("native .zst is already folded"))
 	}
@@ -267,6 +270,9 @@ func Convert(store string, prepared Prepared) error {
 	if !sameVersion(prepared.Info, current) {
 		return ErrChanged
 	}
+	if HasOtherName(current) {
+		return ErrOtherName
+	}
 	// The journal outlives a marker lost to a crash: the sweep finds the
 	// inode again and restores the marker instead of releasing the content.
 	record := journalRecord{
@@ -323,6 +329,9 @@ func FinishRelease(path string, info os.FileInfo) error {
 	}
 	if !sameVersion(info, current) {
 		return ErrChanged
+	}
+	if HasOtherName(current) {
+		return ErrOtherName
 	}
 	if _, folded, err := ReadMarker(path); err != nil || !folded {
 		return errors.Join(err, ErrChanged)

@@ -40,6 +40,9 @@ const (
 var (
 	ErrUnsupported = errors.New("folded Codex .zst files are unsupported on this platform")
 	ErrChanged     = errors.New("native .zst changed before it could be folded")
+	// ErrOtherName means the file has a second name, a hard link. It would be
+	// emptied under both, and the mount serves only the one that it shows.
+	ErrOtherName = errors.New("native .zst has another name")
 	// ErrMarkerKept means a conversion failed after the file was bound to its
 	// manifest; the manifest must not be discarded.
 	ErrMarkerKept = errors.New("native .zst kept its marker")
