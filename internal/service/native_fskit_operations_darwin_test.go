@@ -156,15 +156,15 @@ func TestNativeFSKitMountTableDoesNotTreatParentOrPrefixAsMount(t *testing.T) {
 }
 
 func TestNativeFSKitMountArgumentsForceFSKitModule(t *testing.T) {
-	want := []string{"-F", "-t", "codexfoldnative", "/tmp/resource", "/tmp/mount"}
-	if got := nativeFSKitMountArguments(NativeFSKitMountType, "/tmp/resource", "/tmp/mount"); !reflect.DeepEqual(got, want) {
+	want := []string{"-F", "-o", "nobrowse", "-t", "codexfoldnative", "/tmp/resource", "/tmp/mount"}
+	if got := nativeFSKitMountArguments("nobrowse", NativeFSKitMountType, "/tmp/resource", "/tmp/mount"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("mount arguments = %v, want %v", got, want)
 	}
 }
 
 func TestNativeFSKitMountArgumentsSelectAcceptanceModule(t *testing.T) {
-	want := []string{"-F", "-t", "codexfolda108", "/tmp/resource", "/tmp/mount"}
-	if got := nativeFSKitMountArguments("codexfolda108", "/tmp/resource", "/tmp/mount"); !reflect.DeepEqual(got, want) {
+	want := []string{"-F", "-o", "rdonly,nobrowse", "-t", "codexfolda108", "/tmp/resource", "/tmp/mount"}
+	if got := nativeFSKitMountArguments("rdonly,nobrowse", "codexfolda108", "/tmp/resource", "/tmp/mount"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("mount arguments = %v, want %v", got, want)
 	}
 }

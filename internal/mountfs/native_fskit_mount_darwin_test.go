@@ -31,6 +31,18 @@ const (
 	nativeFSKitVirtualReferenceFileEnv = "CODEXFOLD_NATIVE_FSKIT_VIRTUAL_REFERENCE_FILE"
 )
 
+// A root that is hidden is no disk on the desktop, which somebody could eject.
+// What is in it stays visible.
+func TestNativeFSKitMountedRootIsHidden(t *testing.T) {
+	mount := nativeFSKitMountPoint(t)
+	for name, want := range map[string]uint32{mount: unix.UF_HIDDEN, filepath.Join(mount, "sessions"): 0} {
+		var stat unix.Stat_t
+		if err := unix.Stat(name, &stat); err != nil || stat.Flags&unix.UF_HIDDEN != want {
+			t.Errorf("%s: flags %#x, %v", name, stat.Flags, err)
+		}
+	}
+}
+
 func TestNativeFSKitMountedMetadataAndXattrs(t *testing.T) {
 	root := nativeFSKitMountedTestRoot(t)
 	target := filepath.Join(root, "metadata.bin")
