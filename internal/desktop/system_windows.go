@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -139,6 +140,8 @@ func Remove() ([]string, error) {
 
 // writeShortcut asks the shell for a .lnk file.
 func writeShortcut(path, program, icon string) error {
+	runtime.LockOSThread() // COM is ready on this thread only
+	defer runtime.UnlockOSThread()
 	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && !errors.Is(err, syscall.Errno(1)) {
 		return err
 	}
