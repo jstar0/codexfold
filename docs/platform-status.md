@@ -166,6 +166,7 @@ Not tested: a question or message that macOS itself may show about a network vol
 | Updating to a program that does not work | The old one is put back, files unchanged |
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
+| Deleting folded files on a completely full disk, with four programs that go on writing, for three minutes, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53290076579), the first deletion seemed to work and the file stayed. [Now](https://github.com/jstar0/codexfold/actions/runs/53291966070), 980 deletions were refused for want of space, and the 165 files that programs were told are deleted were gone |
 | Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
 | Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
 | Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |
