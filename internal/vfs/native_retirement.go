@@ -96,6 +96,11 @@ func (s *Session) RetireNativeSnapshot(snapshot NativeFile, visible NativeFile) 
 	if err != nil {
 		return NativeRetirementProof{}, err
 	}
+	// From here on the folded file is the only one. It has to be readable when the
+	// disk is full.
+	if err := s.prepareReading(s.state.Generation); err != nil {
+		return NativeRetirementProof{}, fmt.Errorf("prepare reading the folded file: %w", err)
+	}
 	proof := NativeRetirementProof{
 		Version: nativeRetirementVersion, SessionID: s.state.SessionID,
 		StateGeneration: s.state.Generation, RetiredAt: time.Now().UTC().Format(time.RFC3339Nano),

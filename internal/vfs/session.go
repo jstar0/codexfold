@@ -196,7 +196,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 		return session, nil, nil
 	}
 	if reservedLease == nil && session.nothingToRecover() {
-		session.prepareReading(session.state.Generation)
+		_ = session.prepareReading(session.state.Generation) // or the first reader does
 		return session, nil, nil
 	}
 	if err := session.recover(ctx, reservedLease != nil, options.ReadOnFullDisk && !reserveWriter); err != nil {
@@ -211,7 +211,7 @@ func openSession(ctx context.Context, options SessionOptions, reserveWriter bool
 	if recovered, err := LoadSessionState(statePath); err == nil {
 		session.state = recovered
 	}
-	session.prepareReading(session.state.Generation)
+	_ = session.prepareReading(session.state.Generation)
 	return session, writer, nil
 }
 
@@ -274,20 +274,38 @@ func (s *Session) VisibleInfo() (VisibleInfo, error) {
 	return VisibleInfo{Size: size, ModTime: info.ModTime(), Generation: state.Generation}, nil
 }
 
+// readLeaseDirectory returns the directory in which readers of this file say so.
+// Whoever wants to remove something of the file looks into all of them. So the one
+// of an earlier generation does as well, and it is there when the disk is full.
 func (s *Session) readLeaseDirectory(generation uint64) (string, error) {
 	root := filepath.Join(s.directory, "leases")
 	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", fmt.Errorf("create reader lease root: %w", err)
 	}
-	return filepath.Join(root, fmt.Sprintf("generation-%020d", generation)), nil
+	own := filepath.Join(root, readLeaseDirectoryName(generation))
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Errorf("read reader lease root: %w", err)
+	}
+	for _, entry := range entries {
+		if directory := filepath.Join(root, entry.Name()); entry.IsDir() && storage.ReadLeasePrepared(directory) {
+			return directory, nil
+		}
+	}
+	return own, nil
+}
+
+func readLeaseDirectoryName(generation uint64) string {
+	return fmt.Sprintf("generation-%020d", generation)
 }
 
 // prepareReading does ahead of time what reading needs room on the disk for.
-// Failing is fine: the first reader tries again.
-func (s *Session) prepareReading(generation uint64) {
-	if directory, err := s.readLeaseDirectory(generation); err == nil {
-		_ = storage.PrepareReadLease(directory)
+func (s *Session) prepareReading(generation uint64) error {
+	directory, err := s.readLeaseDirectory(generation)
+	if err != nil {
+		return err
 	}
+	return storage.PrepareReadLease(directory)
 }
 
 func (s *Session) OpenReader() (*ReadHandle, error) {
@@ -632,7 +650,7 @@ func (s *Session) ensureBacking(ctx context.Context) (string, error) {
 	}
 	s.state = next
 	s.unfinishedCOW = &JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "complete", Candidate: next, FinalPath: backingPath, Native: verified}
-	s.prepareReading(next.Generation)
+	_ = s.prepareReading(next.Generation)
 	if err := appendJournal(s.directory, JournalRecord{OperationID: operationID, SessionID: next.SessionID, Kind: "copy-on-write", Phase: "state-published", Candidate: next, FinalPath: backingPath, Native: verified}); err != nil {
 		return "", err
 	}
