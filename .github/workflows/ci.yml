@@ -219,7 +219,7 @@ jobs:
       - run: |
           mkdir "$RUNNER_TEMP/archive"
           tar -xzf "$RUNNER_TEMP"/archives/codexfold_*_linux_${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/archive"
-          python3 -u scripts/test-linux-repair.py "$RUNNER_TEMP/archive/codexfold"
+          python3 -u scripts/test-repair.py "$RUNNER_TEMP/archive/codexfold"
 
   windows-compile:
     # A required check, so it keeps the name it had when it only compiled.

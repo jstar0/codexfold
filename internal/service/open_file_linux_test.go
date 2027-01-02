@@ -7,7 +7,7 @@ import (
 )
 
 // Processes as /proc shows them. What a real mount shows is tested by
-// scripts/test-linux-repair.py.
+// scripts/test-repair.py.
 func TestOpenFileInMountReadsWhatTheKernelSays(t *testing.T) {
 	const (
 		disk  = "29 1 8:1 / / rw - ext4 /dev/sda1 rw\n"
