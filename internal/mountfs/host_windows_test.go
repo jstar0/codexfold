@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jstar0/codexfold/internal/vfs"
 	"github.com/winfsp/cgofuse/fuse"
 	"golang.org/x/sys/windows"
 )
@@ -132,5 +133,27 @@ func TestOpenWaitsForTheWriterThatIsBeingClosed(t *testing.T) {
 	}
 	if len(core.closingWriters) != 0 {
 		t.Fatalf("writers still closing: %v", core.closingWriters)
+	}
+}
+
+// The program takes the file for deleted, so what passes is waited for.
+func TestADeletionThatWasPromisedIsTriedAgain(t *testing.T) {
+	core, _, _, route, _ := namespaceFixture(t)
+	attempts := 0
+	core.SetSessionDeletionPublisher(func(vfs.SessionState, string) error {
+		if attempts++; attempts < 4 {
+			return windows.ERROR_DISK_FULL
+		}
+		return nil
+	})
+	host := &windowsHost{core: core}
+	if result := host.Access(route, fuse.DELETE_OK); result != 0 || attempts != 0 {
+		t.Fatalf("asked: %d after %d attempts", result, attempts)
+	}
+	if result := host.Unlink(route); result != 0 || attempts != 4 {
+		t.Fatalf("deleted: %d after %d attempts", result, attempts)
+	}
+	if result := host.Access(route, fuse.DELETE_OK); result != -fuse.ENOENT {
+		t.Fatalf("asked again: %d", result)
 	}
 }

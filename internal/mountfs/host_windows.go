@@ -106,6 +106,7 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 	host := fuse.NewFileSystemHost(filesystem)
 	host.SetCapCaseInsensitive(true)
 	host.SetCapReaddirPlus(true)
+	host.SetCapDeleteAccess(true)
 
 	done := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(done) })
@@ -438,9 +439,33 @@ func (h *windowsHost) Rmdir(name string) int {
 	return h.answer("rmdir", h.core.Rmdir(h.realName(name)))
 }
 
-func (h *windowsHost) Unlink(name string) int {
-	return h.answer("unlink", h.core.Unlink(h.realName(name)))
+// Access is asked before a file is deleted. This is the only moment in which the
+// program can still be told that it does not work.
+func (h *windowsHost) Access(name string, mask uint32) int {
+	if mask&fuse.DELETE_OK == 0 {
+		return -fuse.ENOSYS
+	}
+	if h.isIdentity(name) {
+		return -fuse.EACCES
+	}
+	return h.answer("can unlink", h.core.CanUnlink(h.realName(name)))
 }
+
+// Unlink is called when the program believes that the file is gone. So what
+// passes, such as a note that another part of CodexFold holds, is waited for.
+func (h *windowsHost) Unlink(name string) int {
+	real := h.realName(name)
+	errno := h.core.Unlink(real)
+	for deadline := time.Now().Add(toldDeletedPatience); errno != 0 && errno != syscall.ENOENT && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		errno = h.core.Unlink(real)
+	}
+	return h.answer("unlink", errno)
+}
+
+// toldDeletedPatience is how long a deletion is tried again that a program
+// takes for done. Clearing away one deleted session takes about half a second.
+var toldDeletedPatience = 10 * time.Second
 
 func (h *windowsHost) Rename(oldName string, newName string) int {
 	from, to := h.realName(oldName), h.realName(newName)

@@ -415,7 +415,39 @@ func (s *sessionDeletionStoreRoot) rename(source string, target string, director
 	return syncDeletionRenameParents(source, target)
 }
 
+// takeRoom writes a file of this size to the disk, or nothing.
+func (s *sessionDeletionStoreRoot) takeRoom(path string, size int) error {
+	relative, err := s.relative(path)
+	if err != nil {
+		return err
+	}
+	_ = s.root.Remove(relative)
+	file, err := s.root.OpenFile(relative, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// Not zeros, which a compressed folder would keep without any space.
+	data := make([]byte, size)
+	_, err = rand.Read(data)
+	if err == nil {
+		_, err = file.Write(data)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		_ = s.root.Remove(relative)
+	}
+	return err
+}
+
 func (s *sessionDeletionStoreRoot) commitRegularFile(path string, temporaryPrefix string, data []byte, replace bool) error {
+	return s.commitRegularFileInto("", path, temporaryPrefix, data, replace)
+}
+
+// commitRegularFileInto writes over the file room if there is one, and then
+// needs no more space on the disk.
+func (s *sessionDeletionStoreRoot) commitRegularFileInto(room string, path string, temporaryPrefix string, data []byte, replace bool) error {
 	if err := s.validatePlainAncestors(path); err != nil {
 		return err
 	}
@@ -429,7 +461,17 @@ func (s *sessionDeletionStoreRoot) commitRegularFile(path string, temporaryPrefi
 		return err
 	}
 	temporaryRelative := filepath.Join(directory, temporaryPrefix+hex.EncodeToString(random)+".tmp")
-	temporary, err := s.root.OpenFile(temporaryRelative, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	flags := os.O_CREATE | os.O_EXCL | os.O_WRONLY
+	if room != "" {
+		taken, err := s.relative(room)
+		if err != nil {
+			return err
+		}
+		if info, err := s.root.Lstat(taken); err == nil && info.Mode().IsRegular() && s.root.Rename(taken, temporaryRelative) == nil {
+			flags = os.O_WRONLY
+		}
+	}
+	temporary, err := s.root.OpenFile(temporaryRelative, flags, 0o600)
 	if err != nil {
 		return err
 	}
@@ -440,6 +482,10 @@ func (s *sessionDeletionStoreRoot) commitRegularFile(path string, temporaryPrefi
 		}
 	}()
 	if _, err := temporary.Write(data); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	if err := temporary.Truncate(int64(len(data))); err != nil {
 		_ = temporary.Close()
 		return err
 	}
