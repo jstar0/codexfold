@@ -60,7 +60,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | The service hangs three times in a row, twice as soon as it starts | | Ended each time, with a longer break after each |
 | The service hangs while a program writes to an open file | | Ended later, after 68 to 70 seconds. Every confirmed write is there. The write that waited got an error, and nothing of it is there |
 | Every processor is busy for ten minutes | | The service goes on. The slowest answer took 0.2 seconds |
-| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 91 seconds |
+| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 93 seconds |
 
 "Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
 
