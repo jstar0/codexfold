@@ -190,6 +190,37 @@ jobs:
           go test ./internal/cli -run 'TestRealLinux' -count=1 -timeout 5m
           go test -race ./internal/mountfs -run 'TestMount' -count=1 -timeout 5m
 
+  # Lets the installed service hang in several ways, and it has to repair itself.
+  linux-repair:
+    name: linux-repair (${{ matrix.os }})
+    needs: linux-archive
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: x86_64 }
+          - { os: ubuntu-26.04, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: linux-archives
+          path: ${{ runner.temp }}/archives
+      - name: Install FUSE3 and start a systemd user session
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - run: |
+          mkdir "$RUNNER_TEMP/archive"
+          tar -xzf "$RUNNER_TEMP"/archives/codexfold_*_linux_${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/archive"
+          python3 -u scripts/test-repair.py "$RUNNER_TEMP/archive/codexfold"
+
   windows-compile:
     # A required check, so it keeps the name it had when it only compiled.
     name: windows-compile
