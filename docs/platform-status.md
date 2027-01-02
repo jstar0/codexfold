@@ -125,6 +125,8 @@ Not tested: a question or message that macOS itself may show about a network vol
 
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.
 
+**Listed in the sidebar on macOS 26**: the Finder shows CodexFold among the locations, with a button to eject it, because macOS 26 ignores the option against that. When it is ejected, CodexFold mounts it again within seconds. There is no disk on the desktop, and on macOS 27 none in the sidebar either.
+
 **Known limit on macOS 26**: do not change files in `fold-native` by hand. macOS 26 cannot be told about it, so programs may go on seeing the old content, at the latest until the Mac is restarted. Everything that goes through CodexFold is not affected. macOS 27 notices such changes, if the App has the signature of a paid Apple developer account.
 
 **Not tested**: everyday use on macOS 26, a clean install with System Integrity Protection enabled, an upgrade to this signed ZIP, the complete set of failure tests with the latest version, turning off and removing the whole App, and Macs with Intel chips.
@@ -166,6 +168,7 @@ Not tested: a question or message that macOS itself may show about a network vol
 | Updating to a program that does not work | The old one is put back, files unchanged |
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
+| Deleting folded files on a completely full disk, with four programs that go on writing, for three minutes, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53290076579), the first deletion seemed to work and the file stayed. [Now](https://github.com/jstar0/codexfold/actions/runs/53291966070), 980 deletions were refused for want of space, and the 165 files that programs were told are deleted were gone |
 | Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
 | Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
 | Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |

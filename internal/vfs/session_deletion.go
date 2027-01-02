@@ -762,6 +762,46 @@ func replaceSessionDeletion(root string, tombstone SessionDeletion) error {
 	return commitSessionDeletion(root, tombstone, true)
 }
 
+const (
+	// deletionRoom is more than a note about a deletion takes.
+	deletionRoom = 16 << 10
+	// With this much free, no other program fills the disk between the question
+	// whether a file can be deleted and its deletion.
+	plentyForDeletion = 64 << 20
+)
+
+func deletionRoomPath(root string, sessionID string) string {
+	return filepath.Join(filepath.Dir(SessionDeletionPath(root, sessionID)), ".deletion-room-"+sessionID+".tmp")
+}
+
+// KeepRoomForDeletion makes sure that PublishSessionDeletion will not fail for
+// want of space. On a disk that is nearly full, it takes the space right away.
+func KeepRoomForDeletion(root string, sessionID string) error {
+	if free, err := storage.AvailableBytes(root); err == nil && free >= plentyForDeletion {
+		return nil
+	}
+	return takeRoomForDeletion(root, sessionID)
+}
+
+func takeRoomForDeletion(root string, sessionID string) error {
+	if !filepath.IsAbs(root) || !safeSessionID(sessionID) {
+		return errors.New("absolute store root and safe session ID are required")
+	}
+	room := deletionRoomPath(root, sessionID)
+	if err := ensurePlainDeletionDirectoryChain(root, filepath.Dir(room)); err != nil {
+		return err
+	}
+	storeRoot, err := openSessionDeletionStoreRoot(root)
+	if err != nil {
+		return err
+	}
+	defer storeRoot.Close()
+	if info, err := storeRoot.lstat(room); err == nil && info.Mode().IsRegular() && info.Size() == deletionRoom {
+		return nil
+	}
+	return storeRoot.takeRoom(room, deletionRoom)
+}
+
 func commitSessionDeletion(root string, tombstone SessionDeletion, replace bool) error {
 	directory := filepath.Dir(SessionDeletionPath(root, tombstone.SessionID))
 	if err := ensurePlainDeletionDirectoryChain(root, directory); err != nil {
@@ -781,7 +821,7 @@ func commitSessionDeletion(root string, tombstone SessionDeletion, replace bool)
 		return err
 	}
 	defer storeRoot.Close()
-	if err := storeRoot.commitRegularFile(target, ".deletion-", data, replace); err != nil {
+	if err := storeRoot.commitRegularFileInto(deletionRoomPath(root, tombstone.SessionID), target, ".deletion-", data, replace); err != nil {
 		return fmt.Errorf("publish session deletion tombstone: %w", err)
 	}
 	return nil

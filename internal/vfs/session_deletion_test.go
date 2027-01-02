@@ -1550,6 +1550,40 @@ func TestADeletionWaitsForANoteThatIsBeingWritten(t *testing.T) {
 	}
 }
 
+// The note about a deletion is written over the room that was taken for it, so
+// it needs nothing more from a full disk.
+func TestSessionDeletionUsesTheRoomTakenForIt(t *testing.T) {
+	root, session := deletableSessionFixture(t)
+	id := session.State().SessionID
+	for range 2 { // A program may ask, change its mind and ask again.
+		if err := takeRoomForDeletion(root, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	room, err := os.Stat(deletionRoomPath(root, id))
+	// On Windows, SameFile looks at the file only when it is asked first.
+	if err != nil || room.Size() != deletionRoom || !os.SameFile(room, room) {
+		t.Fatalf("%v, %v", room, err)
+	}
+	if deletions, err := DiscoverSessionDeletions(root); err != nil || len(deletions) != 0 {
+		t.Fatalf("%v, %v", deletions, err)
+	}
+	tombstone, err := PublishSessionDeletion(root, session.State(), "/sessions/2026/07/25/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := os.Stat(SessionDeletionPath(root, id))
+	if err != nil || !os.SameFile(room, note) {
+		t.Fatalf("the note is another file: %v", err)
+	}
+	if loaded, err := LoadSessionDeletion(root, id); err != nil || loaded != tombstone {
+		t.Fatalf("%+v, %v", loaded, err)
+	}
+	if left, err := os.ReadDir(filepath.Dir(deletionRoomPath(root, id))); err != nil || len(left) != 1 {
+		t.Fatalf("%v, %v", left, err)
+	}
+}
+
 func sessionDeletionFixture(t *testing.T) (string, *Session, SessionDeletion) {
 	t.Helper()
 	root, session := deletableSessionFixture(t)
