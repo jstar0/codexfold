@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/replacefile"
+	"github.com/jstar0/codexfold/internal/storage"
 )
 
 const initialSessionStagingPrefix = ".codexfold-initial-"
@@ -86,6 +87,15 @@ func publishInitialSession(ctx context.Context, options SessionOptions, view *Vi
 	}
 	if err := delta.Close(); err != nil {
 		return SessionState{}, nil, fmt.Errorf("close staged session delta: %w", err)
+	}
+
+	// The file comes with what reading it needs room for.
+	leases := filepath.Join(staging, "leases")
+	if err := os.Mkdir(leases, 0o700); err != nil {
+		return SessionState{}, nil, fmt.Errorf("create reader lease root: %w", err)
+	}
+	if err := storage.PrepareReadLease(filepath.Join(leases, readLeaseDirectoryName(state.Generation))); err != nil {
+		return SessionState{}, nil, err
 	}
 
 	var reservedLease *os.File
@@ -228,6 +238,8 @@ func removableInitialSessionStaging(directory string) (bool, error) {
 		switch entry.Name() {
 		case "state.json", stateCatalogFilename:
 			return entry.Mode().IsRegular(), nil
+		case "leases":
+			return entry.IsDir() && validateDeletionPurgeEmptyDirectoryTree(filepath.Join(directory, entry.Name())) == nil, nil
 		case stateGenerationsDirectoryName:
 			if !entry.IsDir() {
 				return false, nil
