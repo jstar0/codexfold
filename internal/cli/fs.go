@@ -1597,9 +1597,12 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 			} else {
 				startEnrollment()
 				mountOnce := func(ctx context.Context, ready func()) error {
+					mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
+					defer mounted()
 					return mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
 						startClearing()
 						service.NotifyReady()
+						mounted()
 						ready()
 					}})
 				}

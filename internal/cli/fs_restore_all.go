@@ -536,7 +536,9 @@ func (o *otherService) mayBeAsked(lockPath string) (bool, error) {
 		// not asked, but watched until its time is up.
 		return !patient && !silent && stopped < mountPatience/6, nil
 	}
-	if err := service.EndHanging(lockPath, o.pid); err != nil {
+	if err := service.EndHanging(lockPath, o.pid); errors.Is(err, service.ErrNotTheService) {
+		return false, nil // It has just ended.
+	} else if err != nil {
 		return false, err
 	}
 	o.ended, o.silentSince = now, time.Time{}

@@ -88,6 +88,7 @@ if WINDOWS:
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CreateNamedPipeW.restype = wintypes.HANDLE
     kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     ntdll.NtSuspendProcess.argtypes = ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
 
@@ -105,6 +106,12 @@ def with_process(pid, access, do):
 def process_runs(pid):
     code = wintypes.DWORD()
     return bool(with_process(pid, 0x1000, lambda handle: kernel.GetExitCodeProcess(handle, code) and code.value == 259))
+
+
+def silent_pipe(name):
+    """Whoever reads from it waits. It has room for one, and lasts as long as this program."""
+    if kernel.CreateNamedPipeW(name, 2, 0, 1, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def stop_process(pid):
@@ -290,6 +297,47 @@ def taken_away_and_suspended():
         stop_process(pid)
     except ProcessLookupError:
         pass
+
+
+def ended_by_itself(name):
+    """Waits for the end of a service that nobody stopped. It waits for something, and the rest of it goes on."""
+    until("a service with a watch", lambda: service() and watched(service()))
+    begin, pid = monotonic(), service()
+    until(f"{name}: the service still waits", lambda: service() != pid, 4 * LIMIT)
+    print(f"{name}: ended after {monotonic() - begin:.0f} s", flush=True)
+
+
+def waits_in_its_start():
+    """It reads the names of the files from a pipe that nobody writes to."""
+    names = STORE / "fs/namespace.json"
+    aside = names.with_suffix(".aside")
+
+    def put():
+        names.rename(aside)
+        if WINDOWS:
+            silent_pipe(r"\\.\pipe\codexfold-repair-test")
+            names.symlink_to(r"\\.\pipe\codexfold-repair-test")
+        else:
+            os.mkfifo(names)
+    restart(put)
+    try:
+        ended_by_itself("waits_in_its_start")
+    finally:
+        names.unlink()
+        aside.rename(names)
+
+
+def mounting_never_ends():
+    """The system's program for mounting does nothing, and does not end either."""
+    program = Path(shutil.which("fusermount3")).resolve()
+    run("systemctl", "--user", "stop", UNIT)
+    run("sudo", "mv", program, f"{program}.aside")
+    try:
+        run("sudo", "sh", "-c", f"printf '#!/bin/sh\nexec sleep 100000\n' > {program}; chmod 755 {program}")
+        run("systemctl", "--user", "start", "--no-block", UNIT)
+        ended_by_itself("mounting_never_ends")
+    finally:
+        run("sudo", "mv", f"{program}.aside", program)
 
 
 def repaired(name, limit):
@@ -492,6 +540,27 @@ def slow_disk():
         raise AssertionError("it does not work afterwards")
 
 
+def slow_start():
+    """Each access takes 0.1 s, and nothing is in memory any more."""
+    run("systemctl", "--user", "stop", UNIT)
+    run("sync")
+    run("sudo", "sysctl", "vm.drop_caches=3")
+    disk_is("slow")
+    try:
+        begin = monotonic()
+        run("systemctl", "--user", "start", "--no-block", UNIT)
+        until("a service", service)
+        pid = service()
+        until("the mount", lambda: mounted() or service() != pid, 1200)
+        if service() != pid:
+            raise AssertionError("the service was ended")
+        print(f"slow_start: not ended, a mount after {monotonic() - begin:.0f} s", flush=True)
+    finally:
+        disk_is("fast")
+    if not repaired("slow_start, afterwards", 120):
+        raise AssertionError("it does not work afterwards")
+
+
 def mount_slow_disk():
     WORK.mkdir()
     image = Path.home() / "codexfold-slow.img"
@@ -526,7 +595,7 @@ def turn_off_without_a_mount():
 
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
-    if CHOSEN == ["slow_disk"]:
+    if CHOSEN in (["slow_disk"], ["slow_start"]):
         mount_slow_disk()
     (HOME / DAY).mkdir(parents=True)
     (EXPECTED / DAY).mkdir(parents=True)
@@ -556,8 +625,8 @@ def main():
         sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
-    cases = [killed, at_work, while_it_starts, while_it_folds]
-    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended, mounting_is_forbidden]
+    cases = [killed, at_work, while_it_starts, while_it_folds, waits_in_its_start]
+    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended, mounting_never_ends, mounting_is_forbidden]
     cases += [something_in_the_way]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
@@ -567,8 +636,8 @@ def main():
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, large_writes, full_processor, busy_disk, slow_disk) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, busy_disk, slow_disk)):
+    for case in (again_and_again, open_file, large_writes, full_processor, busy_disk, slow_disk, slow_start) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, busy_disk, slow_disk, slow_start)):
             continue
         try:
             case()

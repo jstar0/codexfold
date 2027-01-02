@@ -21,6 +21,9 @@ import (
 // too, and cannot even be ended. Waiting for a pipe can be cancelled, so whoever
 // wants to know how the service is asks there first.
 
+// ErrNoMountYet means that there is a service, and its mount is not usable.
+var ErrNoMountYet = errors.New("the service has no mount yet")
+
 // Answers reports whether the service of the mount at mountPoint still answers.
 // When it does not, nothing in the mount may be touched.
 func Answers(mountPoint string, timeout time.Duration) error {
@@ -52,7 +55,9 @@ func Answers(mountPoint string, timeout time.Duration) error {
 			value, err := io.ReadAll(io.LimitReader(file, 256))
 			_ = file.Close()
 			if err == nil || errors.Is(err, windows.ERROR_BROKEN_PIPE) {
-				err = Validate(value)
+				if err = Validate(value); len(value) == 0 {
+					err = ErrNoMountYet
+				}
 			}
 			answers <- err
 			return
