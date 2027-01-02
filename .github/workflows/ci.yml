@@ -31,7 +31,7 @@ jobs:
       - run: |
           mkdir old new
           curl -fsSL https://github.com/jstar0/codexfold/releases/download/v0.6.0-beta.5/codexfold_0.6.0-beta.5_linux_x86_64.tar.gz | tar -xz -C old
-          for name in codexfold codexfold-app; do go build -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=today" -o new/$name ./cmd/$name; done
+          for name in codexfold codexfold-app; do CGO_ENABLED=1 go build -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=today" -o new/$name ./cmd/$name; done
           ls -l old new
       - run: bash bench/other-linux.sh "${{ matrix.image }}" ${{ matrix.sum }} "${{ matrix.packages }}"
   kde:

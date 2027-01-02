@@ -59,7 +59,7 @@ guest 'set -e; c=~/.local/bin/codexfold; $c fs restore-all --apply | tail -12; $
 restart; guest 'python3 repo/bench/machine.py same "restarted after the removal"; systemctl --user list-units --all | grep -i codexfold || echo "RESULT nothing of CodexFold runs"; mount | grep -i fold || true'
 
 say "kills while four programs write, ten minutes"
-guest 'export TMPDIR=~/work PATH=$HOME/go/bin:$PATH GOTOOLCHAIN=local && cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; tail -60 "$vm/pressure.log"; }
+guest 'export TMPDIR=~/work PATH=$HOME/go/bin:$PATH GOTOOLCHAIN=local && cd repo && RUNNER_ENVIRONMENT=github-hosted GITHUB_ACTIONS=true PYTHONUTF8=1 python3 -u scripts/release-tests/pressure.py ~/new/codexfold' > "$vm/pressure.log" 2>&1 && echo "RESULT the release test passed" || { echo "RESULT the release test FAILED"; grep "minute\|Error" "$vm/pressure.log"; cut -c1-300 "$vm/pressure.log" | tail -60; }
 tail -12 "$vm/pressure.log"
 
 if guest 'command -v getenforce >/dev/null'; then
