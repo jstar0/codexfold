@@ -136,10 +136,11 @@ def watched(pid):
 
 
 def watches(pid):
-    """The processes that the service started, on Linux."""
+    """The process that watches over the service, on Linux. It starts others as well."""
     try:
-        return [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
-                for child in (task / "children").read_text().split()]
+        children = [int(child) for task in Path(f"/proc/{pid}/task").iterdir()
+                    for child in (task / "children").read_text().split()]
+        return [child for child in children if b"watch-service" in Path(f"/proc/{child}/cmdline").read_bytes()]
     except OSError:
         return []
 
@@ -257,7 +258,8 @@ def mend():
 
 
 def again_and_again():
-    """Each time that did not help makes the next break longer."""
+    """Each time that did not help makes the next break longer. The later ones hang
+    as soon as they start, while the mount of the last one is still there."""
     times = []
     for _ in range(3):
         until("a service", lambda: service() and watched(service()) and mounted())
@@ -323,9 +325,10 @@ def open_file(size=100000):
         raise AssertionError("it did not wait for the program")
     if f"(process {writer.pid}) had a file open" not in log_text():
         raise AssertionError("the log does not say who had a file open")
-    until("the mount", mounted)
+    until("the file", lambda: finish(["stat", HOME / name], LIMIT)[0] == 0)
     found = (HOME / name).read_bytes()
-    # The kernel passes on at most 128 KiB at once, so only a longer write can be there in part.
+    # The kernel passes on at most 128 KiB at once. What the program was told about is in content already,
+    # so only a longer write can be there in part without the program knowing.
     # WinFsp passes on a write of any length at once.
     partly = not WINDOWS and size > 2**17 and len(content) < len(found) and (content + waiting).startswith(found)
     if found not in (content, content + waiting) and not partly:

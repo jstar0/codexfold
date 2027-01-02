@@ -19,7 +19,7 @@ func windowsWatch(definition WindowsDefinition, pid int, log func(string, ...any
 	return &HangingWatch{
 		Limit:      limit,
 		Mounted:    func() (bool, error) { return mountid.Listens(mount) },
-		Ask:        func() (<-chan struct{}, func(), error) { return askWindowsMount(definition.Program, mount) },
+		Ask:        func() (<-chan bool, func(), error) { return askWindowsMount(definition.Program, mount) },
 		Progress:   func() string { return ProcessProgress(pid) },
 		Processor:  func() time.Duration { return ProcessorTime(pid) },
 		OpenFile:   func() (string, error) { return OpenFileInMount(mount) },
@@ -31,13 +31,14 @@ func windowsWatch(definition WindowsDefinition, pid int, log func(string, ...any
 
 // askWindowsMount asks the service itself first, and then the mount. A program
 // that waits for the mount of a service that hangs cannot be ended, so another
-// program asks there and not this one.
-func askWindowsMount(program, mount string) (answered <-chan struct{}, giveUp func(), err error) {
-	done, gone := make(chan struct{}), make(chan struct{})
+// program asks there and not this one. Nothing is left of the mount of a service
+// that is gone, so the answer is always from this one.
+func askWindowsMount(program, mount string) (answered <-chan bool, giveUp func(), err error) {
+	done, gone := make(chan bool, 1), make(chan struct{})
 	go func() {
 		// An error is an answer too: the service is just starting or ending.
 		if mountid.Answers(mount, 24*time.Hour) != nil {
-			close(done)
+			done <- true
 			return
 		}
 		select {
@@ -49,7 +50,7 @@ func askWindowsMount(program, mount string) (answered <-chan struct{}, giveUp fu
 		command := exec.Command(program, "fs", "look", filepath.Join(mount, name))
 		command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 		if command.Start() != nil {
-			close(done) // It is not known, so nothing is done.
+			done <- true // It is not known, so nothing is done.
 			return
 		}
 		ended := make(chan struct{})
@@ -59,7 +60,7 @@ func askWindowsMount(program, mount string) (answered <-chan struct{}, giveUp fu
 		}()
 		select {
 		case <-ended:
-			close(done)
+			done <- true
 		case <-gone:
 			_ = command.Process.Kill()
 		}
