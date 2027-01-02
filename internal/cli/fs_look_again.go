@@ -33,6 +33,20 @@ func lookAgainInMount(mount string, routes []string) error {
 	return nil
 }
 
+// newFSLookCommand is for the supervisor on Windows. A program that waits for a
+// mount that hangs cannot be ended there, so this one waits in its place.
+func newFSLookCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "look <path>", Hidden: true,
+		Short: "Look up one name and say nothing",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			_, _ = os.Lstat(args[0])
+			return nil
+		},
+	}
+}
+
 func newFSLookAgainCommand() *cobra.Command {
 	return &cobra.Command{
 		Use: "look-again", Hidden: true,

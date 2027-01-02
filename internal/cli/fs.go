@@ -144,6 +144,7 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSReconcileRolloutCommand())
 	command.AddCommand(newFSNamespaceCommand())
 	command.AddCommand(newFSLookAgainCommand())
+	command.AddCommand(newFSLookCommand())
 	command.AddCommand(newFSServiceCommand())
 	addFSWatchServiceCommand(command)
 	return command
@@ -1647,7 +1648,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 	command.Flags().DurationVar(&enrollmentStableFor, "enrollment-stable-for", time.Hour, "Required unchanged interval before periodic enrollment")
 	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 0, "Maximum sessions enrolled per periodic cycle; 0 is automatic")
 	command.Flags().BoolVar(&enrollmentCanary, "enrollment-canary", false, "Enable additional isolated-home constraints for periodic validation")
-	command.Flags().DurationVar(&silenceLimit, "silence-limit", 0, "How long the service may hang before it is ended, on Linux")
+	command.Flags().DurationVar(&silenceLimit, "silence-limit", 0, "How long the service may hang before it is ended, on Linux and Windows")
 	_ = command.Flags().MarkHidden("silence-limit")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output for dry-run")
 	return command

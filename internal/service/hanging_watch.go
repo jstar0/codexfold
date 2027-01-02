@@ -106,6 +106,15 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	if !w.lookAgainAt.IsZero() && begun.Sub(w.lookAgainAt) > w.Limit/3 {
 		w.startAgain()
 	}
+	// This look takes a third of the limit at most. If it took much longer, the
+	// computer slept, and nobody can have answered meanwhile. That counts no matter
+	// how the look ends.
+	slept := func() bool { return w.now().Sub(begun) > w.Limit*2/3 }
+	defer func() {
+		if slept() {
+			w.startAgain()
+		}
+	}()
 	mounted, err := w.Mounted()
 	if err != nil {
 		w.say(fmt.Sprintf("read the list of mounts: %v", err))
@@ -166,10 +175,7 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	if alive, _ := w.alive(ctx, mounted, works); alive || ctx.Err() != nil {
 		return 0
 	}
-	// This look takes a third of the limit at most. If it took much longer, the
-	// computer slept, and nobody can have answered meanwhile.
-	if w.now().Sub(begun) > w.Limit*2/3 {
-		w.startAgain()
+	if slept() {
 		return again
 	}
 	said := fmt.Sprintf("the service gave no sign of life for %s and is ended", w.now().Sub(w.silentSince).Round(time.Second))
