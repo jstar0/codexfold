@@ -89,6 +89,12 @@ func PrepareReadLease(directory string) error {
 	return file.Close()
 }
 
+// ReadLeasePrepared reports whether reading beside directory needs no more room.
+func ReadLeasePrepared(directory string) bool {
+	info, err := os.Lstat(filepath.Join(directory, readLeaseName))
+	return err == nil && info.Mode().IsRegular()
+}
+
 func makeLeaseDirectory(directory string) error {
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		if !errors.Is(err, os.ErrExist) {

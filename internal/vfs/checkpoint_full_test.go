@@ -168,3 +168,94 @@ func TestReadOnFullDiskRejectsOtherFailures(t *testing.T) {
 		t.Fatal("unexplained bytes allowed a read-only recovery")
 	}
 }
+
+// Once the original is given up, the folded file is the only one. Nothing that
+// reading it needs may have to be created from then on, as the disk may be full.
+func TestReadAfterTheOriginalIsGoneNeedsNoRoom(t *testing.T) {
+	root := t.TempDir()
+	manifest, reader, source := sessionFixture(t, root)
+	hiddenSnapshot := filepath.Join(root, "fs", "snapshots", "session", "native.jsonl")
+	if err := os.MkdirAll(filepath.Dir(hiddenSnapshot), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(manifest.Session.RolloutPath, hiddenSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	native := NativeFile{Path: hiddenSnapshot, Bytes: manifest.Source.Bytes, SHA256: manifest.Source.SHA256}
+	options := sessionOptions(root, manifest, reader)
+	options.NativeSnapshot = native
+	serving, err := OpenSession(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serving.Close()
+	maintenance, err := OpenSession(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer maintenance.Close()
+	visible, err := maintenance.MaterializeCurrent(t.Context(), filepath.Join(root, "proof.jsonl"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := maintenance.OpenWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := maintenance.RetireNativeSnapshot(native, visible); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// From here on no reader can put a file in place.
+	leases := filepath.Join(serving.directory, "leases")
+	directories := []string{leases}
+	entries, err := os.ReadDir(leases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		directories = append(directories, filepath.Join(leases, entry.Name()))
+	}
+	for _, directory := range directories {
+		if err := os.Chmod(directory, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(directory, 0o700)
+	}
+	read := func(session *Session, who string) {
+		t.Helper()
+		handle, err := session.OpenReader()
+		if err != nil {
+			t.Fatalf("%s: %v", who, err)
+		}
+		defer handle.Close()
+		if !bytes.Equal(readHandle(t, handle), source) {
+			t.Fatalf("%s: wrong bytes", who)
+		}
+		if active, err := sessionDeletionReadersActive(leases); err != nil || !active {
+			t.Fatalf("%s: a reader that nobody sees: %t, %v", who, active, err)
+		}
+	}
+	// A program that wants to write makes the service notice the new generation.
+	writer, err = serving.OpenWriter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if serving.State().Generation != 2 {
+		t.Fatalf("generation %d", serving.State().Generation)
+	}
+	read(serving, "the service")
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	options.NativeSnapshot = NativeFile{}
+	options.ReadOnFullDisk = true
+	later, err := OpenSession(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer later.Close()
+	read(later, "a new service")
+}
