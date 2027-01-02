@@ -144,7 +144,9 @@ func newFSCommand() *cobra.Command {
 	command.AddCommand(newFSReconcileRolloutCommand())
 	command.AddCommand(newFSNamespaceCommand())
 	command.AddCommand(newFSLookAgainCommand())
+	command.AddCommand(newFSLookCommand())
 	command.AddCommand(newFSServiceCommand())
+	addFSWatchServiceCommand(command)
 	return command
 }
 
@@ -601,6 +603,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 	var enrollmentStableFor time.Duration
 	var enrollmentBatchSize int
 	var enrollmentCanary bool
+	var silenceLimit time.Duration
 	var jsonOutput bool
 	command := &cobra.Command{
 		Use:   "serve",
@@ -714,6 +717,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				return err
 			}
 			defer processLock.Close()
+			startServiceWatch(command.Context(), command.ErrOrStderr(), store, mount, silenceLimit)
 			var firstRead sessionStatesRead
 			if canonicalNamespace {
 				firstRead, err = readSessionStates(store)
@@ -1595,10 +1599,13 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				})
 			} else {
 				startEnrollment()
+				mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
 				mountErr = mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
 					startClearing()
 					service.NotifyReady()
+					mounted()
 				}})
+				mounted()
 			}
 			cancel()
 			<-managedHeartbeatDone
@@ -1641,6 +1648,8 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 	command.Flags().DurationVar(&enrollmentStableFor, "enrollment-stable-for", time.Hour, "Required unchanged interval before periodic enrollment")
 	command.Flags().IntVar(&enrollmentBatchSize, "enrollment-batch-size", 0, "Maximum sessions enrolled per periodic cycle; 0 is automatic")
 	command.Flags().BoolVar(&enrollmentCanary, "enrollment-canary", false, "Enable additional isolated-home constraints for periodic validation")
+	command.Flags().DurationVar(&silenceLimit, "silence-limit", 0, "How long the service may hang before it is ended, on Linux and Windows")
+	_ = command.Flags().MarkHidden("silence-limit")
 	command.Flags().BoolVar(&jsonOutput, "json", false, "Emit JSON output for dry-run")
 	return command
 }
