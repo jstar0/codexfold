@@ -75,7 +75,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
-**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, three times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966)), with 300 generated files. Fedora had SELinux on, as it comes. Nothing had to be changed for either of them.
+**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, three times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added.
 
 | | Result |
 |---|---|

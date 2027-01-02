@@ -75,7 +75,7 @@
 
 另外在 Ubuntu 22.04 和 26.04 上[卸载了 `fuse3`](https://github.com/jstar0/codexfold/actions/runs/53290172635)，约一分钟后再装回来，装好后挂载立刻恢复。缺这个软件包时，窗口十秒后就会写明；这一点是用模拟的服务状态测的。
 
-**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了三轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)）。Fedora 的 SELinux 按默认开着。两个系统都不需要改动。
+**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了三轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)）。Fedora 的 SELinux 按默认开着。Fedora 上改了一处：SELinux 会给每个文件加一个标签，CodexFold 以为是别人加的数据，所以删掉和换掉的会话一直没有清理。
 
 | | 结果 |
 |---|---|
