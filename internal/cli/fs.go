@@ -771,6 +771,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				filesystem.SetSessionDeletionPublisher(func(state vfs.SessionState, route string) error {
 					return publishClientDeletion(store, state, route)
 				})
+				filesystem.SetSessionDeletionRoom(func(id string) error { return vfs.KeepRoomForDeletion(store, id) })
 				for _, deletion := range deletions {
 					if err := filesystem.HideDeletedSessionAt(deletion.SessionID, deletion.Route); err != nil {
 						return err
