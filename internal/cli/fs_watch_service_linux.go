@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -99,6 +100,7 @@ func addFSWatchServiceCommand(parent *cobra.Command) {
 				RecordPath: filepath.Join(store, "fs", "service-hangs.json"),
 				Event:      func(text string) { _, _ = fmt.Fprintf(log, "watch: %s\n", text) },
 			}
+			debug.FreeOSMemory() // It needs hardly any from now on, for as long as the service runs.
 			watch.Run(ctx)
 			return nil
 		},

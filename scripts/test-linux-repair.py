@@ -280,9 +280,20 @@ def full_processor():
         raise AssertionError("it does not work afterwards")
 
 
+def disk_is(kind):
+    """Changes what the disk does while it is in use."""
+    table = run("sudo", "dmsetup", "table", "codexfold-slow").split()
+    size, device = table[1], table[3]
+    wanted = f"0 {size} delay {device} 0 100" if kind == "slow" else f"0 {size} linear {device} 0"
+    run("sudo", "dmsetup", "suspend", "--nolockfs", "codexfold-slow")
+    run("sudo", "dmsetup", "load", "codexfold-slow", "--table", wanted)
+    run("sudo", "dmsetup", "resume", "codexfold-slow")
+
+
 def slow_disk():
-    """Each access takes longer, and again and again the disk stands still."""
+    """Each access takes 0.1 s, and again and again the disk stands still."""
     files = write_new_files()
+    disk_is("slow")
     standstill = subprocess.Popen(["bash", "-c", f"while :; do sudo dmsetup suspend --noflush --nolockfs codexfold-slow; "
                                    f"sleep {LIMIT / 2}; sudo dmsetup resume codexfold-slow; sleep {LIMIT / 6}; done"])
     try:
@@ -292,6 +303,7 @@ def slow_disk():
         files.kill()
         sleep(1)
         run("sudo", "dmsetup", "resume", "codexfold-slow")
+        disk_is("fast")
     for path in (HOME / DAY / "..").glob("rollout-new-*"):
         path.unlink()
     if not repaired("slow_disk, afterwards", 120):
@@ -305,12 +317,8 @@ def mount_slow_disk():
     device = run("sudo", "losetup", "--find", "--show", image)
     run("sudo", "mkfs.ext4", "-q", device)
     sectors = run("sudo", "blockdev", "--getsz", device)
-    run("sudo", "modprobe", "dm-delay", check=False)
-    for table in (f"0 {sectors} delay {device} 0 100", f"0 {sectors} linear {device} 0"):
-        status, _ = finish(["sudo", "dmsetup", "create", "codexfold-slow", "--table", table], 30)
-        if status == 0:
-            print("the disk:", table, flush=True)
-            break
+    run("sudo", "modprobe", "dm-delay")
+    run("sudo", "dmsetup", "create", "codexfold-slow", "--table", f"0 {sectors} linear {device} 0")
     run("sudo", "mount", "/dev/mapper/codexfold-slow", WORK)
     run("sudo", "chown", f"{os.getuid()}:{os.getgid()}", WORK)
 
@@ -338,8 +346,9 @@ def main():
     failed = not repaired("at first", 60)
     if REPAIRS:
         child = watches(service())[0]
+        sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
-        print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon"))], flush=True)
+        print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
     cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, taken_away_and_suspended]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
