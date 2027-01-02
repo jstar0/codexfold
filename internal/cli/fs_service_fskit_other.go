@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/spf13/cobra"
 )
@@ -36,3 +37,5 @@ func requireLaunchableServiceBinary(context.Context, string, string) error {
 }
 
 func fsKitExtensionIsMissing(context.Context, string) bool { return false }
+
+func waitForFSKitExtension(context.Context, string, io.Writer) error { return nil }

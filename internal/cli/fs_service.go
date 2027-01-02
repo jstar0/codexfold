@@ -396,6 +396,13 @@ func newFSServiceInstallCommand() *cobra.Command {
 					hadExistingDefinition,
 					appTransaction.Changed(),
 				)
+				// An update is not held up. Its service keeps trying, and the App says
+				// what to do.
+				if !hadExistingDefinition {
+					if err := waitForFSKitExtension(command.Context(), fskitAppPath, command.ErrOrStderr()); err != nil {
+						return err
+					}
+				}
 				if fskitResource == "" {
 					fskitResource = filepath.Join(appTransaction.AppGroupPath(), service.FSKitResourceDirectoryName)
 				}
