@@ -19,7 +19,7 @@ guest 'sudo mkdir -p /etc/sddm.conf.d /etc/plasmalogin.conf.d; printf "[Autologi
   ls /usr/lib/systemd/system | grep -i "sddm\|plasmalogin"; for one in plasmalogin sddm; do sudo systemctl enable --force $one 2>/dev/null && break; done; sudo systemctl set-default graphical.target
   rpm -q plasma-desktop plasma-workspace webkit2gtk4.1 webkit2gtk4.0 fuse3; sudo setenforce 1; getenforce'
 restart; ready; shot desktop 5
-session 'systemctl --user show-environment | grep -i "WAYLAND_DISPLAY\|XDG_CURRENT\|XDG_SESSION_TYPE"; echo "RESULT $(plasmashell --version)"'
+session 'systemctl --user show-environment | grep -i "WAYLAND_DISPLAY\|XDG_CURRENT\|XDG_SESSION_TYPE"; echo "RESULT $(rpm -q plasma-workspace)"'
 git archive HEAD bench | guest 'mkdir -p repo && tar -x -C repo'
 guest 'mkdir -p download'
 scp -q -i "$vm/key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null new/* person@127.0.0.1:download/
@@ -39,9 +39,9 @@ key tab tab tab; shot tab 1; key ret; shot after-enter 5; shot setting-up 25; sh
 tray
 session 'export | grep XDG; for one in ~/.config/plasmarc ~/.config/kdedefaults/plasmarc /etc/xdg/plasmarc /usr/share/kde-settings/kde-profile/default/xdg/plasmarc; do echo "-- $one"; cat $one; done; ls /usr/share/plasma/desktoptheme; grep -A8 "Colors:Window\]" /usr/share/plasma/desktoptheme/*/colors | grep Normal; ls /usr/share/plasma/look-and-feel' || true
 session 'systemd-run --user --collect --quiet -p StandardOutput=file:$HOME/changes.txt busctl --user monitor --match "interface='"'"'org.kde.kconfig.notify'"'"'"' || echo "changes are not watched"
-for style in default breeze-light breeze-dark; do session "plasma-apply-desktoptheme $style" || true; shot "style-$style" 4; done
-for theme in org.kde.breeze.desktop org.kde.breezedark.desktop org.kde.breezetwilight.desktop; do session "plasma-apply-lookandfeel -a $theme" || true; shot "theme-$theme" 8; done
-session 'grep -a "Path=\|STRING" ~/changes.txt | head -40; tail -5 ~/.config/plasmarc ~/.config/kdedefaults/plasmarc' || true
+for style in default breeze-light breeze-dark; do session "systemd-run --user --quiet --wait --pipe plasma-apply-desktoptheme $style" || true; shot "style-$style" 4; done
+for theme in org.kde.breeze.desktop org.kde.breezedark.desktop org.kde.breezetwilight.desktop; do session "systemd-run --user --quiet --wait --pipe plasma-apply-lookandfeel -a $theme" || true; shot "theme-$theme" 8; done
+session 'grep -a "Path=\|STRING" ~/changes.txt | head -40; head -5 ~/.config/plasmarc ~/.config/kdedefaults/plasmarc' || true
 session 'ls ~/.local/bin; ls -l ~/.codex | head; cat ~/.config/autostart/codexfold.desktop; python3 repo/bench/machine.py same "after the window"'
 crashes "after turning it on"
 say "restart"
@@ -53,9 +53,8 @@ session 'item=$(busctl --user list | grep -o "org.kde.StatusNotifierItem-[0-9]*-
 say "remove the app"
 # The symbol is the one left of the loudspeaker. A click with the right button opens its menu.
 pointer() { monitor "mouse_move $(( $1 * 32767 / 1280 )) $(( $2 * 32767 / 800 ))"; sleep 0.5; monitor "mouse_button $3"; sleep 0.2; monitor "mouse_button 0"; }
-pointer 1012 769 4; shot menu 2; key esc
-session 'python3 repo/bench/machine.py folded; python3 repo/bench/machine.py same "folded from the window"' || true
-shot folded 2
+pointer 1012 769 2; shot menu 2; key esc; pointer 1012 769 4; shot menu-other-button 2; key esc
+session 'python3 repo/bench/machine.py same "after the menu"' || true
 session '~/.local/bin/codexfold-app remove'; restart; ready; shot removed 3; tray
 guest 'sudo ausearch -m avc,user_avc,selinux_err -i 2>&1 | grep -i "codexfold\|fuse" | tail -20 || true'
 crashes "at the end"
