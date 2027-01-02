@@ -2,7 +2,7 @@
 """Lets an installed CodexFold hang in several ways and waits for it to repair itself.
 
 Only for GitHub's machines: it installs the service for the user it runs as.
-Arguments: the program, then the cases to run; without any, all but the slow disk and large writes.
+Arguments: the program, then the cases to run; without any, all but the slow or busy disk and large writes.
 --limit=180 takes the time of everyday use instead of a short one, and
 --no-repairs is for a version that cannot repair itself, to compare."""
 import json
@@ -388,6 +388,33 @@ def full_processor():
         raise AssertionError("it does not work afterwards")
 
 
+DISK_WORK = """
+import os, random, sys
+with open(sys.argv[1], "wb") as file:
+    while True:
+        file.seek(random.randrange(256) << 20)
+        file.write(os.urandom(1 << 20))
+        file.flush()
+        os.fsync(file.fileno())
+"""
+
+
+def busy_disk():
+    """Programs write as much as the disk takes, and wait for it each time."""
+    busy = [subprocess.Popen([sys.executable, "-c", DISK_WORK, WORK / f"busy-{n}"]) for n in range(16)]
+    files = write_new_files()
+    try:
+        without_end("busy_disk", OPEN_LIMIT)
+    finally:
+        for process in [files, *busy]:
+            process.kill()
+            process.wait()
+    for path in [*(HOME / DAY / "..").glob("rollout-new-*"), *WORK.glob("busy-*")]:
+        path.unlink()
+    if not repaired("busy_disk, afterwards", 60):
+        raise AssertionError("it does not work afterwards")
+
+
 def disk_is(kind):
     """Changes what the disk does while it is in use."""
     table = run("sudo", "dmsetup", "table", "codexfold-slow").split()
@@ -473,8 +500,8 @@ def main():
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file, large_writes, full_processor, slow_disk) if REPAIRS and not failed else ():
-        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, slow_disk)):
+    for case in (again_and_again, open_file, large_writes, full_processor, busy_disk, slow_disk) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case in (large_writes, busy_disk, slow_disk)):
             continue
         try:
             case()
