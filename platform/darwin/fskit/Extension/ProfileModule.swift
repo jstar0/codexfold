@@ -10,10 +10,27 @@ import OSLog
 struct CodexFoldFSKitModule: UnaryFileSystemExtension {
     init() {
         CodexFoldDescriptorLimit.raise()
+        CodexFoldEnd.atOnce()
     }
 
     var fileSystem: FSUnaryFileSystem & FSUnaryFileSystemOperations {
         CodexFoldFileSystem()
+    }
+}
+
+/// macOS asks the extension to end whenever the App is updated or registered
+/// again. From then on it passes no more requests on, but macOS 27 waits five
+/// seconds before it ends the process, and every session hangs meanwhile. The
+/// service mounts again as soon as the process is gone. Nothing is lost, because
+/// every write waits for the service.
+enum CodexFoldEnd {
+    private static let asked = DispatchSource.makeSignalSource(
+        signal: SIGTERM, queue: DispatchQueue(label: "vip.jstar.codexfold.end", qos: .userInteractive)
+    )
+
+    static func atOnce() {
+        asked.setEventHandler { _exit(0) }
+        asked.resume()
     }
 }
 
