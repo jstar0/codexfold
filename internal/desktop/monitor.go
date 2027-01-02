@@ -27,8 +27,9 @@ const (
 	// CodexFold repairs the service and the mount by itself, and nobody can do
 	// anything meanwhile. It is a failure when that has not helped for this long.
 	blockedAfter = 5 * time.Minute
-	// Only a person can make room on a full disk, so that is said soon.
-	diskFailsAfter = 10 * time.Second
+	// Only a person can make room on a full disk or install a missing package, so
+	// that is said soon.
+	personNeededAfter = 10 * time.Second
 	// After a start or a wake every report is as old as the sleep.
 	settlesIn = 30 * time.Second
 
@@ -241,7 +242,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	}
 	since(&m.wrongSince, wrong && !settling, now)
 	since(&m.diskSince, m.diskFull && !settling, now)
-	blocked := lasts(m.wrongSince, now, blockedAfter)
+	blocked := lasts(m.wrongSince, now, blockedAfter) || m.missing != "" && lasts(m.wrongSince, now, personNeededAfter)
 
 	state.Parts = []part{access, sessions, daemon}
 	for index := range state.Parts {
@@ -263,7 +264,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	switch {
 	case m.diskFull:
 		state.Problem, state.Health = "disk", max(state.Health, Recovering)
-		if lasts(m.diskSince, now, diskFailsAfter) {
+		if lasts(m.diskSince, now, personNeededAfter) {
 			state.Health = Failed
 		}
 	case state.Health >= Recovering && fresh && access.Health == Healthy:
