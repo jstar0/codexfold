@@ -88,6 +88,9 @@ if WINDOWS:
     kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.DuplicateHandle.argtypes = [wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.HANDLE),
+                                       wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.GetFileType.argtypes = [wintypes.HANDLE]
     kernel.CreateNamedPipeW.restype = wintypes.HANDLE
     kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     ntdll.NtSuspendProcess.argtypes = ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
@@ -233,7 +236,25 @@ def while_it_folds():
 
 
 def taken_away():
-    run("fusermount3", "-uz", MOUNT)
+    if WINDOWS:
+        with_process(service(), 0x40, stop_volume)
+    else:
+        run("fusermount3", "-uz", MOUNT)
+
+
+def stop_volume(process):
+    """What WinFsp does when its driver goes. It has no command for it, so this looks for the handle of the volume."""
+    winfsp = ctypes.WinDLL(r"C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll")
+    for value in range(4, 20000, 4):
+        copy = wintypes.HANDLE()
+        if not kernel.DuplicateHandle(process, value, wintypes.HANDLE(-1), ctypes.byref(copy), 0, False, 2):
+            continue
+        try:
+            if kernel.GetFileType(copy) in (1, 2) and winfsp.FspFsctlStop0(copy) == 0:
+                return
+        finally:
+            kernel.CloseHandle(copy)
+    raise AssertionError("the service has no volume")
 
 
 def killed():
@@ -633,8 +654,8 @@ def main():
         sleep(5)
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
-    cases = [killed, at_work, while_it_starts, while_it_folds, waits_in_its_start]
-    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended, mounting_never_ends, mounting_is_forbidden]
+    cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, waits_in_its_start]
+    cases += [supervisor_killed] if WINDOWS else [taken_away_and_suspended, mounting_never_ends, mounting_is_forbidden]
     cases += [something_in_the_way]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
@@ -665,6 +686,9 @@ def main():
         ordinary = not leads_elsewhere(HOME / "sessions") and not mounted() and same()
         print("turned off:", "every file is the same" if ordinary else "FAILED", flush=True)
         failed = failed or not ordinary
+    if "did not stop in time" in log_text():
+        print("a service that worked had to be ended", flush=True)
+        failed = True
     print("--- service")
     print(log_text()[-12000:])
     if not WINDOWS:
