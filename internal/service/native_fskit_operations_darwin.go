@@ -153,7 +153,7 @@ func (operations *nativeFSKitOperations) Mount(ctx context.Context, resourcePath
 	if err := os.MkdirAll(mountPoint, 0o700); err != nil {
 		return err
 	}
-	output, err := RunWithoutWaiting(ctx, "/sbin/mount", nativeFSKitMountArguments(operations.filesystemType, resourcePath, mountPoint)...)
+	output, err := RunWithoutWaiting(ctx, "/sbin/mount", nativeFSKitMountArguments("nobrowse", operations.filesystemType, resourcePath, mountPoint)...)
 	if err != nil {
 		return nativeFSKitMountError(err, output)
 	}
@@ -215,16 +215,17 @@ func nativeFSKitMountError(commandErr error, output []byte) error {
 	return fmt.Errorf("%w: %s", commandErr, detail)
 }
 
-func nativeFSKitMountArguments(filesystemType string, resourcePath string, mountPoint string) []string {
+// With nobrowse the Finder shows no disk, which somebody could eject.
+func nativeFSKitMountArguments(options string, filesystemType string, resourcePath string, mountPoint string) []string {
 	// The mount type is part of the signed FSKit module's Info.plist. An
 	// environment-only suffix does not register a second personality and makes
 	// fskitd reject the module as disabled.
-	return []string{"-F", "-t", filesystemType, resourcePath, mountPoint}
+	return []string{"-F", "-o", options, "-t", filesystemType, resourcePath, mountPoint}
 }
 
 // MountFSKitReadOnly mounts through the extension so that nothing can be changed.
 func MountFSKitReadOnly(ctx context.Context, filesystemType, resourcePath, folder string) error {
-	arguments := append([]string{"-o", "rdonly,nobrowse"}, nativeFSKitMountArguments(filesystemType, resourcePath, folder)...)
+	arguments := nativeFSKitMountArguments("rdonly,nobrowse", filesystemType, resourcePath, folder)
 	if output, err := RunWithoutWaiting(ctx, "/sbin/mount", arguments...); err != nil {
 		return nativeFSKitMountError(err, output)
 	}

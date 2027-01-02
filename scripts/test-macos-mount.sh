@@ -18,7 +18,7 @@ wait %1
 service=$!
 for _ in $(seq 60); do [[ -S "$resource/daemon.sock" ]] && break; sleep 0.5; done
 started=$(date "+%Y-%m-%d %H:%M:%S")
-if ! perl -e 'alarm 90; exec @ARGV' mount -F -t codexfoldnative "$resource" "$work/mount"; then
+if ! perl -e 'alarm 90; exec @ARGV' mount -F -o nobrowse -t codexfoldnative "$resource" "$work/mount"; then
   cat "$work/serve.log"
   /usr/bin/log show --start "$started" --style compact --predicate 'process IN {"fskitd", "fskit_agent", "amfid"} OR process CONTAINS "CodexFold"' | tail -40
   exit 1

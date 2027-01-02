@@ -38,6 +38,10 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the Finder showed the folder of CodexFold as a disk, on the desktop and
+  in the sidebar, where somebody could eject it. It no longer does, from the next
+  restart on. macOS 26 still lists it in the sidebar. When it is ejected there,
+  CodexFold mounts it again within seconds.
 - On Linux and Windows, the window said for the first hour that 0 KB were saved and
   that the sessions take up more than before. It now says when folding begins, until
   the first session is folded.
@@ -51,6 +55,11 @@ pre-1.0, so a minor version may contain compatibility changes.
   The log then said `no such file or directory`. Clearing now waits while a pack is
   built or its superfluous pieces are removed, five minutes at most, and not at all
   when the disk is nearly full.
+- On Fedora and other systems with SELinux, deleted and replaced sessions were never
+  cleared away. They went on taking up space, and with many of them the service kept a
+  quarter of a processor core busy with trying. SELinux gives every file a label, which
+  CodexFold took for data that somebody had added. Those left over are now cleared
+  away by themselves.
 - On macOS, sessions could stay out of reach until somebody found the cause and
   repaired it by hand: when macOS tried to start the extension of another copy of
   the App, such as an older download or a build, when the App was no longer
