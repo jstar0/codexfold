@@ -1014,10 +1014,16 @@ func validateFSKitApp(ctx context.Context, appPath string) error {
 	if err != nil {
 		return commandOutputError("read FSKit module entitlements", entitlements, err)
 	}
-	for _, required := range []string{"com.apple.developer.fskit.fsmodule", "com.apple.security.app-sandbox", "com.apple.security.application-groups", service.FSKitAppGroupIdentifier} {
+	for _, required := range []string{"com.apple.security.app-sandbox", "com.apple.security.application-groups", service.FSKitAppGroupIdentifier} {
 		if !strings.Contains(string(entitlements), required) {
 			return fmt.Errorf("FSKit module signature is missing %s", required)
 		}
+	}
+	if !fsKitNeedsPaidSignature {
+		return nil
+	}
+	if required := "com.apple.developer.fskit.fsmodule"; !strings.Contains(string(entitlements), required) {
+		return fmt.Errorf("FSKit module signature is missing %s", required)
 	}
 	profile := filepath.Join(module, "Contents", "embedded.provisionprofile")
 	profileData, err := exec.CommandContext(ctx, "/usr/bin/security", "cms", "-D", "-i", profile).CombinedOutput()

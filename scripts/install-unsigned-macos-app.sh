@@ -4,6 +4,8 @@
 # Protection off, like GitHub's.
 #
 #   install-unsigned-macos-app.sh [checkout] [codexfold to put into the App] [folder for the App]
+#
+# That codexfold installs the App only if it was built with -tags unsigned_app.
 set -euo pipefail
 
 [[ "${GITHUB_ACTIONS:-}" == true ]] || { echo "this changes the Mac it runs on; it is meant for GitHub's machines" >&2; exit 1; }

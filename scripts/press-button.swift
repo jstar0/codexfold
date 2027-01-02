@@ -21,7 +21,7 @@ var seen = [String]()
 for window in value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
     for part in everything(in: window) {
         let role = value(part, kAXRoleAttribute) as? String ?? "?"
-        let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { value(part, $0) as? String }.filter { !$0.isEmpty }
+        let names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute].compactMap { value(part, $0) as? String }.filter { !$0.isEmpty }
         if CommandLine.arguments.count > 2, role == kAXButtonRole, names.contains(CommandLine.arguments[2]) {
             guard value(part, kAXEnabledAttribute) as? Bool == true else { print("disabled"); exit(0) }
             let result = AXUIElementPerformAction(part, kAXPressAction as CFString)

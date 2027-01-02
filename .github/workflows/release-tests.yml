@@ -111,7 +111,7 @@ jobs:
               ;;
             macOS)
               mkdir -p .tmp/release
-              go -C .tmp/source build -o "$PWD/.tmp/release/codexfold" ./cmd/codexfold
+              go -C .tmp/source build ${{ matrix.setup && '-tags unsigned_app' || '' }} -o "$PWD/.tmp/release/codexfold" ./cmd/codexfold
               if [[ "${{ matrix.setup }}" == true ]]; then
                 ./scripts/install-unsigned-macos-app.sh .tmp/source "$PWD/.tmp/release/codexfold" /Applications
                 PICTURES="$PWD/pictures" python3 -u .tmp/source/scripts/test-macos-setup.py
