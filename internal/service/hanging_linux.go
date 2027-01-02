@@ -42,24 +42,34 @@ func processProgress(folder string) string {
 	return progress.String() + stat[0] + " " + stat[1]
 }
 
+// wakeBytes is what Go writes, and reads again, when one of its threads wakes
+// another that waits for files. Linux counts that like a file.
+const wakeBytes = 8
+
 // ProcessTransferred is how many bytes process pid has read and written, from
-// wherever, if the system says.
+// wherever, if the system says. A program that waits for something and looks
+// again and again wakes its threads all the time, which is no work. So the first
+// bytes of every read and write do not count.
 func ProcessTransferred(pid int) (bytes uint64, known bool) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
 	if err != nil {
 		return 0, false
 	}
+	var calls uint64
 	for line := range strings.Lines(string(data)) {
 		name, value, _ := strings.Cut(line, ":")
-		if name == "rchar" || name == "wchar" {
-			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+		count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+		switch name {
+		case "rchar", "wchar":
 			if err != nil {
 				return 0, false
 			}
 			bytes, known = bytes+count, true
+		case "syscr", "syscw":
+			calls += count
 		}
 	}
-	return bytes, known
+	return bytes - min(bytes, calls*wakeBytes), known
 }
 
 // ProcessorTime is how much processor time process pid has used, as far as the
