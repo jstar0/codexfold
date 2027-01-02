@@ -606,6 +606,28 @@ def mount_slow_disk():
     run("sudo", "chown", f"{os.getuid()}:{os.getgid()}", WORK)
 
 
+def package(install):
+    if WINDOWS:
+        run("msiexec", "/i" if install else "/x", os.environ["WINFSP_MSI"], "/qn", timeout=300)
+    else:
+        run("sudo", "apt-get", "install" if install else "remove", "-y", "fuse3", timeout=300)
+
+
+def missing():
+    return json.loads(run(PROGRAM, "setup", "status", "--json"))["missing"]
+
+
+def package_missing():
+    """Somebody removes what the mount needs, and installs it again after a while."""
+    print("package_missing: before", repr(missing()), flush=True)
+    restart(lambda: package(False))
+    print("package_missing: removed", repr(missing()), flush=True)
+    until("a service", service)
+    seen = services_during("package_missing", 45)
+    package(True)
+    print("package_missing: installed", repr(missing()), flush=True)
+
+
 def turn_off_without_a_mount():
     """The service never had one, and goes on trying while the files are written back."""
     for index in range(20):  # It still has to clear these away.
@@ -659,12 +681,12 @@ def main():
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
     cases = [killed, taken_away, at_work, while_it_starts, while_it_folds, waits_in_its_start]
     cases += [supervisor_killed] if WINDOWS else [taken_away_and_suspended, mounting_never_ends, mounting_is_forbidden]
-    cases += [something_in_the_way]
+    cases += [something_in_the_way, package_missing]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
             continue
         case()
-        if not repaired(case.__name__, max(8 * LIMIT, 100) if REPAIRS or case is supervisor_killed else 60):
+        if not repaired(case.__name__, 400 if REPAIRS or case is supervisor_killed else 60):
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
