@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/mountid"
 	"golang.org/x/sys/unix"
 )
 
@@ -126,8 +127,9 @@ func nativeFSKitMountStateFromTable(
 				continue
 			}
 			filesystem := strings.ToLower(unix.ByteSliceToString(stat.Fstypename[:]))
-			owned := filesystem == "codexfold"
-			return NativeFSKitMountState{Mounted: true, Owned: owned, Healthy: owned}
+			spare := mountid.IsSpare(filesystem, unix.ByteSliceToString(stat.Mntfromname[:]))
+			owned := filesystem == "codexfold" || spare
+			return NativeFSKitMountState{Mounted: true, Owned: owned, Healthy: owned, Spare: spare}
 		}
 		return NativeFSKitMountState{}
 	}
@@ -218,6 +220,15 @@ func nativeFSKitMountArguments(filesystemType string, resourcePath string, mount
 	// environment-only suffix does not register a second personality and makes
 	// fskitd reject the module as disabled.
 	return []string{"-F", "-t", filesystemType, resourcePath, mountPoint}
+}
+
+// MountFSKitReadOnly mounts through the extension so that nothing can be changed.
+func MountFSKitReadOnly(ctx context.Context, filesystemType, resourcePath, folder string) error {
+	arguments := append([]string{"-o", "rdonly,nobrowse"}, nativeFSKitMountArguments(filesystemType, resourcePath, folder)...)
+	if output, err := RunWithoutWaiting(ctx, "/sbin/mount", arguments...); err != nil {
+		return nativeFSKitMountError(err, output)
+	}
+	return nil
 }
 
 func (*nativeFSKitOperations) Unmount(ctx context.Context, mountPoint string, force bool) error {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/codex"
+	"github.com/jstar0/codexfold/internal/fskitstatus"
 	"github.com/jstar0/codexfold/internal/mountfs"
 	"github.com/jstar0/codexfold/internal/nsroots"
 	"github.com/jstar0/codexfold/internal/replacefile"
@@ -875,6 +876,9 @@ func newFSServiceStatusCommand() *cobra.Command {
 				return writeJSON(command, status)
 			}
 			_, err = fmt.Fprintf(command.OutOrStdout(), "daemon=%t supervisor=%t mount=%t build=%t running_build=%s disk_build=%s binary=%s daemon_error=%q supervisor_error=%q mount_error=%q build_error=%q\n", status.DaemonRunning, status.SupervisorRunning, status.MountHealthy, status.Build.Healthy, status.Build.RunningBuildSHA256, status.Build.ConfiguredBuildSHA256, status.Build.ConfiguredBinaryPath, status.DaemonError, status.SupervisorError, status.MountError, status.Build.Error)
+			if status.SpareSince != "" {
+				_, err = fmt.Fprintf(command.OutOrStdout(), "mounted without the extension since %s, because macOS cannot start it: %q\n", status.SpareSince, status.SpareReason)
+			}
 			return err
 		},
 	}
@@ -930,6 +934,15 @@ func platformServiceStatus(ctx context.Context, platform service.Platform, mount
 		return service.Status{}, err
 	}
 	status.Build = service.InspectBuild(platform, definitionPath, mountPoint)
+	if service.IsSpareMount(mountPoint) {
+		resource, err := service.DefinitionFSKitResource(platform, definitionPath)
+		if err != nil {
+			return status, err
+		}
+		if reported, err := fskitstatus.Read(service.FSKitStatusPath(resource, "supervisor")); err == nil {
+			status.SpareSince, status.SpareReason = reported.SpareSince, reported.SpareReason
+		}
+	}
 	return status, nil
 }
 

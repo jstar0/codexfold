@@ -45,6 +45,7 @@ type NativeFSKitMountState struct {
 	Mounted bool
 	Owned   bool
 	Healthy bool
+	Spare   bool // ours, but without the extension
 }
 
 type NativeFSKitOperations interface {
@@ -74,6 +75,8 @@ type NativeFSKitSupervisorOptions struct {
 	Operations   NativeFSKitOperations
 	Repairs      NativeFSKitRepairs
 	Event        func(string)
+
+	spare *SpareUse // what the supervisor before this one reported
 }
 
 type nativeFSKitSupervisorStatusTracker struct {
@@ -82,6 +85,7 @@ type nativeFSKitSupervisorStatusTracker struct {
 	observationSequence uint64
 	incidentID          string
 	incidentSince       time.Time
+	spare               *SpareUse
 }
 
 func (t *nativeFSKitSupervisorStatusTracker) resume(snapshot fskitstatus.Snapshot) {
@@ -146,6 +150,9 @@ func (t *nativeFSKitSupervisorStatusTracker) snapshot(
 		ObservationSequence: t.observationSequence,
 		PublisherInstanceID: t.publisherInstanceID,
 		BackendID:           t.backendID,
+	}
+	if t.spare != nil {
+		snapshot.SpareSince, snapshot.SpareReason = t.spare.Since.UTC().Format(time.RFC3339Nano), t.spare.Reason
 	}
 	if t.incidentID != "" {
 		snapshot.IncidentID = t.incidentID
@@ -213,6 +220,9 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 		})
 		if previous, readErr := fskitstatus.Read(options.StatusPath); readErr == nil {
 			statusTracker.resume(previous)
+			if since, err := time.Parse(time.RFC3339Nano, previous.SpareSince); err == nil {
+				options.spare = &SpareUse{Since: since, Reason: previous.SpareReason}
+			}
 		}
 		defer func() {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -265,6 +275,9 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 			return nil
 		case observation := <-observations:
 			current = observation
+			if current.state == "healthy" {
+				statusTracker.spare = current.spare
+			}
 			writeNativeFSKitSupervisorStatus(options, statusPublisher, statusTracker, current.state, current.summary, current.err)
 			// A fresh observation is this interval's publication; restarting the
 			// ticker keeps the channel at one write per interval instead of
@@ -282,6 +295,7 @@ type nativeFSKitSupervisorObservation struct {
 	state   string
 	summary string
 	err     error
+	spare   *SpareUse
 }
 
 func reconcileNativeFSKitContinuously(
@@ -316,8 +330,13 @@ func reconcileNativeFSKitContinuously(
 			// leave the last observation in place instead of turning local probe
 			// serialization into a new recovery incident. The heartbeat keeps
 			// republishing it, so the channel still proves the supervisor is live.
+		case err == nil && repairer.silent() != nil:
+			observation = nativeFSKitSupervisorObservation{state: "recovering", summary: "File service is recovering", err: repairer.silent()}
 		case err == nil:
 			observation = nativeFSKitSupervisorObservation{state: "healthy", summary: "File service is available"}
+			if spare := repairer.spare.use; spare != nil {
+				observation.summary, observation.spare = "File service is available without the FSKit extension", spare
+			}
 		case errors.Is(err, ErrForeignMount):
 			observation = nativeFSKitSupervisorObservation{state: "unavailable", summary: "Another filesystem occupies the session path", err: err}
 		default:
@@ -434,6 +453,7 @@ func reconcileNativeFSKit(
 	if mountState.Mounted && !mountState.Owned {
 		return fmt.Errorf("%w: %s", ErrForeignMount, options.MountPoint)
 	}
+	repairer.see(mountState)
 	if mountErr != nil {
 		// A mount-table lookup that ran out of time proves nothing about the
 		// mount. Even MNT_NOWAIT contends with unrelated volumes and with the
@@ -476,7 +496,7 @@ func reconcileNativeFSKit(
 }
 
 func mountNativeFSKit(ctx context.Context, options NativeFSKitSupervisorOptions, operations NativeFSKitOperations, repairer *nativeFSKitRepairer) error {
-	if err := repairer.mount(ctx, options.ResourcePath); err != nil {
+	if err := repairer.mount(ctx); err != nil {
 		return err
 	}
 	if err := waitForNativeFSKitMount(ctx, options, operations); err != nil {

@@ -69,6 +69,10 @@ log lines about retained sessions and deferred reloads across all restarts.
   the App and the command from the selected revision and mounts them
   without a distribution signature. Test the signed ZIP separately on
   a clean Mac, including installation, update and removal.
+- macOS 26 and 27 run them a second time without the extension, the last
+  resort when macOS does not start it. There the extension is also taken
+  away and given back. Versions up to `v0.6.0-beta.5` fail these two rows,
+  because they cannot do that.
 - On Linux and macOS there is also a session compressed the way Codex does
   it, next to an ordinary file with the same content. The test waits until
   its content is only in the store. It must read back the same through more

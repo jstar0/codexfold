@@ -45,6 +45,9 @@ jobs:
           # No App can be downloaded for macOS, so these build the revision.
           - { id: macos-26, os: macos-26, system: macos, kills: true }
           - { id: macos-27, os: xcode-27, system: macos, kills: true }
+          # The last resort when macOS does not start the extension.
+          - { id: macos-26-spare, os: macos-26, system: macos, kills: true, spare: --spare }
+          - { id: macos-27-spare, os: xcode-27, system: macos, kills: true, spare: --spare }
     name: ${{ matrix.id }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
@@ -118,10 +121,13 @@ jobs:
             .tmp/release/setup.exe --quiet
             program="$LOCALAPPDATA/Programs/CodexFold/codexfold.exe"
           fi
-          python3 -u scripts/release-tests/pressure.py "$program"
+          python3 -u scripts/release-tests/pressure.py "$program" ${{ matrix.spare }}
           if [[ "$RUNNER_OS" == Windows ]]; then
             "$LOCALAPPDATA/Programs/CodexFold/codexfold-uninstall.exe" --quiet
           fi
+      - name: Lose the extension and get it back
+        if: matrix.spare
+        run: python3 -u .tmp/source/scripts/test-macos-repair.py "$PWD/.tmp/release/codexfold" without_extension
       - if: always()
         env:
           OUTCOME: ${{ job.status }}

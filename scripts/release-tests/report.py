@@ -13,8 +13,10 @@ PLATFORMS = {
     "windows": "Windows Server",
     "macos-26": "macOS 26",
     "macos-27": "macOS 27",
+    "macos-26-spare": "macOS 26, without the extension",
+    "macos-27-spare": "macOS 27, without the extension",
 }
-PRESSURE = ("ubuntu-26", "windows", "macos-26", "macos-27")
+PRESSURE = ("ubuntu-26", "windows", "macos-26", "macos-27", "macos-26-spare", "macos-27-spare")
 
 
 def save(job):

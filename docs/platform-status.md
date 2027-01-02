@@ -84,6 +84,17 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **The way out on macOS, on January 1, 2027**, on the same machines, with 145 generated files that had been folded and partly changed. `fs restore-all --apply` had to write all of them back without the mount, and every file was the same afterwards. The App [had lost its extension, so that nothing could be mounted](https://github.com/jstar0/codexfold/actions/runs/53161468934): 105 and 116 seconds while the service was running, 17 and 21 seconds after it was stopped. Killed 4 and 5 times, it went on where it was. [The mount was there, but its extension hung](https://github.com/jstar0/codexfold/actions/runs/53164618635): 104 and 107 seconds. Not tested: an App with a paid signature, and updating CodexFold while the mount hangs.
 
+**Without the extension, on January 2, 2027**, on the same kind of machines with macOS 26 and 27. macOS could not start the extension, and CodexFold mounted the sessions through the NFS client of macOS instead, which it only does when nothing else helped:
+
+- **There and back** ([run](https://github.com/jstar0/codexfold/actions/runs/53258813612)): sessions could be used again after 70 seconds on macOS 26, of which 60 are for trying everything else first. Once the extension worked again, it was noticed on the next try, and CodexFold went back to it when no program had a file open.
+- **In daily use** ([same run](https://github.com/jstar0/codexfold/actions/runs/53258813612)): a killed service was replaced within 40 seconds, an update took 0.5 to 3.1 seconds without a new mount, and turning off left all 146 generated files complete.
+- **A full disk** ([run](https://github.com/jstar0/codexfold/actions/runs/53262543546)): programs were told at once, what was confirmed was there, and everything could still be read.
+- **No service comes back** ([run](https://github.com/jstar0/codexfold/actions/runs/53258461934)): programs got an error instead of waiting for ever.
+- **Killed 27 times in ten minutes on each system** ([run](https://github.com/jstar0/codexfold/actions/runs/53266364063)) while four programs made 12,588 and 12,660 changes to generated files: no program hung.
+- **The real Codex CLI 0.177.3** went on with sessions, also with compressed ones. It cannot compress old sessions during that time, and leaves them as they are.
+
+Not tested: a question or message that macOS itself may show about a network volume, sleep and waking up, switching the Mac off while the service is gone, and an App with a paid signature.
+
 **Compressed sessions, on December 30, 2026**, on the same kind of machines: the real Codex CLI 0.177.3 compressed a session itself, with a local program standing in for the model, and CodexFold stored the file about ten minutes later. Folding ran every two seconds instead of every five minutes. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52784406390), the stored file was folded a second time within seconds and its content was gone. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52784367543), the file was still the same 90 seconds later, and Codex went on with the session. The service was not killed or restarted in this test.
 
 **Known limit**: if CodexFold is killed while a program makes a file or a folder, the program can be told that it exists already although its own request made it. The new file stays, empty. CodexFold cannot tell the two cases apart then, and does not touch a file that may be somebody else's.

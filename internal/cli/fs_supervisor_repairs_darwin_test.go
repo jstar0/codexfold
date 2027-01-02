@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/service"
 )
 
 func TestOtherCopiesOfTheAppLoseTheirRegistrationAndNothingElse(t *testing.T) {
@@ -75,7 +76,7 @@ func TestBackendBehindTheSocketIsFoundAndEnded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(resource, fskitproto.DescriptorFilename), descriptor, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	repairs := newFSKitRepairs(resource, func(string) {})
+	repairs := newFSKitRepairs(resource, service.NativeFSKitMountType, func(string) {})
 	if err := repairs.RestartBackend(t.Context()); err == nil {
 		t.Fatal("ended a backend that has no socket yet")
 	}
@@ -113,10 +114,10 @@ func TestLookupAndOpenFilesAreReadFromTheFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := newFSKitRepairs(folder, func(string) {}).Lookup(t.Context(), folder); err != nil {
+	if err := newFSKitRepairs(folder, service.NativeFSKitMountType, func(string) {}).Lookup(t.Context(), folder); err != nil {
 		t.Fatal(err)
 	}
-	if err := newFSKitRepairs(folder, func(string) {}).Lookup(t.Context(), filepath.Join(folder, "file")); err != nil {
+	if err := newFSKitRepairs(folder, service.NativeFSKitMountType, func(string) {}).Lookup(t.Context(), filepath.Join(folder, "file")); err != nil {
 		t.Fatal(err)
 	}
 	if open, err := openFileIn(t.Context(), folder); err != nil || open != "" {
@@ -146,7 +147,7 @@ func TestLookupAndOpenFilesAreReadFromTheFolder(t *testing.T) {
 		t.Fatalf("%q, %v", open, err)
 	}
 	// Below a plain file nothing can be looked up, as in a mount that is broken.
-	if err := newFSKitRepairs(folder, func(string) {}).Lookup(t.Context(), path); err == nil {
+	if err := newFSKitRepairs(folder, service.NativeFSKitMountType, func(string) {}).Lookup(t.Context(), path); err == nil {
 		t.Fatal("a broken folder counts as working")
 	}
 }

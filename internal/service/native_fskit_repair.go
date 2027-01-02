@@ -23,6 +23,10 @@ type NativeFSKitRepairs interface {
 	Lookup(ctx context.Context, mountPoint string) error
 	// Release takes the mount away, unless a program has a file open in it.
 	Release(ctx context.Context, mountPoint string) error
+	// MountReadOnly mounts through the extension in a folder that is there.
+	MountReadOnly(ctx context.Context, folder string) error
+	// MountSpare mounts the sessions without the extension.
+	MountSpare(ctx context.Context, mountPoint string) error
 }
 
 const (
@@ -51,23 +55,27 @@ func (f *nativeFSKitFailure) Unwrap() error { return f.error }
 // nativeFSKitRepairer goes from the mildest remedy to the strongest. It does
 // not ask for the cause: the next one may be one that nobody has seen yet.
 type nativeFSKitRepairer struct {
-	repairs    NativeFSKitRepairs
-	operations NativeFSKitOperations
-	mountPoint string
-	interval   time.Duration
+	repairs      NativeFSKitRepairs
+	operations   NativeFSKitOperations
+	resourcePath string
+	mountPoint   string
+	interval     time.Duration
 	// limit is how long the backend or the mount may stay silent.
 	limit time.Duration
 	event func(string)
 
 	mountFailures int
+	firstFailure  time.Time
 	nextMount     time.Time
 	mountErr      error
+	spare         nativeFSKitSpare
 
 	backendDown      time.Time
 	backendRestarted time.Time
 
 	nextLookup   time.Time
 	unanswered   time.Time
+	lookupErr    error
 	lastRemedy   time.Time
 	remediesDone int
 }
@@ -77,10 +85,12 @@ func newNativeFSKitRepairer(options NativeFSKitSupervisorOptions, operations Nat
 	if limit <= 0 {
 		limit = defaultSilenceLimit
 	}
-	return &nativeFSKitRepairer{
-		repairs: options.Repairs, operations: operations, mountPoint: options.MountPoint,
+	r := &nativeFSKitRepairer{
+		repairs: options.Repairs, operations: operations, resourcePath: options.ResourcePath, mountPoint: options.MountPoint,
 		interval: options.Interval, limit: limit, event: options.Event,
 	}
+	r.spare.before = options.spare
+	return r
 }
 
 func (r *nativeFSKitRepairer) try(ctx context.Context, what string, remedy func(context.Context) error) {
@@ -98,11 +108,14 @@ func (r *nativeFSKitRepairer) try(ctx context.Context, what string, remedy func(
 }
 
 // mount tries to mount when it is time to, after the remedy that is due.
-func (r *nativeFSKitRepairer) mount(ctx context.Context, resourcePath string) error {
+func (r *nativeFSKitRepairer) mount(ctx context.Context) error {
 	if now := time.Now(); now.Before(r.nextMount) {
 		return &nativeFSKitFailure{error: r.mountErr, repeated: true}
 	}
 	if r.repairs != nil {
+		if r.mountSpare(ctx) {
+			return nil
+		}
 		switch restarts := r.mountFailures - mountAttemptsBeforeRestart; {
 		case r.mountFailures == 0:
 			// Before the first attempt, because an older copy of the App would
@@ -122,9 +135,10 @@ func (r *nativeFSKitRepairer) mount(ctx context.Context, resourcePath string) er
 	}
 	mountCtx, cancel := context.WithTimeout(ctx, mountCommandTimeout)
 	defer cancel()
-	if err := r.operations.Mount(mountCtx, resourcePath, r.mountPoint); err != nil {
+	if err := r.operations.Mount(mountCtx, r.resourcePath, r.mountPoint); err != nil {
 		return &nativeFSKitFailure{error: fmt.Errorf("mount native FSKit volume: %w", err)}
 	}
+	r.spare.use = nil
 	return nil
 }
 
@@ -137,6 +151,9 @@ func (r *nativeFSKitRepairer) mounted(err error) error {
 	var failure *nativeFSKitFailure
 	if errors.As(err, &failure) && failure.repeated {
 		return err
+	}
+	if r.mountFailures == 0 {
+		r.firstFailure = time.Now()
 	}
 	r.mountFailures++
 	pause := r.interval
@@ -174,7 +191,16 @@ func (r *nativeFSKitRepairer) observe(ctx context.Context, err error) bool {
 	if err == nil || failure != nil || errors.Is(err, ErrNativeFSKitMountProbeInconclusive) {
 		r.backendDown = time.Time{}
 	}
-	return err == nil && r.lookup(ctx)
+	return err == nil && (r.lookup(ctx) || r.leaveSpare(ctx))
+}
+
+// silent returns what is wrong with a mount that is there and has not worked for
+// some time.
+func (r *nativeFSKitRepairer) silent() error {
+	if r.unanswered.IsZero() || time.Since(r.unanswered) < r.limit/3 {
+		return nil
+	}
+	return r.lookupErr
 }
 
 // lookup finds a mount that is there and does not work, which neither the mount
@@ -190,16 +216,18 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 	if err == nil {
 		r.nextLookup = time.Now().Add(r.limit / 3)
 		r.unanswered, r.lastRemedy, r.remediesDone = time.Time{}, time.Time{}, 0
+		r.spare.used = r.spare.use != nil
 		return false
 	}
 	if ctx.Err() != nil {
 		return false
 	}
+	r.lookupErr = fmt.Errorf("the mount does not answer: %w", err)
 	r.nextLookup = time.Now().Add(r.limit / 9)
 	if r.unanswered.IsZero() {
 		r.unanswered = now
 	}
-	if now.Sub(r.unanswered) < r.limit/3 {
+	if r.silent() == nil {
 		return false
 	}
 	// What did not help is used less and less often: 3, 6, 12, 24 and 48 minutes apart.
@@ -209,7 +237,7 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 	r.lastRemedy = now
 	r.remediesDone++
 	if r.event != nil {
-		r.event(fmt.Sprintf("the mount does not answer: %v", err))
+		r.event(r.lookupErr.Error())
 	}
 	if r.remediesDone == 1 {
 		// The extension connects again. Files that are open stay open.

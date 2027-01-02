@@ -6,6 +6,15 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ## [Unreleased]
 
+### Added
+
+- On macOS, sessions stay usable when macOS does not start the extension of
+  CodexFold, whatever the reason is. When every remedy has failed for a minute,
+  CodexFold mounts them through the NFS client that is part of macOS. This needs no
+  administrator, and nothing goes over the network. It is a last resort:
+  `fs service status` says since when it is in use and why, and CodexFold goes back
+  to the extension by itself when that works again.
+
 ### Changed
 
 - A file that a program puts in the place of a folded one is folded after the same

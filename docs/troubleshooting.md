@@ -20,8 +20,17 @@ codexfold fs service start --apply
 
 If the folder is still empty:
 
-- **macOS**: CodexFold keeps repairing this by itself, which takes up to about ten minutes when something hangs. If it does not help, close Codex, which lets go of the folder, or restart the Mac. A system update can also turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
+- **macOS**: CodexFold keeps repairing this by itself, which takes up to about ten minutes when something hangs. If it does not help, close Codex, which lets go of the folder, or restart the Mac.
 - **Linux and Windows**: look at the log, `~/.codex/fold-store/service/logs/stderr.log`.
+
+## macOS cannot start the extension of CodexFold
+
+CodexFold tries every remedy it has for about a minute. Then it mounts the sessions without the extension, through the NFS client that is part of macOS. You can go on working, and nothing leaves your Mac. It is only a stopgap: every write waits for the disk, about 4 milliseconds each, and Codex cannot compress old sessions meanwhile. `codexfold fs service status` says since when it is in use, and why.
+
+CodexFold tries the extension again after a minute, then less and less often, at last every half hour. When it works, CodexFold goes back to it as soon as no program uses the sessions. If that does not happen:
+
+1. A system update can turn the extension off. Turn CodexFold on again in **System Settings > General > Login Items & Extensions**.
+2. Restart the Mac.
 
 ## Nothing gets folded
 

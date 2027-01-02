@@ -48,11 +48,15 @@ type Snapshot struct {
 	Reason              string   `json:"reason,omitempty"`
 	Impact              string   `json:"impact,omitempty"`
 	Recommendations     []string `json:"recommendations,omitempty"`
-	ManagedSessions     *int     `json:"managedSessions,omitempty"`
-	LogicalBytes        *int64   `json:"logical_bytes,omitempty"`
-	PhysicalBytes       *int64   `json:"physical_bytes,omitempty"`
-	ReadBytesTotal      *uint64  `json:"read_bytes_total,omitempty"`
-	WrittenBytesTotal   *uint64  `json:"written_bytes_total,omitempty"`
+	// SpareSince is set while the sessions are mounted without the extension, and
+	// SpareReason says what was wrong with the extension last.
+	SpareSince        string  `json:"spareSince,omitempty"`
+	SpareReason       string  `json:"spareReason,omitempty"`
+	ManagedSessions   *int    `json:"managedSessions,omitempty"`
+	LogicalBytes      *int64  `json:"logical_bytes,omitempty"`
+	PhysicalBytes     *int64  `json:"physical_bytes,omitempty"`
+	ReadBytesTotal    *uint64 `json:"read_bytes_total,omitempty"`
+	WrittenBytesTotal *uint64 `json:"written_bytes_total,omitempty"`
 }
 
 type Publisher struct {
