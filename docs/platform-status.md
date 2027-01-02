@@ -75,7 +75,7 @@ Every platform is still a preview. This page says what has been tested on each s
 
 `fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
 
-**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, four times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966), [4](https://github.com/jstar0/codexfold/actions/runs/53301721456)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added.
+**Fedora 45 and Arch Linux, on January 2, 2027**, after v0.6.0-beta.5: each in a virtual machine of its own with Btrfs, four times ([1](https://github.com/jstar0/codexfold/actions/runs/53291379899), [2](https://github.com/jstar0/codexfold/actions/runs/53294125635), [3](https://github.com/jstar0/codexfold/actions/runs/53295961966), [4](https://github.com/jstar0/codexfold/actions/runs/53301721456)), with 300 generated files. Fedora had SELinux on, as it comes. One thing had to be changed for Fedora: deleted and replaced sessions were never cleared away, because CodexFold took the label that SELinux gives to every file for data that somebody had added. With many of them, it could not be turned off either.
 
 | | Result |
 |---|---|
@@ -85,7 +85,7 @@ Every platform is still a preview. This page says what has been tested on each s
 | Updating from v0.6.0-beta.5 | Works, files unchanged |
 | Killing the service, 12 times on each | Files can be used again after 2.4 to 3.0 seconds |
 | Power cut while writing, 12 times on each | Every write that was confirmed is there, and no file is damaged |
-| TENMIN | |
+| [Ten minutes](https://github.com/jstar0/codexfold/actions/runs/53306837794) in which four programs write, replace and delete, with 30 kills on Fedora and 29 on Arch | Files unchanged, also after turning off. Clearing away replaced and deleted sessions was not done after 15 minutes: one or two every two seconds, with nearly half of a processor core |
 | Turning off and removing, then restarting | Every file is an ordinary file again, unchanged. Nothing of CodexFold runs |
 | What SELinux on Fedora refused | Nothing. Resetting the labels of the files with `restorecon` changes nothing either |
 

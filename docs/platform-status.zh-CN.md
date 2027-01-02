@@ -75,7 +75,7 @@
 
 另外在 Ubuntu 22.04 和 26.04 上[卸载了 `fuse3`](https://github.com/jstar0/codexfold/actions/runs/53290172635)，约一分钟后再装回来，装好后挂载立刻恢复。缺这个软件包时，窗口十秒后就会写明；这一点是用模拟的服务状态测的。
 
-**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了四轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)、[4](https://github.com/jstar0/codexfold/actions/runs/53301721456)）。Fedora 的 SELinux 按默认开着。Fedora 上改了一处：SELinux 会给每个文件加一个标签，CodexFold 以为是别人加的数据，所以删掉和换掉的会话一直没有清理。
+**2027 年 1 月 2 日，Fedora 45 和 Arch Linux**，v0.6.0-beta.5 之后的版本：各用一台 Btrfs 虚拟机，用 300 个生成的文件测了四轮（[1](https://github.com/jstar0/codexfold/actions/runs/53291379899)、[2](https://github.com/jstar0/codexfold/actions/runs/53294125635)、[3](https://github.com/jstar0/codexfold/actions/runs/53295961966)、[4](https://github.com/jstar0/codexfold/actions/runs/53301721456)）。Fedora 的 SELinux 按默认开着。Fedora 上改了一处：SELinux 会给每个文件加一个标签，CodexFold 以为是别人加的数据，所以删掉和换掉的会话一直没有清理，积得多了还停用不了。
 
 | | 结果 |
 |---|---|
@@ -85,7 +85,7 @@
 | 从 v0.6.0-beta.5 更新 | 正常，文件不变 |
 | 强制结束服务，各 12 次 | 2.4 到 3.0 秒后文件又能用 |
 | 写入时断电，各 12 次 | 已确认的写入都在，没有文件损坏 |
-| TENMIN | |
+| [十分钟里](https://github.com/jstar0/codexfold/actions/runs/53306837794)四个程序不停写入、替换和删除，Fedora 上强制结束 30 次，Arch 上 29 次 | 文件不变，停用后也是。清理换掉和删掉的会话比较慢，15 分钟后还没清完：每两秒一两个，占用将近半个处理器核心 |
 | 停用、移除，再重启 | 都变回普通文件，内容不变，没有 CodexFold 的程序在运行 |
 | Fedora 的 SELinux 拦下的操作 | 没有。用 `restorecon` 重设文件标签也没有影响 |
 
