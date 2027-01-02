@@ -10,8 +10,15 @@ import (
 )
 
 func TestReadLastWriteOnFullDisk(t *testing.T) {
-	for _, kind := range []string{"delta", "backing"} {
-		t.Run(kind, func(t *testing.T) {
+	// The disk may have room for the checkpoint and not for the catalog.
+	for _, test := range []struct {
+		kind, full string
+		write      *func(*os.File, []byte) (int, error)
+	}{
+		{"delta", "checkpoint", &writeCheckpointData}, {"backing", "checkpoint", &writeCheckpointData},
+		{"delta", "catalog", &writeCatalogData}, {"backing", "catalog", &writeCatalogData},
+	} {
+		t.Run(test.kind+" "+test.full, func(t *testing.T) {
 			root := t.TempDir()
 			manifest, reader, source := sessionFixture(t, root)
 			session := openFixtureSession(t, root, manifest, reader, nil)
@@ -23,7 +30,7 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 			if info, err := os.Lstat(lock); err != nil || !info.Mode().IsRegular() {
 				t.Fatalf("checkpoint lock missing before the first write: %v", err)
 			}
-			if kind == "backing" {
+			if test.kind == "backing" {
 				if _, err := writer.WriteAt(t.Context(), []byte("!"), 0); err != nil {
 					t.Fatal(err)
 				}
@@ -37,14 +44,18 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 			if n, err := writer.Append(t.Context(), tail); err != nil || n != len(tail) {
 				t.Fatalf("append: %d, %v", n, err)
 			}
-			write := writeCheckpointData
-			t.Cleanup(func() { writeCheckpointData = write })
-			writeCheckpointData = func(*os.File, []byte) (int, error) { return 0, syscall.ENOSPC }
+			write := *test.write
+			t.Cleanup(func() { *test.write = write })
+			*test.write = func(*os.File, []byte) (int, error) { return 0, syscall.ENOSPC }
 			if err := writer.Close(); !errors.Is(err, syscall.ENOSPC) {
 				t.Fatalf("the writer must report the failed checkpoint: %v", err)
 			}
 			before, err := loadStateCatalog(session.directory)
 			if err != nil {
+				t.Fatal(err)
+			}
+			// A deletion needs the exact history.
+			if _, err := loadStateCheckpointChain(session.directory, manifest.Session.ID, true); err != nil {
 				t.Fatal(err)
 			}
 			options := sessionOptions(root, manifest, reader)
@@ -84,7 +95,7 @@ func TestReadLastWriteOnFullDisk(t *testing.T) {
 			if current, err := loadStateCatalog(session.directory); err != nil || current != before {
 				t.Fatalf("catalog changed: %v", err)
 			}
-			writeCheckpointData = write
+			*test.write = write
 			guard, held, err := TryAcquireWriterLeaseGuard(root, manifest.Session.ID)
 			if err != nil || !held {
 				t.Fatalf("hold the writer lease: %t, %v", held, err)
