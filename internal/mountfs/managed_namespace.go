@@ -279,6 +279,8 @@ func (f *Filesystem) SetManagedStore(store string) error {
 	upgraded := upgradeHiddenEntries(store, &n)
 	f.mu.Lock()
 	f.namespaceStore, f.managedNamespace = filepath.Clean(store), n
+	f.findNamespaceSpareLocked()
+	defer f.dropNamespaceSpare()
 	if upgraded {
 		if err := f.publishManagedNamespaceLocked(n); err != nil {
 			f.mu.Unlock()
@@ -372,11 +374,48 @@ func (f *Filesystem) SetManagedStore(store string) error {
 		}
 	}
 	if len(remaining) != len(n.Cleanup) {
+		// On a full disk the list keeps these, and the background retry finds
+		// that nothing is left to do for them.
 		n.Cleanup = remaining
-		err = f.publishManagedNamespaceLocked(n)
+		_ = f.publishManagedNamespaceLocked(n)
 	}
 	f.mu.Unlock()
-	return err
+	return nil
+}
+
+// findNamespaceSpareLocked looks for lists that were written and not used,
+// because the service was killed. The first list that starting has to write goes
+// over one of them: on a full disk there is no room for another.
+func (f *Filesystem) findNamespaceSpareLocked() {
+	f.namespaceSpare = ""
+	directory := filepath.Join(f.namespaceStore, "fs")
+	left, _ := filepath.Glob(filepath.Join(directory, ".namespace-*.tmp"))
+	for _, name := range left {
+		// The list in use can have a second name here.
+		if f.namespaceSpare == "" && !strings.HasSuffix(name, namespaceKept) && !sameFiles(name, filepath.Join(directory, "namespace.json")) {
+			f.namespaceSpare = name
+			continue
+		}
+		_ = os.Remove(name)
+	}
+}
+
+func (f *Filesystem) dropNamespaceSpare() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.namespaceSpare != "" {
+		_ = os.Remove(f.namespaceSpare)
+		f.namespaceSpare = ""
+	}
+}
+
+func sameFiles(one, other string) bool {
+	first, err := os.Lstat(one)
+	if err != nil {
+		return false
+	}
+	second, err := os.Lstat(other)
+	return err == nil && os.SameFile(first, second)
 }
 
 // upgradeHiddenEntries gives version-1 hidden entries the path their deletion
@@ -720,11 +759,15 @@ func (f *Filesystem) writeManagedNamespaceLocked(n managedNamespace) (written st
 	if err != nil {
 		return "", err
 	}
-	temporary, err := os.CreateTemp(filepath.Join(f.namespaceStore, "fs"), ".namespace-*.tmp")
+	data = append(data, '\n')
+	temporary, err := f.newNamespaceFileLocked()
 	if err != nil {
 		return "", err
 	}
-	_, err = writeNamespaceData(temporary, append(data, '\n'))
+	_, err = writeNamespaceData(temporary, data)
+	if err == nil {
+		err = temporary.Truncate(int64(len(data)))
+	}
 	if err == nil {
 		err = temporary.Sync()
 	}
@@ -734,6 +777,22 @@ func (f *Filesystem) writeManagedNamespaceLocked(n managedNamespace) (written st
 	}
 	return temporary.Name(), nil
 }
+
+func (f *Filesystem) newNamespaceFileLocked() (*os.File, error) {
+	if spare := f.namespaceSpare; spare != "" {
+		f.namespaceSpare = ""
+		if info, err := os.Lstat(spare); err == nil && info.Mode().IsRegular() {
+			if file, err := os.OpenFile(spare, os.O_WRONLY, 0o600); err == nil {
+				return file, nil
+			}
+		}
+		_ = os.Remove(spare)
+	}
+	return os.CreateTemp(filepath.Join(f.namespaceStore, "fs"), ".namespace-*.tmp")
+}
+
+// namespaceKept ends the second name of the list that is in use.
+const namespaceKept = "-before.tmp"
 
 // placeManagedNamespaceLocked puts a list that was written before in the place of
 // the current one. That needs no room on the disk.
@@ -991,7 +1050,7 @@ func (f *Filesystem) importNative(oldPath, newPath string, place func(source, ta
 // keepManagedNamespaceLocked gives the list on the disk a second name, next to
 // written, or writes it again where there are no second names.
 func (f *Filesystem) keepManagedNamespaceLocked(written string) (string, error) {
-	kept := strings.TrimSuffix(written, ".tmp") + "-before.tmp"
+	kept := strings.TrimSuffix(written, ".tmp") + namespaceKept
 	if os.Link(filepath.Join(f.namespaceStore, "fs", "namespace.json"), kept) == nil {
 		return kept, nil
 	}

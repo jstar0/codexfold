@@ -169,6 +169,7 @@ type Filesystem struct {
 	loadMu           sync.Mutex
 	renameMu         sync.RWMutex
 	namespaceStore   string
+	namespaceSpare   string // a list that nobody uses, while starting
 	managedNamespace managedNamespace
 	// loadRetry bounds how long an unclassified session-load failure is retried
 	// before it reaches Codex. A managed route stays registered while

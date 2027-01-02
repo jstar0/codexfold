@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -99,6 +100,69 @@ func TestARenameWithoutRoomIsRefused(t *testing.T) {
 		t.Errorf("after the start: %q", got)
 	}
 	noNamespaceLeftovers(t, store)
+}
+
+// The service was killed right after it had noted a rename, and the disk is full
+// when it starts again. The list it has to write goes over the one that the
+// killed service had prepared.
+func TestStartingAfterAKillNeedsNoRoom(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		f, store, native, route, original := namespaceFixture(t)
+		temporary := filepath.ToSlash(filepath.Dir(route)) + "/.rewritten"
+		content := []byte("{\"new\":true}\n")
+		namespaceWriteTemporary(t, f, temporary, content)
+		directory := filepath.Join(store, "fs")
+		errno := f.importNative(temporary, route, func(source, target string) error {
+			if renamed {
+				if err := renameNative(source, target); err != nil {
+					t.Error(err)
+				}
+			}
+			for _, name := range []string{"namespace.json", ".namespace-*.tmp"} {
+				found, _ := filepath.Glob(filepath.Join(directory, name))
+				for _, file := range found {
+					data, err := os.ReadFile(file)
+					if err == nil {
+						err = os.WriteFile(file+".killed", data, 0o600)
+					}
+					if err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			return syscall.EIO
+		}, false)
+		if errno != syscall.EIO {
+			t.Fatal(errno)
+		}
+		found, _ := filepath.Glob(filepath.Join(directory, "*.killed"))
+		for _, file := range found {
+			if err := os.Rename(file, strings.TrimSuffix(file, ".killed")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		left, _ := filepath.Glob(filepath.Join(directory, ".namespace-*.tmp"))
+		if len(left) < 2 {
+			t.Fatalf("the kill left only %v", left)
+		}
+		write := writeNamespaceData
+		t.Cleanup(func() { writeNamespaceData = write })
+		writeNamespaceData = func(file *os.File, data []byte) (int, error) {
+			if info, err := file.Stat(); err != nil || info.Size()+512 < int64(len(data)) {
+				return 0, syscall.ENOSPC
+			}
+			return write(file, data)
+		}
+		want := original
+		if renamed {
+			want = content
+		}
+		if got := namespaceRead(t, startAgain(t, f, store, native, route), route); !bytes.Equal(got, want) {
+			t.Errorf("renamed %t: %q", renamed, got)
+		}
+		noNamespaceLeftovers(t, store)
+		writeNamespaceData = write
+	}
 }
 
 func noNamespaceLeftovers(t *testing.T, store string) {
