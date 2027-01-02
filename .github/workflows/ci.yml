@@ -5,6 +5,7 @@ permissions:
   contents: read
 jobs:
   vm:
+    if: github.ref_name != 'bench/kde'
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -33,3 +34,22 @@ jobs:
           for name in codexfold codexfold-app; do go build -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=today" -o new/$name ./cmd/$name; done
           ls -l old new
       - run: bash bench/other-linux.sh "${{ matrix.image }}" ${{ matrix.sum }} "${{ matrix.packages }}"
+  kde:
+    if: github.ref_name == 'bench/kde'
+    name: KDE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    env: { CGO_ENABLED: "0" }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod, cache: true }
+      - run: |
+          mkdir new
+          for name in codexfold codexfold-app; do go build -ldflags "-s -w -X github.com/jstar0/codexfold/internal/cli.Version=today" -o new/$name ./cmd/$name; done
+      - run: bash bench/kde.sh https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: shots, path: shots, retention-days: 3 }
