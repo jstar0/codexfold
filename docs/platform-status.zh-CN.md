@@ -86,7 +86,9 @@
 
 **托盘和窗口**：CI 每次都在 Ubuntu 22.04 和 26.04 上打开真正的窗口，并安装、移除一遍。另外在 Ubuntu 26.04 的 GNOME 上手动用过，包括深色、浅色、大字号、中文和英文。
 
-**没测过**：长期日常使用、KDE 等其他桌面、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
+**2027 年 1 月 2 日，KDE**，v0.6.0-beta.5 之后的版本：Fedora 45，KDE Plasma 6.8（Wayland），虚拟机里放了 300 个生成的文件，由[一个会按键、移动鼠标和截图的程序](https://github.com/jstar0/codexfold/actions/runs/53302355121)操作。窗口能打开，也能启用 CodexFold。托盘图标会出现，点一下打开窗口，右键打开菜单。面板是深色或浅色时都看得清，并且[会跟着变](https://github.com/jstar0/codexfold/actions/runs/53300323213)。重启后自己出现。移除后什么都不留下。装了 KDE 的 Fedora 没有 WebKitGTK，这时会有通知说明要装什么。启用 CodexFold 之前，窗口标题栏上是 Wayland 的通用图标。
+
+**没测过**：长期日常使用、GNOME 和 KDE 以外的桌面、X11 上的 KDE、实体机断电、Codex 桌面 App 和编辑器扩展、Ubuntu 和 Debian 以外的发行版。
 
 ## macOS
 
