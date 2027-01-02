@@ -1417,9 +1417,6 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 				if notForgotten != nil {
 					notLoaded = append(notLoaded, notForgotten)
 				}
-				for _, err := range notLoaded {
-					_, _ = fmt.Fprintln(command.ErrOrStderr(), "BENCH not loaded:", err)
-				}
 				if len(notLoaded) != 0 {
 					observation.Fatal = errors.Join(append([]error{observation.Fatal}, notLoaded...)...)
 					return observation

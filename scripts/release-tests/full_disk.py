@@ -52,6 +52,13 @@ class Hog:
                 self.full += 1
                 sleep(0.02)
 
+    def give(self, size):
+        """Somebody makes a little room."""
+        self.going.clear()
+        sleep(0.1)
+        self.file.truncate(os.fstat(self.file.fileno()).st_size - size)
+        self.file.seek(0, 2)
+
     def leave(self):
         self.going.clear()
         sleep(0.1)
@@ -135,6 +142,23 @@ def exercise(service, files, seconds, kills):
         files.update(leftovers)
 
 
+def patient(what, condition, timeout=90):
+    """Windows may not be able to register the mount until there is a little room. The service has to come by itself then."""
+    if what != "mount" or not WINDOWS or hog is None or not hog.going.is_set():
+        return wait_for(what, condition, timeout)
+    try:
+        wait_for(what, condition, 25)
+    except TimeoutError:
+        hog.give(1 << 20)
+        begin = monotonic()
+        wait_for(what, condition, 60)
+        print(f"RESULT no mount without room; by itself {monotonic() - begin:.1f} s after there was 1 MB", flush=True)
+        hog.going.set()
+
+
+pressure.wait_for, hog = patient, None
+
+
 def start(service):
     """systemd and the supervisor start it again when it ends, so that is no fault in itself."""
     for attempt in range(20):
@@ -176,6 +200,7 @@ def phase(name):
 
 
 def main():
+    global hog
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("only on a disposable GitHub runner")
     binary, home = Path(sys.argv[1]).resolve(strict=True), VOLUME / "codex"
