@@ -36,6 +36,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 
 ### Fixed
 
+- On macOS, the Finder showed the folder of CodexFold as a disk, on the desktop as
+  well, where somebody could eject it. It no longer does, from the next restart on.
 - A round of folding failed when a deleted session was cleared away in the moment
   in which the list of sessions was read, and nothing was folded until the next one.
 - A round of folding also reported a failure, without one, when a deleted session was
