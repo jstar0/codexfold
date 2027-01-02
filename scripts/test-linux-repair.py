@@ -2,7 +2,9 @@
 """Lets an installed CodexFold hang in several ways and waits for it to repair itself.
 
 Only for GitHub's machines: it installs the service for the user it runs as.
---no-repairs is for a version that cannot do it, to compare."""
+Arguments: the program, then the cases to run; without any, all but the slow disk.
+--limit=180 takes the time of everyday use instead of a short one, and
+--no-repairs is for a version that cannot repair itself, to compare."""
 import os
 from pathlib import Path
 import random
@@ -19,7 +21,9 @@ if os.environ.get("GITHUB_ACTIONS") != "true":
 PROGRAM = Path(sys.argv[1]).resolve(strict=True)
 REPAIRS = "--no-repairs" not in sys.argv
 CHOSEN = [a for a in sys.argv[2:] if not a.startswith("--")]
-LIMIT = 18  # seconds that the service may hang, in this test
+# Seconds that the service may hang, and seconds with an open file.
+LIMIT = next((int(a[8:]) for a in sys.argv if a.startswith("--limit=")), 18)
+OPEN_LIMIT = LIMIT * 10 / 3
 WORK = Path.home() / "codexfold-repair-test"
 HOME, EXPECTED = WORK / "codex", WORK / "expected"
 STORE, MOUNT = HOME / "fold-store", HOME / "fold-fs"
@@ -171,7 +175,7 @@ def again_and_again():
         until("a service", lambda: service() and watches(service()) and mounted())
         suspend()
         begin, pid = monotonic(), service()
-        until("the next service", lambda: service() not in (0, pid), 150)
+        until("the next service", lambda: service() not in (0, pid), 8 * LIMIT)
         times.append(monotonic() - begin)
     print("again_and_again: ended after", *(f"{t:.0f} s" for t in times), flush=True)
     if times[2] < 1.7 * LIMIT:
@@ -180,39 +184,141 @@ def again_and_again():
         raise AssertionError("it did not come back")
 
 
+WRITER = """
+import os, random, sys
+path, confirmed = sys.argv[1:3]
+file = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+with open(confirmed, "w", buffering=1) as log:
+    for number in range(10**9):
+        random.seed(number)
+        line = (f"{number} " + "x" * random.randrange(int(sys.argv[3]))).encode() + b"\\n"
+        try:
+            written = os.write(file, line)
+        except OSError as error:
+            print(number, 0, error, file=log)
+            break
+        print(number, written, len(line), file=log)
+        if written != len(line):
+            break
+"""
+
+
+def written_by(confirmed, size):
+    """What the program was told that it has written, and the line after that."""
+    content = b""
+    for entry in confirmed.read_text().splitlines():
+        number, written = (int(value) for value in entry.split()[:2])
+        random.seed(number)
+        line = (f"{number} " + "x" * random.randrange(size)).encode() + b"\n"
+        content += line[:written]
+        if written != len(line):
+            return content, line if not written else b""
+    raise AssertionError("the program got no error")
+
+
 def open_file():
-    """A mount that hangs stays while a program has a file open, and nothing is lost."""
-    name = f"{DAY}/rollout-open.jsonl"
-    writer = (HOME / name).open("ab", buffering=0)
-    writer.write(b"before\n")
+    """With an open file it takes longer, and every write is there or reported."""
+    name, confirmed = f"{DAY}/rollout-open.jsonl", WORK / "confirmed"
+    writer = subprocess.Popen([sys.executable, "-c", WRITER, HOME / name, confirmed, "100000"])
+    sleep(2)
     pid = service()
-    suspend()
-    end = monotonic() + 4 * LIMIT
-    while monotonic() < end:
-        if service() != pid or not mounted():
-            raise AssertionError("the service was ended under an open file")
-        sleep(1)
-    os.kill(pid, signal.SIGCONT)
-    writer.write(b"after\n")
-    (EXPECTED / name).write_bytes(b"before\nafter\n")
-    if wait_until_same(60) is None:
-        raise AssertionError("it did not go on")
-    suspend()
-    sleep(2 * LIMIT)
-    if service() != pid:
-        raise AssertionError("the service was ended under an open file")
     begin = monotonic()
+    suspend()
+    until("the next service", lambda: service() not in (0, pid), 3 * OPEN_LIMIT)
+    waited = monotonic() - begin
+    writer.wait(30)
+    content, waiting = written_by(confirmed, 100000)
+    print(f"open_file: ended after {waited:.0f} s, {len(content):,} bytes were confirmed;",
+          confirmed.read_text().splitlines()[-1], flush=True)
+    if waited < OPEN_LIMIT * 0.9:
+        raise AssertionError("it did not wait for the program")
+    if f"python3 (process {writer.pid}) had a file open" not in log_text():
+        raise AssertionError("the log does not say who had a file open")
+    until("the mount", mounted)
+    found = (HOME / name).read_bytes()
+    if found not in (content, content + waiting):
+        raise AssertionError(f"{len(found)} bytes, and the program was told {len(content)}, then {len(waiting)}")
+    (EXPECTED / name).write_bytes(found)
+    if not repaired("open_file", 60):
+        raise AssertionError("it did not come back")
+
+
+def log_text():
+    return "".join(log.read_text(errors="replace") for log in sorted((STORE / "service/logs").glob("*")))
+
+
+def without_end(name, seconds):
+    """Somebody reads everything again and again, and the service must not be ended."""
+    pid, slowest, rounds, end = service(), 0.0, 0, monotonic() + seconds
+    while monotonic() < end:
+        begin = monotonic()
+        finish(["stat", MOUNT / f"absent-{begin}"], 10 * LIMIT)
+        slowest, rounds = max(slowest, monotonic() - begin), rounds + 1
+        finish(["diff", "-rq", EXPECTED / "sessions", f"{HOME}/sessions/"], LIMIT)
+        if service() != pid:
+            raise AssertionError("the service was ended")
+    print(f"{name}: not ended in {seconds:.0f} s, {rounds} rounds, slowest answer {slowest:.1f} s", flush=True)
+
+
+def write_new_files():
+    """Folding has something to do meanwhile."""
+    return subprocess.Popen(["bash", "-c", 'for i in $(seq 1 100000); do seq "$i" 60000 > "$0/rollout-new-$((i % 50)).jsonl"; sleep 0.5; done',
+                             HOME / DAY / ".."])
+
+
+def full_processor():
+    busy = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(16 * os.cpu_count())]
+    files = write_new_files()
     try:
-        writer.close()  # This asks the mount as well, so it waits until the service was ended.
-    except OSError as error:
-        print("open_file: the program was told", error)
-    print(f"open_file: kept, closed after {monotonic() - begin:.1f} s", flush=True)
-    if not repaired("open_file, closed", 90):
-        raise AssertionError("it did not come back after the file was closed")
+        without_end("full_processor", OPEN_LIMIT)
+    finally:
+        for process in [files, *busy]:
+            process.kill()
+    for path in (HOME / DAY / "..").glob("rollout-new-*"):
+        path.unlink()
+    if not repaired("full_processor, afterwards", 60):
+        raise AssertionError("it does not work afterwards")
+
+
+def slow_disk():
+    """Each access takes longer, and again and again the disk stands still."""
+    files = write_new_files()
+    standstill = subprocess.Popen(["bash", "-c", f"while :; do sudo dmsetup suspend --noflush --nolockfs codexfold-slow; "
+                                   f"sleep {LIMIT / 2}; sudo dmsetup resume codexfold-slow; sleep {LIMIT / 6}; done"])
+    try:
+        without_end("slow_disk", OPEN_LIMIT)
+    finally:
+        standstill.kill()
+        files.kill()
+        sleep(1)
+        run("sudo", "dmsetup", "resume", "codexfold-slow")
+    for path in (HOME / DAY / "..").glob("rollout-new-*"):
+        path.unlink()
+    if not repaired("slow_disk, afterwards", 120):
+        raise AssertionError("it does not work afterwards")
+
+
+def mount_slow_disk():
+    WORK.mkdir()
+    image = Path.home() / "codexfold-slow.img"
+    run("truncate", "-s", "12G", image)
+    device = run("sudo", "losetup", "--find", "--show", image)
+    run("sudo", "mkfs.ext4", "-q", device)
+    sectors = run("sudo", "blockdev", "--getsz", device)
+    run("sudo", "modprobe", "dm-delay", check=False)
+    for table in (f"0 {sectors} delay {device} 0 100", f"0 {sectors} linear {device} 0"):
+        status, _ = finish(["sudo", "dmsetup", "create", "codexfold-slow", "--table", table], 30)
+        if status == 0:
+            print("the disk:", table, flush=True)
+            break
+    run("sudo", "mount", "/dev/mapper/codexfold-slow", WORK)
+    run("sudo", "chown", f"{os.getuid()}:{os.getgid()}", WORK)
 
 
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
+    if CHOSEN == ["slow_disk"]:
+        mount_slow_disk()
     (HOME / DAY).mkdir(parents=True)
     (EXPECTED / DAY).mkdir(parents=True)
     for index in range(300):
@@ -239,12 +345,12 @@ def main():
         if CHOSEN and case.__name__ not in CHOSEN:
             continue
         case()
-        if not repaired(case.__name__, 150 if REPAIRS else 60):
+        if not repaired(case.__name__, 8 * LIMIT if REPAIRS else 60):
             failed = failed or REPAIRS
             mend()
         sleep(1.5 * LIMIT if REPAIRS else 2)  # It has to work for a while, or the next break is longer.
-    for case in (again_and_again, open_file) if REPAIRS else ():
-        if CHOSEN and case.__name__ not in CHOSEN:
+    for case in (again_and_again, open_file, full_processor, slow_disk) if REPAIRS and not failed else ():
+        if case.__name__ not in CHOSEN and (CHOSEN or case is slow_disk):
             continue
         try:
             case()
@@ -261,8 +367,7 @@ def main():
         print("turned off:", "every file is the same" if ordinary else "FAILED", flush=True)
         failed = failed or not ordinary
     print("--- service")
-    for log in sorted((STORE / "service/logs").glob("*")):
-        print(log.name, log.read_text(errors="replace")[-12000:])
+    print(log_text()[-12000:])
     run("systemctl", "--user", "disable", "--now", UNIT, check=False)
     sys.exit(failed)
 

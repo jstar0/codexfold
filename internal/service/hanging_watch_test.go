@@ -17,11 +17,14 @@ type hangingService struct {
 	mounted, silent, stopped, stays bool
 	open                            string
 	openErr                         error
-	steps, questions, unanswered    int
-	waiting                         []chan struct{}
-	ended                           []time.Duration
-	events                          []string
-	begun                           time.Time
+	// share of one processor that it uses
+	share                        float64
+	worked                       time.Duration
+	steps, questions, unanswered int
+	waiting                      []chan struct{}
+	ended                        []time.Duration
+	events                       []string
+	begun                        time.Time
 }
 
 func (s *hangingService) watch(t *testing.T) *HangingWatch {
@@ -45,7 +48,8 @@ func (s *hangingService) watch(t *testing.T) *HangingWatch {
 			}
 			return strings.Repeat("x", s.steps+1)
 		},
-		OpenFile: func() (string, error) { return s.open, s.openErr },
+		Processor: func() time.Duration { return s.worked + time.Duration(s.share*float64(time.Since(s.begun))) },
+		OpenFile:  func() (string, error) { return s.open, s.openErr },
 		End: func() error {
 			s.ended = append(s.ended, time.Since(s.begun).Round(time.Minute))
 			if !s.stays {
@@ -89,17 +93,69 @@ func TestAServiceThatWorksIsNeverEnded(t *testing.T) {
 }
 
 func TestAServiceThatHangsIsEndedAfterTheLimit(t *testing.T) {
-	for name, s := range map[string]*hangingService{
-		"the mount is silent":           {mounted: true, silent: true},
-		"stopped before it has a mount": {stopped: true},
+	for name, test := range map[string]struct {
+		service  hangingService
+		from, to time.Duration
+	}{
+		"the mount is silent":                  {hangingService{mounted: true, silent: true}, 3 * time.Minute, 5 * time.Minute},
+		"stopped before it has a mount":        {hangingService{stopped: true}, 3 * time.Minute, 5 * time.Minute},
+		"it still does something every second": {hangingService{mounted: true, silent: true, share: 0.02}, 3 * time.Minute, 5 * time.Minute},
+		"a file is open":                       {hangingService{mounted: true, silent: true, open: "editor (process 7)"}, 10 * time.Minute, 12 * time.Minute},
+		"the system does not say what is open": {hangingService{mounted: true, silent: true, openErr: errors.New("no permission")}, 3 * time.Minute, 5 * time.Minute},
+		"it goes round in circles":             {hangingService{mounted: true, silent: true, share: 1}, 30 * time.Minute, 32 * time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
-			during(t, s, time.Hour, nil)
-			if len(s.ended) != 1 || s.ended[0] < 3*time.Minute || s.ended[0] > 5*time.Minute {
+			s := &test.service
+			during(t, s, 2*time.Hour, nil)
+			if len(s.ended) != 1 || s.ended[0] < test.from || s.ended[0] > test.to {
 				t.Errorf("ended after %v, said %q", s.ended, s.events)
+			}
+			if s.open != "" && !strings.Contains(s.events[len(s.events)-1], s.open) {
+				t.Errorf("the log does not say who had a file open: %q", s.events)
 			}
 		})
 	}
+}
+
+// Every answer takes two and a half minutes, as on a disk that hardly moves.
+func TestAServiceThatAnswersLateIsNotEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &hangingService{mounted: true}
+		watch := s.watch(t)
+		watch.Ask = func() (<-chan struct{}, func(), error) {
+			answered := make(chan struct{})
+			go func() {
+				time.Sleep(150 * time.Second)
+				close(answered)
+			}()
+			return answered, func() {}, nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 24*time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+		if len(s.ended) != 0 {
+			t.Errorf("ended after %v", s.ended)
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+// A large pack may take longer than the limit, and hanging starts after it.
+func TestAServiceThatWorksWithoutAnsweringHasMoreTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &hangingService{mounted: true, silent: true, share: 0.5}
+		watch := s.watch(t)
+		go func() {
+			time.Sleep(20 * time.Minute)
+			s.worked, s.share = 10*time.Minute, 0
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+		if len(s.ended) != 1 || s.ended[0] < 23*time.Minute || s.ended[0] > 25*time.Minute {
+			t.Errorf("ended after %v", s.ended)
+		}
+	})
 }
 
 // The breaks are 3, 6, 12, 24 and 48 minutes, and a look at the clock every 40
@@ -165,36 +221,28 @@ func TestTheNextWatchKnowsWhatDidNotHelp(t *testing.T) {
 	})
 }
 
-func TestAServiceThatHangsStaysWhileAFileIsOpen(t *testing.T) {
-	for name, s := range map[string]*hangingService{
-		"open":      {mounted: true, silent: true, open: "editor (process 7)"},
-		"not known": {mounted: true, silent: true, openErr: errors.New("no permission")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				watch := s.watch(t)
-				go func() {
-					time.Sleep(3 * time.Hour)
-					s.open, s.openErr = "", nil
-				}()
-				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Hour)
-				defer cancel()
-				watch.Run(ctx)
-				if len(s.ended) != 1 || s.ended[0] < 3*time.Hour || s.ended[0] > 3*time.Hour+2*time.Minute {
-					t.Errorf("ended after %v", s.ended)
-				}
-				if len(s.events) != 2 || !strings.Contains(s.events[0], "stays") {
-					t.Errorf("said %q", s.events)
-				}
-			})
-		})
-	}
+// A file that is closed in time does not delay it any longer.
+func TestAServiceIsEndedWhenTheFileIsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &hangingService{mounted: true, silent: true, open: "editor (process 7)"}
+		watch := s.watch(t)
+		go func() {
+			time.Sleep(6 * time.Minute)
+			s.open = ""
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+		if len(s.ended) != 1 || s.ended[0] < 6*time.Minute || s.ended[0] > 8*time.Minute {
+			t.Errorf("ended after %v, said %q", s.ended, s.events)
+		}
+	})
 }
 
-// A search that gets stuck counts as an open file, and there is only one.
-func TestASearchForOpenFilesThatHangsEndsNothing(t *testing.T) {
+// A search that gets stuck says nothing, and there is only one.
+func TestThereIsOnlyOneSearchForOpenFiles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &hangingService{mounted: true, silent: true}
+		s := &hangingService{mounted: true, silent: true, stays: true}
 		watch := s.watch(t)
 		searches, goOn := 0, make(chan struct{})
 		watch.OpenFile = func() (string, error) {
@@ -206,7 +254,7 @@ func TestASearchForOpenFilesThatHangsEndsNothing(t *testing.T) {
 		defer cancel()
 		watch.Run(ctx)
 		close(goOn)
-		if len(s.ended) != 0 || searches != 1 {
+		if len(s.ended) < 3 || searches != 1 {
 			t.Errorf("ended after %v, %d searches", s.ended, searches)
 		}
 	})

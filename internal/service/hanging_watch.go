@@ -23,6 +23,8 @@ type HangingWatch struct {
 	Ask func() (answered <-chan struct{}, giveUp func(), err error)
 	// Progress changes when the service runs, and is empty when that is not known.
 	Progress func() string
+	// Processor is how much processor time the service has used.
+	Processor func() time.Duration
 	// OpenFile says which program has a file open in the mount, if any.
 	OpenFile func() (string, error)
 	// End ends the service, and its mount with it.
@@ -35,7 +37,10 @@ type HangingWatch struct {
 	answered      <-chan struct{}
 	giveUp        func()
 	progress      string
+	processor     time.Duration
+	lookedAt      time.Time
 	silentSince   time.Time
+	busyAt        time.Time // the last time that it was silent and worked
 	answeredSince time.Time
 	searched      chan openFileResult
 	said          string
@@ -52,6 +57,18 @@ type hangingRecord struct {
 	Times int       `json:"times"`
 	Last  time.Time `json:"last"`
 }
+
+const (
+	// A program that has a file open gets an error for it when the service ends,
+	// so then it may hang for ten minutes instead of three.
+	openFilePatience = 10.0 / 3
+	// A service that works on something has more time, but not for ever: it may
+	// be going round in circles.
+	busyPatience = 10
+	// busyShare of one processor is work. What a service does by itself every
+	// second is far less.
+	busyShare = 0.1
+)
 
 // Run watches until ctx is done.
 func (w *HangingWatch) Run(ctx context.Context) {
@@ -77,6 +94,7 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 		w.say(fmt.Sprintf("read the list of mounts: %v", err))
 		return w.Limit / 3
 	}
+	busy := w.busy()
 	if w.alive(ctx, mounted) {
 		w.silentSince, w.said = time.Time{}, ""
 		if !mounted {
@@ -93,10 +111,14 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	}
 	w.answeredSince = time.Time{}
 	if w.silentSince.IsZero() {
-		w.silentSince = begun
+		w.silentSince, w.busyAt = begun, begun
+	}
+	if busy {
+		w.busyAt = time.Now()
 	}
 	again := w.Limit / 9
-	if time.Since(w.silentSince) < w.Limit {
+	silent := time.Since(w.silentSince)
+	if time.Since(w.busyAt) < w.Limit && silent < busyPatience*w.Limit {
 		return again
 	}
 	record := w.record()
@@ -105,14 +127,13 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	if since := time.Since(record.Last); record.Times != 0 && since >= 0 && since < w.Limit<<min(record.Times-1, 4) {
 		return again
 	}
+	who := ""
 	if mounted {
-		who, err := w.openFile()
-		if err != nil {
-			w.say(fmt.Sprintf("the service hangs and stays, because it is not known whether a program has a file open: %v", err))
-			return again
+		if who, err = w.openFile(); err != nil {
+			w.say(fmt.Sprintf("look for open files: %v", err))
 		}
-		if who != "" {
-			w.say(fmt.Sprintf("the service hangs and stays until the file is closed that %s has open", who))
+		if patience := time.Duration(openFilePatience * float64(w.Limit)); who != "" && silent < patience {
+			w.say(fmt.Sprintf("the service gives no sign of life. %s has a file open, so it is ended after %s", who, patience.Round(time.Second)))
 			return again
 		}
 	}
@@ -123,7 +144,11 @@ func (w *HangingWatch) look(ctx context.Context) time.Duration {
 	if w.alive(ctx, mounted) || ctx.Err() != nil {
 		return 0
 	}
-	w.Event(fmt.Sprintf("the service gave no sign of life for %s and is ended", time.Since(w.silentSince).Round(time.Second)))
+	said := fmt.Sprintf("the service gave no sign of life for %s and is ended", time.Since(w.silentSince).Round(time.Second))
+	if who != "" {
+		said += fmt.Sprintf(". %s had a file open", who)
+	}
+	w.Event(said)
 	if err := w.End(); err != nil {
 		w.Event(err.Error())
 	}
@@ -158,6 +183,14 @@ func (w *HangingWatch) alive(ctx context.Context, mounted bool) bool {
 	case <-time.After(w.Limit / 9):
 	}
 	return false
+}
+
+// busy reports whether the service used the processor since the last look.
+func (w *HangingWatch) busy() bool {
+	before, lookedAt := w.processor, w.lookedAt
+	w.processor, w.lookedAt = w.Processor(), time.Now()
+	used := w.processor - before
+	return !lookedAt.IsZero() && used > 0 && float64(used) >= busyShare*float64(w.lookedAt.Sub(lookedAt))
 }
 
 func (w *HangingWatch) forgetQuestion() {

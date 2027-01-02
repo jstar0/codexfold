@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -46,10 +47,15 @@ func TestHelperServiceWithAStuckMount(t *testing.T) {
 	server.Wait()
 }
 
-func TestAServiceThatWorksAndDoesNotAnswerIsEndedWhenNoFileIsOpen(t *testing.T) {
+func TestAServiceWhoseMountIsStuckIsEnded(t *testing.T) {
 	if os.Getenv("CODEXFOLD_RUN_FUSE3_TEST") != "1" {
 		t.Skip("set CODEXFOLD_RUN_FUSE3_TEST=1 to mount")
 	}
+	t.Run("no file is open", func(t *testing.T) { endStuckService(t, false, 1800*time.Millisecond, 5*time.Second) })
+	t.Run("a file is open", func(t *testing.T) { endStuckService(t, true, 6*time.Second, 12*time.Second) })
+}
+
+func endStuckService(t *testing.T, open bool, atLeast, atMost time.Duration) {
 	folder := t.TempDir()
 	mount := filepath.Join(folder, "mount")
 	if err := os.Mkdir(mount, 0o700); err != nil {
@@ -78,39 +84,51 @@ func TestAServiceThatWorksAndDoesNotAnswerIsEndedWhenNoFileIsOpen(t *testing.T) 
 	if readErr != nil {
 		t.Fatal(readErr)
 	}
-	file, err := os.Open(filepath.Join(mount, "open"))
-	if err != nil {
-		t.Fatal(err)
+	us := ""
+	if open {
+		file, err := os.Open(filepath.Join(mount, "open"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		us = fmt.Sprintf("(process %d)", os.Getpid())
 	}
 	pid := command.Process.Pid
 	ctx, cancel := context.WithCancel(t.Context())
+	events := make(chan string, 100)
 	watch := &HangingWatch{
 		Limit:      1800 * time.Millisecond,
 		Mounted:    func() (bool, error) { return MountPresent(mount) },
 		Ask:        func() (<-chan struct{}, func(), error) { return mountid.Ask(mount) },
 		Progress:   func() string { return ProcessProgress(pid) },
+		Processor:  func() time.Duration { return ProcessorTime(pid) },
 		OpenFile:   func() (string, error) { return OpenFileInMount(mount) },
 		End:        func() error { return EndHanging(filepath.Join(folder, "service.lock"), pid) },
 		RecordPath: filepath.Join(folder, "service-hangs.json"),
-		Event:      func(text string) { t.Log(text) },
+		Event:      func(text string) { events <- text },
 	}
 	done := make(chan struct{})
+	begun := time.Now()
 	go func() {
 		watch.Run(ctx)
 		close(done)
 	}()
-	defer func() { cancel(); <-done }()
 	select {
 	case <-ended:
-		t.Fatal("it was ended while a file was open")
-	case <-time.After(6 * time.Second):
+	case <-time.After(atMost):
+		t.Error("it still runs")
 	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
+	if took := time.Since(begun); took < atLeast {
+		t.Errorf("it was ended after %s", took)
 	}
-	select {
-	case <-ended:
-	case <-time.After(10 * time.Second):
-		t.Fatal("it still runs")
+	cancel()
+	<-done
+	close(events)
+	last := ""
+	for last = range events {
+		t.Log(last)
+	}
+	if !strings.Contains(last, "is ended") || !strings.Contains(last, us) {
+		t.Errorf("said last: %q", last)
 	}
 }
