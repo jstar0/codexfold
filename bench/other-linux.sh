@@ -4,7 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/vm.sh"
 create "$1" "$2"
 say "the system"
 guest '. /etc/os-release; echo "RESULT $PRETTY_NAME, kernel $(uname -r), $(systemctl --version | head -1), home on $(stat -f -c %T ~), SELinux $(getenforce 2>/dev/null || echo none), fusermount3 $(command -v fusermount3 || echo none)"'
-git archive HEAD scripts bench go.mod go.sum | guest 'mkdir -p repo && tar -x -C repo'
+git archive HEAD scripts bench cmd internal go.mod go.sum | guest 'mkdir -p repo && tar -x -C repo'
 guest 'mkdir -p old new'
 scp -q -i "$vm/key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null old/* person@127.0.0.1:old/
 scp -q -i "$vm/key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null new/* person@127.0.0.1:new/
