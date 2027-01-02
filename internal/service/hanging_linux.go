@@ -42,6 +42,26 @@ func processProgress(folder string) string {
 	return progress.String() + stat[0] + " " + stat[1]
 }
 
+// ProcessTransferred is how many bytes process pid has read and written, from
+// wherever, if the system says.
+func ProcessTransferred(pid int) (bytes uint64, known bool) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.Lines(string(data)) {
+		name, value, _ := strings.Cut(line, ":")
+		if name == "rchar" || name == "wchar" {
+			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return 0, false
+			}
+			bytes, known = bytes+count, true
+		}
+	}
+	return bytes, known
+}
+
 // ProcessorTime is how much processor time process pid has used, as far as the
 // system says.
 func ProcessorTime(pid int) time.Duration {

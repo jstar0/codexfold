@@ -19,11 +19,12 @@ type hangingService struct {
 	leftover                        bool // the mount is from a service that is gone
 	open                            string
 	openErr                         error
+	unknown                         bool // what it reads and writes
 	// share of one processor that it uses, for workFor if that is not zero
 	share            float64
 	workFor          time.Duration
 	openFor          time.Duration // how long the file is open, if not for ever
-	steps, questions int
+	questions        int
 	unanswered, most int // programs that wait for the mount now, and at most
 	waiting          []chan bool
 	ended            []time.Duration
@@ -47,11 +48,11 @@ func (s *hangingService) watch(t *testing.T) *HangingWatch {
 			}
 			return answered, func() { s.unanswered-- }, nil
 		},
-		Progress: func() string {
-			if !s.stopped {
-				s.steps++
+		Transferred: func() (uint64, bool) {
+			if s.stopped {
+				return 5000, !s.unknown
 			}
-			return strings.Repeat("x", s.steps+1)
+			return uint64(1000 * time.Since(s.begun).Seconds()), !s.unknown
 		},
 		Processor: func() time.Duration {
 			worked := time.Since(s.begun)
@@ -96,7 +97,9 @@ func TestAServiceThatWorksIsNeverEnded(t *testing.T) {
 	for name, s := range map[string]*hangingService{
 		"mounted":        {mounted: true},
 		"still starting": {},
-		"still starting, and the last mount is there": {mounted: true, leftover: true},
+		"still starting, and the last mount is there":   {mounted: true, leftover: true},
+		"still starting, and nobody knows what it does": {stopped: true, unknown: true},
+		"still starting, and it only calculates":        {stopped: true, share: 0.5},
 		// A busy service may be without a turn when it is looked at.
 		"mounted and without progress": {mounted: true, stopped: true},
 	} {
@@ -290,6 +293,116 @@ func TestOneLostQuestionEndsNothing(t *testing.T) {
 			t.Errorf("ended after %v", s.ended)
 		}
 	})
+}
+
+// clock can be set forward, as when the computer sleeps.
+type clock struct{ slept atomic.Int64 }
+
+func (c *clock) now() time.Time             { return time.Now().Add(time.Duration(c.slept.Load())) }
+func (c *clock) sleeps(hours time.Duration) { c.slept.Add(int64(hours * time.Hour)) }
+
+// The clock goes on while the computer sleeps. Whoever wakes up with it cannot
+// have answered in time.
+func TestNothingIsEndedBecauseTheComputerSlept(t *testing.T) {
+	for name, open := range map[string]string{"no file is open": "", "a file is open": "editor (process 7)"} {
+		// At any moment of a look and of the break after it.
+		for after := time.Duration(0); after <= 2*time.Minute; after += 5 * time.Second {
+			synctest.Test(t, func(t *testing.T) {
+				var clock clock
+				s := &hangingService{mounted: true, open: open}
+				watch := s.watch(t)
+				watch.now = clock.now
+				begun := time.Now()
+				watch.Ask = func() (<-chan bool, func(), error) {
+					answered := make(chan bool, 1)
+					go func() {
+						// It answers fast, and for a minute after the computer wakes up it
+						// does not get to it.
+						if passed := time.Since(begun); passed+15*time.Second > after && passed < after+time.Minute {
+							time.Sleep(after + time.Minute - passed)
+						}
+						answered <- true
+					}()
+					return answered, func() {}, nil
+				}
+				go func() {
+					time.Sleep(after)
+					clock.sleeps(8)
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				watch.Run(ctx)
+				if len(s.ended) != 0 {
+					t.Errorf("%s, slept after %s: ended after %v, said %q", name, after, s.ended, s.events)
+				}
+				time.Sleep(time.Hour)
+			})
+		}
+	}
+}
+
+// One that hangs is still ended, after the whole time.
+func TestAServiceThatHangsIsEndedAfterTheComputerSlept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var clock clock
+		s := &hangingService{mounted: true, silent: true}
+		watch := s.watch(t)
+		watch.now = clock.now
+		go func() {
+			time.Sleep(2 * time.Minute)
+			clock.sleeps(8)
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+		if len(s.ended) != 1 || s.ended[0] < 5*time.Minute || s.ended[0] > 7*time.Minute {
+			t.Errorf("ended after %v, said %q", s.ended, s.events)
+		}
+	})
+}
+
+// This process may not get a turn for minutes either.
+func TestTimeInWhichNobodyLookedDoesNotCount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &hangingService{mounted: true}
+		watch := s.watch(t)
+		ask := watch.Ask
+		watch.Ask = func() (<-chan bool, func(), error) {
+			if s.questions++; s.questions == 2 {
+				return make(chan bool), func() {}, nil // lost
+			}
+			return ask()
+		}
+		watch.OpenFile = func() (string, error) { return "", nil }
+		looks := 0
+		watch.Mounted = func() (bool, error) {
+			if looks++; looks == 3 {
+				time.Sleep(time.Hour)
+			}
+			return true, nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+		if len(s.ended) != 0 {
+			t.Errorf("ended after %v, said %q", s.ended, s.events)
+		}
+	})
+}
+
+// The reason is said once, and not with every look.
+func TestWhyNobodyCanAskIsSaidOnce(t *testing.T) {
+	s := &hangingService{mounted: true}
+	synctest.Test(t, func(t *testing.T) {
+		watch := s.watch(t)
+		watch.Ask = func() (<-chan bool, func(), error) { return nil, nil, errors.New("no more processes") }
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		watch.Run(ctx)
+	})
+	if len(s.events) != 1 || len(s.ended) != 0 {
+		t.Errorf("said %q, ended after %v", s.events, s.ended)
+	}
 }
 
 // A full disk must not keep a service from being repaired.

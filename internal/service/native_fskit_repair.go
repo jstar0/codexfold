@@ -36,7 +36,7 @@ const (
 	mountCommandTimeout          = time.Minute
 	selectionTimeout             = 10 * time.Second
 	repairTimeout                = time.Minute
-	defaultSilenceLimit          = 3 * time.Minute
+	DefaultSilenceLimit          = 3 * time.Minute
 )
 
 // nativeFSKitFailure says which part failed. Its text is that of the error.
@@ -75,7 +75,7 @@ type nativeFSKitRepairer struct {
 func newNativeFSKitRepairer(options NativeFSKitSupervisorOptions, operations NativeFSKitOperations) *nativeFSKitRepairer {
 	limit := options.SilenceLimit
 	if limit <= 0 {
-		limit = defaultSilenceLimit
+		limit = DefaultSilenceLimit
 	}
 	return &nativeFSKitRepairer{
 		repairs: options.Repairs, operations: operations, mountPoint: options.MountPoint,

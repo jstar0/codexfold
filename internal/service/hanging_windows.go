@@ -33,6 +33,23 @@ func ProcessProgress(pid int) string {
 	return strconv.FormatUint(cycles, 10)
 }
 
+var getProcessIoCounters = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessIoCounters")
+
+// ProcessTransferred is how many bytes process pid has read and written, from
+// wherever, if the system says.
+func ProcessTransferred(pid int) (bytes uint64, known bool) {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return 0, false
+	}
+	defer windows.CloseHandle(process)
+	var counters windows.IO_COUNTERS
+	if ok, _, _ := getProcessIoCounters.Call(uintptr(process), uintptr(unsafe.Pointer(&counters))); ok == 0 {
+		return 0, false
+	}
+	return counters.ReadTransferCount + counters.WriteTransferCount, true
+}
+
 // ProcessorTime is how much processor time process pid has used, as far as the
 // system says.
 func ProcessorTime(pid int) time.Duration {

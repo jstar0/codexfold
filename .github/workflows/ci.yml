@@ -12,9 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-26.04, windows-2025]
-        code: [before, after]
-        cases: [turn_off_without_a_mount]
+        os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm, windows-2025]
+        code: [after]
+        cases: [""]
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1

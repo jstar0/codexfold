@@ -33,7 +33,13 @@ func TestWatchedServiceHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mountid.Serve(mountid.Own{MountPoint: mount, Identity: func() ([]byte, error) { return []byte(identity), nil }}); err != nil {
+	answer := func() ([]byte, error) {
+		if os.Getenv("CODEXFOLD_TEST_NO_MOUNT") != "" {
+			return nil, os.ErrNotExist
+		}
+		return []byte(identity), nil
+	}
+	if _, err := mountid.Serve(mountid.Own{MountPoint: mount, Identity: answer}); err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("CODEXFOLD_TEST_OPEN") != "" {
@@ -111,6 +117,53 @@ func TestSupervisorEndsAServiceThatHangs(t *testing.T) {
 				t.Errorf("said %q", said)
 			}
 		})
+	}
+}
+
+// A service that answers on its pipe may still wait for its mount for ever.
+func TestThePipeDoesNotAnswerForTheMount(t *testing.T) {
+	for name, without := range map[string]string{"with a mount": "", "without a mount": "yes"} {
+		t.Run(name, func(t *testing.T) {
+			folder := t.TempDir()
+			mount := filepath.Join(folder, "mount")
+			if answered := askOnce(t, mount); answered {
+				t.Error("nobody is there, and the mount answers")
+			}
+			command := exec.Command(os.Args[0], "-test.run=^TestWatchedServiceHelper$")
+			command.Env = append(os.Environ(), "CODEXFOLD_TEST_WATCHED="+folder, "CODEXFOLD_TEST_NO_MOUNT="+without)
+			if err := command.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if _, err := os.Stat(filepath.Join(folder, "ready")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the helper did not start")
+				}
+			}
+			if answered := askOnce(t, mount); answered != (without == "") {
+				t.Errorf("the mount answers: %t", answered)
+			}
+		})
+	}
+}
+
+func askOnce(t *testing.T, mount string) bool {
+	t.Helper()
+	// It has no command "fs look", and ends at once like one that has looked.
+	answered, giveUp, err := askWindowsMount(os.Args[0], mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer giveUp()
+	select {
+	case served := <-answered:
+		return served
+	case <-time.After(10 * time.Second):
+		t.Fatal("no answer")
+		return false
 	}
 }
 
