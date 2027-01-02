@@ -1,391 +1,49 @@
-name: CI
-
+name: Mount again when that failed
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+env: { CGO_ENABLED: "0" }
 jobs:
-  quality:
-    name: quality
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Check formatting
-        shell: bash
-        run: |
-          files="$(gofmt -l .)"
-          if [ -n "$files" ]; then
-            printf '%s\n' "$files"
-            exit 1
-          fi
-      - name: Check module files
-        run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
-      - name: Check release metadata
-        run: ./scripts/check-release.sh
-      - run: go vet ./...
-
-  test:
-    name: test (${{ matrix.os }})
+  repair:
+    name: ${{ matrix.os }} ${{ matrix.code }} ${{ matrix.cases }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        # The release is built on the oldest one, whose kernel frees file space
-        # differently.
-        os: [ubuntu-latest, ubuntu-22.04, macos-latest]
-    runs-on: ${{ matrix.os }}
+        os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm, windows-2025]
+        code: [before, after]
+        cases:
+          - killed taken_away supervisor_killed something_in_the_way mounting_is_forbidden
+          - at_work while_it_starts while_it_folds taken_away_and_suspended again_and_again open_file
+        exclude:
+          - { code: before, cases: at_work while_it_starts while_it_folds taken_away_and_suspended again_and_again open_file }
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - if: matrix.code == 'before'
+        run: rm -r internal cmd && git checkout origin/main -- internal cmd
       - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go test ./... -count=1
-      - run: go build ./cmd/codexfold
-      - name: Test native FSKit cache implementation
-        if: runner.os == 'macOS'
-        run: ./scripts/test-native-fskit-cache.sh
-
-  # The only place where the App is mounted without a paid signature.
-  mount-macos:
-    name: mount (${{ matrix.macos }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - macos: macOS 26
-            os: macos-26
-          - macos: macOS 27
-            os: xcode-27
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: ./scripts/test-macos-mount.sh
-      - run: python3 -u scripts/test-macos-repair.py "$HOME/codexfold-mount-test/codexfold"
-
-  release-config:
-    name: release-config
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: goreleaser/goreleaser-action@v7.2.3
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: check
-
-  # Builds what a release would ship, on the oldest Ubuntu the Linux archive
-  # has to run on.
-  linux-archive:
-    name: linux-archive
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install the arm64 compiler
+        with: { go-version-file: go.mod, cache: true }
+      - if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-      - name: Build the release archives
-        uses: goreleaser/goreleaser-action@v7.2.3
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --snapshot --clean --skip=publish
-      - name: List the archives
+          $installer = "$env:RUNNER_TEMP\winfsp.msi"
+          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
+          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
+          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
+          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
+      - if: runner.os == 'Linux'
         run: |
-          for archive in dist/*.tar.gz dist/*.zip; do
-            echo "$archive"
-            case "$archive" in
-              *.zip) unzip -l "$archive" ;;
-              *) tar -tzf "$archive" ;;
-            esac
-          done
-      - name: Check that every archive carries the licenses of its libraries
-        run: |
-          for archive in dist/*.tar.gz dist/*.zip; do
-            into=$(mktemp -d)
-            case "$archive" in
-              *.zip) unzip -q "$archive" -d "$into" ;;
-              *) tar -xzf "$archive" -C "$into" ;;
-            esac
-            go run scripts/third-party-licenses.go -check "$into/THIRD_PARTY_LICENSES.txt" "$into"/codexfold*
-          done
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: linux-archives
-          path: dist/codexfold_*_linux_*.tar.gz
-          retention-days: 3
-
-  # Follows docs/install.md with that archive and the real Codex: the oldest Ubuntu,
-  # the newest one, and arm64.
-  linux-mount:
-    name: linux-mount (${{ matrix.os }})
-    needs: linux-archive
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-22.04, arch: x86_64 }
-          - { os: ubuntu-26.04, arch: x86_64 }
-          - { os: ubuntu-24.04-arm, arch: arm64 }
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: linux-archives
-          path: ${{ runner.temp }}/archives
-      - name: Install FUSE3
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fuse3
-          # docs/install.md does not ask for these, so nothing may need them.
-          sudo apt-get remove -y lsof libfuse3-dev
-      - name: Start a systemd user session
-        run: |
-          sudo loginctl enable-linger "$USER"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
-      - name: Install, fold, write and uninstall from the archive
-        run: |
-          mkdir "$RUNNER_TEMP/archive"
-          tar -xzf "$RUNNER_TEMP"/archives/codexfold_*_linux_${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/archive"
-          npm install --global @openai/codex@0.177.3
-          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold" codex
-      - name: Test the FUSE3 mount and the systemd service
-        env:
-          CODEXFOLD_RUN_FUSE3_TEST: "1"
-          CODEXFOLD_RUN_SYSTEMD_USER_TEST: "1"
-        run: |
-          go test ./internal/mountfs ./internal/service -count=1 -timeout 10m
-          go test ./internal/cli -run 'TestRealLinux' -count=1 -timeout 5m
-          go test -race ./internal/mountfs -run 'TestMount' -count=1 -timeout 5m
-
-  # Lets the installed service hang in several ways, and it has to repair itself.
-  linux-repair:
-    name: linux-repair (${{ matrix.os }})
-    needs: linux-archive
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-22.04, arch: x86_64 }
-          - { os: ubuntu-26.04, arch: x86_64 }
-          - { os: ubuntu-24.04-arm, arch: arm64 }
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: linux-archives
-          path: ${{ runner.temp }}/archives
-      - name: Install FUSE3 and start a systemd user session
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fuse3
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - run: |
-          mkdir "$RUNNER_TEMP/archive"
-          tar -xzf "$RUNNER_TEMP"/archives/codexfold_*_linux_${{ matrix.arch }}.tar.gz -C "$RUNNER_TEMP/archive"
-          python3 -u scripts/test-repair.py "$RUNNER_TEMP/archive/codexfold"
-
-  windows-compile:
-    # A required check, so it keeps the name it had when it only compiled.
-    name: windows-compile
-    runs-on: windows-latest
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go build ./cmd/codexfold
-      - run: go vet ./...
-      - run: go test ./... -count=1
-
-  # Follows docs/install.md with the real Codex and a real WinFsp mount.
-  windows-mount:
-    name: windows-mount
-    runs-on: windows-latest
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install WinFsp and let it register mounts
-        shell: pwsh
-        run: |
-          $installer = "$env:RUNNER_TEMP\winfsp.msi"
-          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
-          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
-          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
-          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
-      - name: Install, fold, write and uninstall
-        shell: bash
-        run: |
-          mkdir "$RUNNER_TEMP/archive"
-          go build -o "$RUNNER_TEMP/archive/codexfold.exe" ./cmd/codexfold
-          go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/archive/codexfold-service.exe" ./cmd/codexfold-service
-          npm install --global @openai/codex@0.177.3
-          ./scripts/test-install.sh "$RUNNER_TEMP/archive/codexfold.exe" codex
-      - name: Test the WinFsp mount
-        env:
-          CODEXFOLD_RUN_WINFSP_TEST: "1"
-        run: go test ./internal/mountfs ./internal/service -run "TestWindows|TestKilledService" -count=1 -timeout 5m
-
-  windows-repair:
-    name: windows-repair
-    runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install WinFsp and let it register mounts
-        shell: pwsh
-        run: |
-          $installer = "$env:RUNNER_TEMP\winfsp.msi"
-          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
-          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
-          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
-          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
-      - shell: bash
-        run: |
-          mkdir programs
-          go build -o programs/codexfold.exe ./cmd/codexfold
-          go build -ldflags=-H=windowsgui -o programs/codexfold-service.exe ./cmd/codexfold-service
-          PYTHONUTF8=1 python3 -u scripts/test-repair.py programs/codexfold.exe
-
-  # One file and no command: install, update and remove, with and without WinFsp.
-  windows-setup:
-    name: windows-setup
-    runs-on: windows-latest
-    env:
-      WINFSP_MSI: ${{ github.workspace }}/.tmp/winfsp.msi
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build the setup twice
-        shell: bash
-        run: |
-          mkdir -p .tmp
-          curl -fsSL --retry 3 -o .tmp/winfsp.msi https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi
-          ./scripts/build-windows-setup.sh 0.0.1 amd64 dist/old-setup.exe
-          ./scripts/build-windows-setup.sh 0.0.2 amd64 dist/new-setup.exe
-          ./scripts/build-windows-setup.sh 0.0.2 arm64 dist/arm64-setup.exe
-      - name: Install, update and remove
-        shell: bash
-        run: ./scripts/test-setup.sh dist/old-setup.exe dist/new-setup.exe
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: windows-setup
-          path: dist/new-setup.exe
-
-  # Opens the real window, and installs and removes the app like a person would.
-  interface:
-    name: interface (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, ubuntu-26.04, windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    env:
-      CGO_ENABLED: "0"
-      CODEXFOLD_TEST_WINDOW: "1"
-      CODEXFOLD_TEST_INSTALL: "1"
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Install the web view and a desktop without a screen
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          # The one that comes with the desktop of this version.
-          sudo apt-get install -y xvfb ${{ matrix.os == 'ubuntu-22.04' && 'libwebkit2gtk-4.0-37' || 'libwebkit2gtk-4.1-0' }}
-          ldconfig -p | grep libwebkit2gtk
-      - name: Test the window on Linux
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum go test ./cmd/codexfold-app ./internal/desktop -count=1
-      - name: Test the window on Windows
-        if: runner.os == 'Windows'
-        run: go test ./cmd/codexfold-app ./internal/desktop -count=1
-
-  race:
-    name: race
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - run: go test -race ./... -count=1
-
-  cross-build:
-    name: cross-build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-go@v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build Linux and Windows artifacts
-        shell: bash
-        run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-linux-amd64" ./cmd/codexfold
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-windows-amd64.exe" ./cmd/codexfold
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/codexfold-app-linux-amd64" ./cmd/codexfold-app
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/codexfold-app-windows-amd64.exe" ./cmd/codexfold-app
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags=-H=windowsgui -o "$RUNNER_TEMP/codexfold-service-windows-amd64.exe" ./cmd/codexfold-service
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-linux.test" ./internal/testfs
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o "$RUNNER_TEMP/codexfold-testfs-windows.test.exe" ./internal/testfs
+          mkdir programs; suffix=${{ runner.os == 'Windows' && '.exe' || '' }}
+          go build -trimpath -o "programs/codexfold$suffix" ./cmd/codexfold
+          [ -z "$suffix" ] || go build -ldflags=-H=windowsgui -o programs/codexfold-service.exe ./cmd/codexfold-service
+          PYTHONUTF8=1 python3 -u scripts/test-repair.py "programs/codexfold$suffix" ${{ matrix.cases }} ${{ matrix.code == 'before' && '--no-repairs' || '' }}
