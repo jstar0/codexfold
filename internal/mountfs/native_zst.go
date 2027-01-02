@@ -150,6 +150,13 @@ func (f *Filesystem) ConvertNativeZst(store string, prepared nativezst.Prepared)
 	})
 }
 
+// RestoreNativeZst gives a folded .zst its own bytes back.
+func (f *Filesystem) RestoreNativeZst(path string) error {
+	f.renameMu.Lock()
+	defer f.renameMu.Unlock()
+	return f.restoreFoldedNative(path)
+}
+
 // FinishNativeZst completes a conversion that stopped after its marker. The
 // served bytes are proven before the lock is taken.
 func (f *Filesystem) FinishNativeZst(ctx context.Context, source *nativezst.Source, file nativezst.NativeFile) error {
