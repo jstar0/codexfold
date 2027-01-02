@@ -17,7 +17,7 @@ def do_mount():
             if said: print(f"   mounted after {time.time() - begin:.1f} s, before that {said}", flush=True)
             return
         said.append((result.returncode, result.stderr.strip()[-90:])); time.sleep(0.3)
-    raise SystemExit(f"no mount: {said}")
+    raise TimeoutError(f"no mount in 30 s: {len(said)} times, {said[0]}, {said[-1]}")
 class Reader:
     """Reads a file all the time, as Codex would, and notes when it got no answer."""
     def __init__(self):
@@ -41,7 +41,10 @@ def clean():
     shutil.rmtree(COPY, ignore_errors=True); shutil.rmtree(os.path.expanduser("~/.Trash/CodexFoldFSKit.app"), ignore_errors=True); time.sleep(4)
 def copy(): must("ditto", APP, COPY)
 def register(path): must(LS, "-f", "-R", "-trusted", path)
-def case(name, do, before=None, mount_last=False):
+def case(name, *how, **more):
+    try: one(name, *how, **more)
+    except Exception as error: print(f"   {time.strftime('%T')} {name}: FAILED {error!r}"[:400], flush=True)
+def one(name, do, before=None, mount_last=False):
     clean()
     if before: before()
     if mount_last: do(); do_mount()
@@ -63,8 +66,8 @@ must("hdiutil", "create", "-volname", "CodexFoldTest", "-srcfolder", folder, IMA
 do_mount(); os.makedirs(f"{mount}/sessions", exist_ok=True); open(f"{mount}/sessions/read.bin", "wb").write(b"r" * 9000)
 started, trash = time.strftime("%F %T"), os.path.expanduser("~/.Trash/CodexFoldFSKit.app")
 known = both(copy, lambda: register(COPY), lambda: time.sleep(3))
-for round in (1, 2):
-    print("== round", round, flush=True)
+for turn in (1, 2):
+    print("== round", turn, flush=True)
     case("nothing is done", lambda: None)
     case("the installed App is registered again", lambda: register(APP))
     case("the installed App is opened", lambda: must("open", "-g", APP))
