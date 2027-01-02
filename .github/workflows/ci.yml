@@ -7,7 +7,7 @@ jobs:
   bytes:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -20,9 +20,12 @@ jobs:
       - run: |
           go test -c -o s.test ./internal/service
           cd internal/service
-          echo "== idle"; ../../s.test -test.run TestBenchBytes | grep BENCH
-          echo "== the test, idle"; for i in $(seq 5); do ../../s.test -test.run 'TestAServiceThatWaitsInItsStartIsEnded/it_waits' | tail -4; done
+          git -C ../.. fetch -q origin main && git -C ../.. worktree add -q ../before FETCH_HEAD && (cd ../../../before && go test -c -o ../before.test ./internal/service)
+          ../../s.test -test.v -test.run 'TestThreadsThatWakeEachOther' | tail -4
           for i in $(seq $(( $(nproc) * 3 ))); do sh -c 'while :; do :; done' & done
-          echo "== busy"; ../../s.test -test.run TestBenchBytes | grep BENCH
-          echo "== the test, busy"; for i in $(seq 20); do ../../s.test -test.run 'TestAServiceThatWaitsInItsStartIsEnded/it_waits' | tail -4; done
+          for round in $(seq 60); do
+            for which in before.test codexfold/s.test; do
+              ../../../$which -test.run 'TestAServiceThatWaitsInItsStartIsEnded' > out.txt 2>&1 && echo "$which ok" || { echo "$which FAILED"; grep "_test.go" out.txt; }
+            done
+          done | sort | uniq -c
           kill $(jobs -p)
