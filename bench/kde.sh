@@ -27,14 +27,19 @@ guest 'mkdir -p ~/.codex && printf "model = \"test\"\n" > ~/.codex/config.toml &
 say "the window, opened from the download folder"
 open() { session 'systemd-run --user --collect --quiet --working-directory=$HOME/download ~/download/codexfold-app'; }
 if guest '! rpm -q webkit2gtk4.1 >/dev/null'; then
-  open; shot no-webkit 6; tray
+  open; shot no-webkit 1; shot no-webkit-later 8; tray
   session '~/download/codexfold-app quit' || true
   guest 'sudo dnf -y install webkit2gtk4.1' >> "$vm/packages.log" 2>&1
   echo "RESULT WebKitGTK had to be installed"
 fi
 open; shot first-window 10; tray
-key tab; shot tab 1; key ret; shot after-enter 5; shot setting-up 25; shot set-up 40
+key tab tab tab; shot tab 1; key ret; shot after-enter 5; shot setting-up 25; shot set-up 40
 tray
+session 'export | grep XDG; for one in ~/.config/plasmarc ~/.config/kdedefaults/plasmarc /etc/xdg/plasmarc /usr/share/kde-settings/kde-profile/default/xdg/plasmarc; do echo "-- $one"; cat $one; done; ls /usr/share/plasma/desktoptheme; grep -A8 "Colors:Window\]" /usr/share/plasma/desktoptheme/*/colors | grep Normal; ls /usr/share/plasma/look-and-feel' || true
+session 'nohup busctl --user monitor --match "interface=org.kde.kconfig.notify" > ~/changes.txt 2>&1 &'
+for style in default breeze-light breeze-dark; do session "plasma-apply-desktoptheme $style"; shot "style-$style" 4; done
+for theme in org.kde.breeze.desktop org.kde.breezedark.desktop org.kde.breezetwilight.desktop; do session "plasma-apply-lookandfeel -a $theme"; shot "theme-$theme" 8; done
+session 'grep -a "Path=\|STRING" ~/changes.txt | head -40; tail -5 ~/.config/plasmarc ~/.config/kdedefaults/plasmarc' || true
 session 'ls ~/.local/bin; ls -l ~/.codex | head; cat ~/.config/autostart/codexfold.desktop; python3 repo/bench/machine.py same "after the window"'
 say "restart"
 restart; ready; shot after-restart 3; tray
@@ -43,5 +48,10 @@ say "the window again, from the app list"
 session 'systemd-run --user --collect --quiet ~/.local/bin/codexfold-app'; shot window-after-restart 8
 session 'item=$(busctl --user list | grep -o "org.kde.StatusNotifierItem-[0-9]*-1" | head -1); busctl --user call $item /StatusNotifierItem/Menu com.canonical.dbusmenu GetLayout iias 0 -- -1 0'
 say "remove the app"
+# The symbol is the one left of the loudspeaker. A click with the right button opens its menu.
+pointer() { monitor "mouse_move $(( $1 * 32767 / 1280 )) $(( $2 * 32767 / 800 ))"; sleep 0.5; monitor "mouse_button $3"; sleep 0.2; monitor "mouse_button 0"; }
+pointer 1012 769 4; shot menu 2; key esc
+session 'python3 repo/bench/machine.py folded; python3 repo/bench/machine.py same "folded from the window"' || true
+shot folded 2
 session '~/.local/bin/codexfold-app remove'; restart; ready; shot removed 3; tray
 guest 'sudo ausearch -m avc,user_avc,selinux_err -i 2>&1 | grep -i "codexfold\|fuse" | tail -20 || true'
