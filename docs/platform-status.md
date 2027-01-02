@@ -162,6 +162,20 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Killed while files are deleted, on December 31, 2026**: the code for v0.6.0-beta.5 on [nine of GitHub's machines with Windows Server](https://github.com/jstar0/codexfold/actions/runs/53029727366), 45 minutes each. Sixteen threads created and deleted files while the service was killed 5,287 times, every 2 to 6 seconds. It ended every time, after 5 seconds at most, and all 200 files on each machine were right at the end. Without the change it stayed behind at the 107th stop.
 
+**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Windows Server 2025, the installed service with 300 generated files went through nearly the same test as on [Linux](#linux), once [before and after the change](https://github.com/jstar0/codexfold/actions/runs/53263574012). CI does this again on every change, with a minute of busy processors and without the busy disk.
+
+| | Before | Now |
+|---|---|---|
+| The service is killed | Back after 3.5 seconds | The same |
+| The service hangs: at work, while it starts, or while it folds | Gone for good | Back after 30 to 34 seconds |
+| The program that keeps the mount running is killed | Back after 37 seconds | Back after 17 seconds. Both depend on when the Task Scheduler looks |
+| The service hangs three times in a row, twice as soon as it starts | | Ended each time, with a longer break after each |
+| The service hangs while a program writes to an open file | | Ended later, after about 70 seconds. Every confirmed write is there. The write that waited got an error, and nothing of it is there. In [another run](https://github.com/jstar0/codexfold/actions/runs/53261349991) one of 870 KB was there in full, although the program got an error |
+| Every processor is busy for ten minutes | | The service goes on. The slowest answer took 7.5 seconds |
+| Sixteen programs write as much as the disk takes, for ten minutes | | The service goes on. The slowest answer took 4.8 seconds |
+
+A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. A disk that stands still was only tested on Linux.
+
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 
 On Windows Server, a [test with a missing object](https://github.com/jstar0/codexfold/actions/runs/52568120411/job/162652727619) used a generated file folded by the service. A development build of v0.6.0-beta.4 restored the verified original and later writes, including after a retry. A short, changed or missing original stopped restoration. A file already at the same path before the mount was left in place along with the managed copy.
