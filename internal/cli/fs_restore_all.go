@@ -525,8 +525,9 @@ func (o *otherService) mayBeAsked(lockPath string) (bool, error) {
 	}
 	silent := !o.silentSince.IsZero()
 	if stopped := now.Sub(o.stoppedSince); stopped <= mountPatience && !(silent && now.Sub(o.silentSince) > mountPatience) {
-		// One that works does something every second.
-		return !patient && !silent && stopped < 5*time.Second, nil
+		// One that works does something every second. One that has just stopped is
+		// not asked, but watched until its time is up.
+		return !patient && !silent && stopped < mountPatience/6, nil
 	}
 	if err := service.EndHanging(lockPath, o.pid); err != nil {
 		return false, err
