@@ -92,6 +92,10 @@ type server struct {
 	creating   map[uint64]uint64 // the mark of whoever created a file that must be new
 }
 
+// changesFolder has the procedures that do something else when they are done twice:
+// create, mkdir, remove, rmdir, rename and link.
+var changesFolder = map[uint32]bool{8: true, 9: true, 12: true, 13: true, 14: true, 15: true}
+
 func newServer(files Files, names *names, options Options) (*server, error) {
 	s := &server{
 		files: files, names: names, options: options, started: time.Now(),
@@ -752,6 +756,7 @@ func (s *server) take(request *decoder, reply *encoder, remove func(string) sysc
 		target := path.Join(directory.path, name)
 		s.opened.drop(s.names.known(target))
 		defer s.names.uncertain(target)()
+		// If it is gone already, macOS tells the program that it worked. It is gone.
 		errno := remove(target)
 		if errno == 0 || errno == syscall.ENOENT {
 			s.names.removed(target)
@@ -787,7 +792,10 @@ func (s *server) rename(request *decoder, reply *encoder) {
 	settled := s.names.uncertain(source, target)
 	errno = s.files.Rename(source, target)
 	if errno == 0 && source != target {
-		s.names.renamed(source, target)
+		// Between two names of one file nothing happens, and both stay.
+		if _, there := s.files.Getattr(source); there == syscall.ENOENT {
+			s.names.renamed(source, target)
+		}
 	}
 	settled()
 	s.status(reply, lost(request, errno))

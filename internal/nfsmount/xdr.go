@@ -12,7 +12,7 @@ var errShort = errors.New("the request is cut off")
 type decoder struct {
 	data []byte
 	err  error
-	// again is true if macOS may have sent this request before.
+	// again is true if the service ended while it worked on this request before.
 	again bool
 }
 

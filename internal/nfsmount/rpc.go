@@ -33,10 +33,6 @@ const (
 	maxRequests = 32
 )
 
-// macOS connects again after a service has ended, and sends at once what was not
-// answered. What comes later than this was not sent before.
-var repeatsEnd = 10 * time.Second
-
 // busyPatience is how long a request waits for a file that something else has,
 // before the program is told.
 var busyPatience = 5 * time.Second
@@ -107,17 +103,15 @@ func (s *server) serve(connection net.Conn) {
 	var requests sync.WaitGroup
 	defer requests.Wait()
 	free := make(chan struct{}, maxRequests)
-	connected := time.Now()
 	for {
 		record, err := readRecord(connection)
 		if err != nil {
 			return
 		}
-		again := time.Since(connected) < repeatsEnd
 		free <- struct{}{}
 		requests.Go(func() {
 			defer func() { <-free }()
-			reply := s.answer(record, again)
+			reply := s.answer(record)
 			if reply == nil {
 				return
 			}
@@ -157,8 +151,8 @@ func readRecord(connection io.Reader) ([]byte, error) {
 }
 
 // answer returns the reply to one call, with room for its length in front.
-func (s *server) answer(record []byte, again bool) (reply []byte) {
-	request := &decoder{data: record, again: again}
+func (s *server) answer(record []byte) (reply []byte) {
+	request := &decoder{data: record}
 	id, kind, rpc := request.uint32(), request.uint32(), request.uint32()
 	program, version, procedure := request.uint32(), request.uint32(), request.uint32()
 	for range 2 { // who asks, and how that is proved; the folder of the socket decides
@@ -189,6 +183,12 @@ func (s *server) answer(record []byte, again bool) (reply []byte) {
 	}
 	if procedure == 0 { // are you there?
 		return header(acceptSuccess).data
+	}
+	if program == programNFS && changesFolder[procedure] {
+		if reply, request.again = s.names.begin(id); reply != nil {
+			return reply
+		}
+		defer func() { s.names.end(id, reply) }()
 	}
 	defer func() {
 		if fault := recover(); fault != nil {
