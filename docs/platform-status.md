@@ -197,7 +197,7 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. A disk that stands still was only tested on Linux.
 
-The service also stays when the mount does not come up. With a file where the mount belongs, [for 12 seconds](https://github.com/jstar0/codexfold/actions/runs/53265666452), there was 1 service instead of 3, and the mount was back 3.7 seconds after the file was gone instead of 4.6.
+The service also stays when the mount does not come up. With a file where the mount belongs, [for 12 seconds](https://github.com/jstar0/codexfold/actions/runs/53265666452), there was 1 service instead of 3, and the mount was back 3.7 seconds after the file was gone instead of 4.6. When a mount that was up is taken away, the service ends and the next one mounts: [back after 3.6 seconds](https://github.com/jstar0/codexfold/actions/runs/53284051480).
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 

@@ -159,7 +159,10 @@ def watches(pid):
 def restart(between=lambda: None):
     """Without waiting until it has started."""
     if WINDOWS:
+        begin = monotonic()
         run(PROGRAM, "fs", "service", "stop", "--apply")
+        if monotonic() - begin > 15:
+            raise AssertionError("the service did not notice that it was asked to end")
         between()
         subprocess.Popen([str(PROGRAM), "fs", "service", "start", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
@@ -686,9 +689,6 @@ def main():
         ordinary = not leads_elsewhere(HOME / "sessions") and not mounted() and same()
         print("turned off:", "every file is the same" if ordinary else "FAILED", flush=True)
         failed = failed or not ordinary
-    if "did not stop in time" in log_text():
-        print("a service that worked had to be ended", flush=True)
-        failed = True
     print("--- service")
     print(log_text()[-12000:])
     if not WINDOWS:
