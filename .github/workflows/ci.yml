@@ -5,24 +5,22 @@ permissions:
   contents: read
 jobs:
   clear:
-    name: ${{ matrix.os }} ${{ matrix.mode }} ${{ matrix.build }} ${{ matrix.round }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.fs }} ${{ matrix.mode }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-26.04]
+        fs: [ext4, btrfs, xfs]
         mode: [delete, replace]
-        build: [main]
-        round: [1, 2]
     defaults: { run: { shell: bash } }
-    env: { MODE: "${{ matrix.mode }}", COUNT: "1000" }
+    env: { MODE: "${{ matrix.mode }}", COUNT: "500" }
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
       - uses: actions/checkout@v7.0.1
         with:
-          ref: 3cd72eb0a0484f013aab6b35a51c6c1e1c22c1f4
+          ref: 781fe9f5c85d7479d4384bbc03c92187afbba8c4
           path: candidate
           persist-credentials: false
       - uses: actions/setup-go@v7.0.0
@@ -32,18 +30,23 @@ jobs:
           git log -1 --oneline
           PYTHONUTF8=1 python3 ../scripts/release-tests/timing.py
           CGO_ENABLED=0 go build -trimpath -o ../codexfold.exe ./cmd/codexfold
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = "$env:RUNNER_TEMP\winfsp.msi"
-          Invoke-WebRequest https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi -OutFile $installer
-          if ((Get-FileHash $installer).Hash -ne "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19") { throw "unexpected WinFsp installer" }
-          $setup = Start-Process msiexec -ArgumentList "/i", $installer, "/qn" -Wait -PassThru -WindowStyle Hidden
-          if ($setup.ExitCode -ne 0) { throw "WinFsp setup failed: $($setup.ExitCode)" }
-          reg add HKLM\SOFTWARE\WOW6432Node\WinFsp /v MountUseMountmgrFromFSD /t REG_DWORD /d 1
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
       - run: |
+          sudo apt-get install -yq btrfs-progs xfsprogs >/dev/null
+          truncate -s 12G disk.img; mkfs.${{ matrix.fs }} -q disk.img
+          mkdir volume; sudo mount -o loop disk.img volume; sudo chown "$USER" volume
+          export TMPDIR="$PWD/volume"; stat -f -c "BENCH on %T" volume; uname -r
+          python3 - <<'PY'
+          import os, tempfile, time
+          def note(folder, i):
+              fd = os.open(f"{folder}/new", os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600); os.write(fd, b"x" * 2000); os.fsync(fd); os.close(fd)
+              os.rename(f"{folder}/new", f"{folder}/note")
+              fd = os.open(folder, os.O_RDONLY); os.fsync(fd); os.close(fd)
+          folder = tempfile.mkdtemp(); began, busy = time.time(), time.process_time()
+          for i in range(500): note(folder, i)
+          print(f"BENCH one note: {1000*(time.time()-began)/500:.2f} ms, {1000*(time.process_time()-busy)/500:.2f} ms processor")
+          PY
           export CODEXFOLD_BENCH="$PWD/bench-out"
           python3 -u scripts/release-tests/clearing.py ./codexfold.exe
       - if: always()
@@ -57,5 +60,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: profile-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.build }}-${{ matrix.round }}
+          name: profile-${{ matrix.fs }}-${{ matrix.mode }}
           path: bench-out/service.pprof
