@@ -153,6 +153,9 @@ func superviseOnce(definition WindowsDefinition, stop windows.Handle, stdout, st
 	}
 	done := make(chan error, 1)
 	go func() { done <- waitProcess(command, log) }()
+	watching, stopWatching := context.WithCancel(context.Background())
+	defer stopWatching()
+	go windowsWatch(definition, command.Process.Pid, log).Run(watching)
 	for {
 		select {
 		case err := <-done:
@@ -163,6 +166,7 @@ func superviseOnce(definition WindowsDefinition, stop windows.Handle, stdout, st
 			break
 		}
 	}
+	stopWatching()
 	asked := interruptConsoleProcess(uint32(command.Process.Pid))
 	select {
 	case <-done:
