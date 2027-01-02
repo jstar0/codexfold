@@ -222,6 +222,7 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 			statusTracker.resume(previous)
 			if since, err := time.Parse(time.RFC3339Nano, previous.SpareSince); err == nil {
 				options.spare = &SpareUse{Since: since, Reason: previous.SpareReason}
+				statusTracker.spare = options.spare // until this one knows better
 			}
 		}
 		defer func() {
@@ -252,7 +253,11 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 	observations := make(chan nativeFSKitSupervisorObservation, 1)
 	reconcileCtx, stopReconciling := context.WithCancel(ctx)
 	defer stopReconciling()
-	go reconcileNativeFSKitContinuously(reconcileCtx, options, operations, observations)
+	reconciled := make(chan struct{})
+	go func() {
+		defer close(reconciled)
+		reconcileNativeFSKitContinuously(reconcileCtx, options, operations, observations)
+	}()
 	current := nativeFSKitSupervisorObservation{state: "recovering", summary: "File service supervision is starting"}
 	ticker := time.NewTicker(options.Interval)
 	defer ticker.Stop()
@@ -272,12 +277,15 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 				options.Event("FSKit supervisor stopped; preserving the owned mount (explicit stop unmounts it)")
 			}
 			writeNativeFSKitSupervisorStatus(options, statusPublisher, statusTracker, "stopped", "File service supervision is stopped; mount preserved", nil)
+			// A try of the extension takes its own mount away first.
+			select {
+			case <-reconciled:
+			case <-time.After(supervisorStopWait):
+			}
 			return nil
 		case observation := <-observations:
 			current = observation
-			if current.state == "healthy" {
-				statusTracker.spare = current.spare
-			}
+			statusTracker.spare = current.spare
 			writeNativeFSKitSupervisorStatus(options, statusPublisher, statusTracker, current.state, current.summary, current.err)
 			// A fresh observation is this interval's publication; restarting the
 			// ticker keeps the channel at one write per interval instead of
@@ -288,6 +296,9 @@ func RunNativeFSKitSupervisor(ctx context.Context, options NativeFSKitSupervisor
 		}
 	}
 }
+
+// supervisorStopWait is less than the 20 seconds that launchd gives a process.
+const supervisorStopWait = 10 * time.Second
 
 // nativeFSKitSupervisorObservation is the latest reconciliation outcome the
 // heartbeat republishes until reconciliation reports a different one.
@@ -334,8 +345,8 @@ func reconcileNativeFSKitContinuously(
 			observation = nativeFSKitSupervisorObservation{state: "recovering", summary: "File service is recovering", err: repairer.silent()}
 		case err == nil:
 			observation = nativeFSKitSupervisorObservation{state: "healthy", summary: "File service is available"}
-			if spare := repairer.spare.use; spare != nil {
-				observation.summary, observation.spare = "File service is available without the FSKit extension", spare
+			if repairer.spare.use != nil {
+				observation.summary = "File service is available without the FSKit extension"
 			}
 		case errors.Is(err, ErrForeignMount):
 			observation = nativeFSKitSupervisorObservation{state: "unavailable", summary: "Another filesystem occupies the session path", err: err}
@@ -343,6 +354,9 @@ func reconcileNativeFSKitContinuously(
 			observation = nativeFSKitSupervisorObservation{state: "recovering", summary: "File service is recovering", err: err}
 		}
 		if observation.state != "" {
+			if observation.spare = repairer.spare.use; observation.spare == nil {
+				observation.spare = repairer.spare.before
+			}
 			select {
 			case observations <- observation:
 			case <-ctx.Done():
@@ -453,7 +467,6 @@ func reconcileNativeFSKit(
 	if mountState.Mounted && !mountState.Owned {
 		return fmt.Errorf("%w: %s", ErrForeignMount, options.MountPoint)
 	}
-	repairer.see(mountState)
 	if mountErr != nil {
 		// A mount-table lookup that ran out of time proves nothing about the
 		// mount. Even MNT_NOWAIT contends with unrelated volumes and with the
@@ -473,6 +486,7 @@ func reconcileNativeFSKit(
 		}
 		return fmt.Errorf("probe native FSKit mount before reconciliation: %w", mountErr)
 	}
+	repairer.see(mountState)
 	daemonErr := operations.DaemonHealthy(ctx, options.ResourcePath)
 	// An owned mount plus a live daemon is healthy. Do not treat a busy FSKit
 	// getattr path as recovery: Codex I/O and the old through-mount probe

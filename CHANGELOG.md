@@ -9,7 +9,8 @@ pre-1.0, so a minor version may contain compatibility changes.
 ### Added
 
 - On macOS, sessions stay usable when macOS does not start the extension of
-  CodexFold, whatever the reason is. When every remedy has failed for a minute,
+  CodexFold or the extension does not answer, whatever the reason is. When every
+  remedy has failed for a minute, or for a few minutes when nothing answers,
   CodexFold mounts them through the NFS client that is part of macOS. This needs no
   administrator, and nothing goes over the network. It is a last resort:
   the App says so once and shows it while it lasts, with the reason in its

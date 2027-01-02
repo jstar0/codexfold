@@ -25,7 +25,7 @@ If the folder is still empty:
 
 ## macOS cannot start the extension of CodexFold
 
-CodexFold tries every remedy it has for about a minute. Then it mounts the sessions without the extension, through the NFS client that is part of macOS. You can go on working, and nothing leaves your Mac. It is only a stopgap: every write waits for the disk, about 4 milliseconds each, and Codex cannot compress old sessions meanwhile. `codexfold fs service status` says since when it is in use, and why.
+CodexFold tries every remedy it has for about a minute, or for a few minutes when the extension does not answer at all. Then it mounts the sessions without the extension, through the NFS client that is part of macOS. You can go on working, and nothing leaves your Mac. It is only a stopgap: every write waits for the disk, about 4 milliseconds each, and Codex cannot compress old sessions meanwhile. `codexfold fs service status` says since when it is in use, and why.
 
 CodexFold tries the extension again after a minute, then less and less often, at last every half hour. When it works, CodexFold goes back to it as soon as no program uses the sessions. If that does not happen:
 

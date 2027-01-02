@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from time import monotonic, sleep
 
 if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -247,6 +248,28 @@ def without_extension():
         raise AssertionError(path.read_bytes())
 
 
+def silent_extension():
+    """Every extension that macOS starts hangs at once. macOS says nothing about it, so each
+    attempt takes a minute, and the sessions are mounted without the extension all the same."""
+    works = threading.Event()
+
+    def freeze():
+        while not works.is_set():
+            extension_hangs()
+            sleep(0.05)
+
+    thread = threading.Thread(target=freeze)
+    thread.start()
+    try:
+        print(f"  a silent extension is given up after {wait_for_mount('nfs', 400):.1f} s", flush=True)
+    finally:
+        works.set()
+        thread.join()
+        for pid in modules():
+            os.kill(pid, signal.SIGCONT)
+    print(f"  with the extension after {wait_for_mount('codexfold', 400):.1f} s", flush=True)
+
+
 def run_supervisor():
     return int(run("lsof", "-t", RESOURCE / "supervisor.lock").split()[0])
 
@@ -286,11 +309,15 @@ def main():
         except AssertionError as error:
             print("open_file:", error)
             failed = True
-    if REPAIRS and first is not None and (not chosen or "without_extension" in chosen):
+    # The second one takes too long for every change.
+    for case in (without_extension, silent_extension):
+        if not REPAIRS or first is None or case.__name__ not in (chosen or ["without_extension"]):
+            continue
         try:
-            without_extension()
+            print(f"{case.__name__}:", flush=True)
+            case()
         except (AssertionError, OSError, RuntimeError) as error:
-            print("without_extension:", repr(error))
+            print(f"{case.__name__}:", repr(error))
             failed = True
     print("--- supervisor")
     print((WORK / "supervisor.log").read_text()[-60000 if failed else -9000:])

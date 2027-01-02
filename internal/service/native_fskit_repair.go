@@ -30,12 +30,12 @@ type NativeFSKitRepairs interface {
 }
 
 const (
-	// Attempts to mount before each remedy. They follow each other quickly,
-	// because most failures right after a login pass by themselves.
+	// Attempts to mount before each remedy, all multiples of the first. They follow
+	// each other quickly, because most failures right after a login pass by themselves.
 	mountAttemptsBeforeRegistration = 3
 	mountAttemptsBeforeRestart      = 6
 	// The strongest remedy is used again after this many attempts.
-	mountAttemptsBetweenRestarts = 30
+	mountAttemptsBetweenRestarts = 30 // also a multiple
 	slowestMountAttempts         = 10 * time.Second
 	mountCommandTimeout          = time.Minute
 	selectionTimeout             = 10 * time.Second
@@ -48,6 +48,7 @@ type nativeFSKitFailure struct {
 	error
 	backend  bool
 	repeated bool // nothing was tried since the last report
+	hung     bool // macOS did not say no, it said nothing
 }
 
 func (f *nativeFSKitFailure) Unwrap() error { return f.error }
@@ -77,7 +78,9 @@ type nativeFSKitRepairer struct {
 	unanswered   time.Time
 	lookupErr    error
 	lastRemedy   time.Time
+	patience     time.Duration // until the next remedy
 	remediesDone int
+	madeAgain    bool // and not one answer since
 }
 
 func newNativeFSKitRepairer(options NativeFSKitSupervisorOptions, operations NativeFSKitOperations) *nativeFSKitRepairer {
@@ -129,14 +132,15 @@ func (r *nativeFSKitRepairer) mount(ctx context.Context) error {
 			r.try(ctx, "register the FSKit extension again", func(ctx context.Context) error { return r.repairs.SelectExtension(ctx, true) })
 		case restarts >= 0 && restarts%mountAttemptsBetweenRestarts == 0:
 			r.try(ctx, "restart the FSKit extension", func(ctx context.Context) error {
-				return errors.Join(r.repairs.StopExtensions(ctx), r.repairs.SelectExtension(ctx, true))
+				// A test mount that was left behind would protect the extension.
+				return errors.Join(r.clearTest(ctx), r.repairs.StopExtensions(ctx), r.repairs.SelectExtension(ctx, true))
 			})
 		}
 	}
 	mountCtx, cancel := context.WithTimeout(ctx, mountCommandTimeout)
 	defer cancel()
 	if err := r.operations.Mount(mountCtx, r.resourcePath, r.mountPoint); err != nil {
-		return &nativeFSKitFailure{error: fmt.Errorf("mount native FSKit volume: %w", err)}
+		return &nativeFSKitFailure{error: fmt.Errorf("mount native FSKit volume: %w", err), hung: mountCtx.Err() != nil}
 	}
 	r.spare.use = nil
 	return nil
@@ -149,13 +153,20 @@ func (r *nativeFSKitRepairer) mounted(err error) error {
 		return nil
 	}
 	var failure *nativeFSKitFailure
-	if errors.As(err, &failure) && failure.repeated {
+	known := errors.As(err, &failure)
+	if known && failure.repeated {
 		return err
 	}
 	if r.mountFailures == 0 {
 		r.firstFailure = time.Now()
 	}
 	r.mountFailures++
+	if known && failure.hung {
+		// It took a minute and is worth as much as the attempts up to the next remedy.
+		for r.mountFailures%mountAttemptsBeforeRegistration != 0 {
+			r.mountFailures++
+		}
+	}
 	pause := r.interval
 	for range r.mountFailures - mountAttemptsBeforeRestart {
 		if pause *= 2; pause >= slowestMountAttempts {
@@ -215,8 +226,8 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 	cancel()
 	if err == nil {
 		r.nextLookup = time.Now().Add(r.limit / 3)
-		r.unanswered, r.lastRemedy, r.remediesDone = time.Time{}, time.Time{}, 0
-		r.spare.used = r.spare.use != nil
+		r.unanswered, r.patience, r.remediesDone, r.madeAgain = time.Time{}, 0, 0, false
+		r.spare.used, r.spare.silent = r.spare.use != nil, nil
 		return false
 	}
 	if ctx.Err() != nil {
@@ -230,11 +241,11 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 	if r.silent() == nil {
 		return false
 	}
-	// What did not help is used less and less often: 3, 6, 12, 24 and 48 minutes apart.
-	if r.remediesDone != 0 && now.Sub(r.lastRemedy) < r.limit<<min(r.remediesDone-1, 4) {
+	if now.Sub(r.lastRemedy) < r.patience {
 		return false
 	}
-	r.lastRemedy = now
+	// What did not help is used less and less often: 3, 6, 12, 24 and 48 minutes apart.
+	r.lastRemedy, r.patience = now, r.limit<<min(r.remediesDone, 4)
 	r.remediesDone++
 	if r.event != nil {
 		r.event(r.lookupErr.Error())
@@ -250,5 +261,13 @@ func (r *nativeFSKitRepairer) lookup(ctx context.Context) bool {
 		gone = err == nil
 		return err
 	})
+	switch {
+	case !gone || r.spare.use != nil:
+	case r.madeAgain || r.spare.used:
+		// Another mount through the extension would be as silent as the last one.
+		r.spare.silent = r.lookupErr
+	default:
+		r.madeAgain, r.patience = true, r.limit/3
+	}
 	return gone
 }
