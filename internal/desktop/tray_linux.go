@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -114,6 +115,7 @@ func (t *linuxTray) run() {
 		{dbus.WithMatchInterface("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, watchName)},
 		{dbus.WithMatchInterface(notesName), dbus.WithMatchMember("ActionInvoked")},
 		{dbus.WithMatchInterface(settingsName), dbus.WithMatchMember("SettingChanged"), dbus.WithMatchArg(0, appearance)},
+		{dbus.WithMatchInterface(kdeChange), dbus.WithMatchMember("ConfigChanged"), dbus.WithMatchObjectPath("/plasmarc")},
 	} {
 		_ = t.bus.AddMatchSignal(match...)
 	}
@@ -139,7 +141,7 @@ func (t *linuxTray) run() {
 				if ours {
 					go t.do("open")
 				}
-			case settingsName + ".SettingChanged":
+			case settingsName + ".SettingChanged", kdeChange + ".ConfigChanged":
 				go t.color()
 			}
 		}
@@ -204,6 +206,7 @@ func (t *linuxTray) notify(title, text string) {
 const (
 	settingsName = "org.freedesktop.portal.Settings"
 	appearance   = "org.freedesktop.appearance"
+	kdeChange    = "org.kde.kconfig.notify"
 )
 
 // prefersDark asks the desktop, which may take seconds when it has to start
@@ -229,18 +232,70 @@ func prefersDark(bus *dbus.Conn) (dark, known bool) {
 }
 
 // color decides the color of the icon. Most panels are dark whatever the
-// windows look like; KDE's and LXQt's follow them.
+// windows look like; LXQt's follows them. KDE's does too, unless its style has
+// its own colors: on Fedora the windows are light and the panel is dark.
 func (t *linuxTray) color() {
 	desktop := strings.ToUpper(os.Getenv("XDG_CURRENT_DESKTOP"))
 	if !strings.Contains(desktop, "KDE") && !strings.Contains(desktop, "LXQT") {
 		return
 	}
-	dark, _ := prefersDark(t.bus)
+	dark, known := false, false
+	if strings.Contains(desktop, "KDE") {
+		dark, known = plasmaPanelDark()
+	}
+	if !known {
+		dark, _ = prefersDark(t.bus)
+	}
 	t.mu.Lock()
 	t.dark = dark
 	t.item.SetMust(itemName, "IconPixmap", t.icon())
 	t.mu.Unlock()
 	_ = t.bus.Emit(itemPath, itemName+".NewIcon")
+}
+
+// plasmaPanelDark reads which style the panel of KDE has and the colors that
+// belong to it. known is false when the style takes the colors of the windows.
+func plasmaPanelDark() (dark, known bool) {
+	home := folderOf("XDG_CONFIG_HOME", ".config")
+	settings := append([]string{home, filepath.Join(home, "kdedefaults")}, foldersOf("XDG_CONFIG_DIRS", "/etc/xdg")...)
+	style := firstSetting(settings, "plasmarc", "Theme", "name")
+	if style == "" {
+		style = "default"
+	}
+	styles := append([]string{folderOf("XDG_DATA_HOME", ".local/share")}, foldersOf("XDG_DATA_DIRS", "/usr/local/share:/usr/share")...)
+	background := firstSetting(styles, filepath.Join("plasma", "desktoptheme", filepath.Base(style), "colors"), "Colors:Window", "BackgroundNormal")
+	var red, green, blue int
+	if _, err := fmt.Sscanf(background, "%d,%d,%d", &red, &green, &blue); err != nil {
+		return false, false
+	}
+	return 299*red+587*green+114*blue < 128*1000, true
+}
+
+func foldersOf(variable, otherwise string) []string {
+	if value := os.Getenv(variable); value != "" {
+		otherwise = value
+	}
+	return filepath.SplitList(otherwise)
+}
+
+// firstSetting finds a value in the first of the folders whose file has it.
+func firstSetting(folders []string, file, group, key string) string {
+	for _, folder := range folders {
+		data, err := os.ReadFile(filepath.Join(folder, file))
+		if err != nil {
+			continue
+		}
+		inGroup := false
+		for line := range strings.Lines(string(data)) {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				inGroup = line == "["+group+"]"
+			} else if name, value, found := strings.Cut(line, "="); inGroup && found && strings.TrimSpace(name) == key {
+				return strings.TrimSpace(value)
+			}
+		}
+	}
+	return ""
 }
 
 func (t *linuxTray) icon() []pixmap {
