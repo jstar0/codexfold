@@ -15,6 +15,7 @@ import (
 // hangingService is a service as the watch sees it.
 type hangingService struct {
 	mounted, silent, stopped, stays bool
+	leftover                        bool // the mount is from a service that is gone
 	open                            string
 	openErr                         error
 	// share of one processor that it uses
@@ -22,7 +23,7 @@ type hangingService struct {
 	worked           time.Duration
 	steps, questions int
 	unanswered, most int // programs that wait for the mount now, and at most
-	waiting          []chan struct{}
+	waiting          []chan bool
 	ended            []time.Duration
 	events           []string
 	begun            time.Time
@@ -32,15 +33,15 @@ func (s *hangingService) watch(t *testing.T) *HangingWatch {
 	s.begun = time.Now()
 	return &HangingWatch{
 		Mounted: func() (bool, error) { return s.mounted, nil },
-		Ask: func() (<-chan struct{}, func(), error) {
+		Ask: func() (<-chan bool, func(), error) {
 			s.questions++
-			answered := make(chan struct{})
+			answered := make(chan bool, 1)
 			if s.silent {
 				s.unanswered++
 				s.most = max(s.most, s.unanswered)
 				s.waiting = append(s.waiting, answered)
 			} else {
-				close(answered)
+				answered <- !s.leftover
 			}
 			return answered, func() { s.unanswered-- }, nil
 		},
@@ -82,6 +83,7 @@ func TestAServiceThatWorksIsNeverEnded(t *testing.T) {
 	for name, s := range map[string]*hangingService{
 		"mounted":        {mounted: true},
 		"still starting": {},
+		"still starting, and the last mount is there": {mounted: true, leftover: true},
 		// A busy service may be without a turn when it is looked at.
 		"mounted and without progress": {mounted: true, stopped: true},
 	} {
@@ -101,6 +103,7 @@ func TestAServiceThatHangsIsEndedAfterTheLimit(t *testing.T) {
 	}{
 		"the mount is silent":                  {hangingService{mounted: true, silent: true}, 3 * time.Minute, 5 * time.Minute},
 		"stopped before it has a mount":        {hangingService{stopped: true}, 3 * time.Minute, 5 * time.Minute},
+		"and the last mount is still there":    {hangingService{stopped: true, mounted: true, leftover: true}, 3 * time.Minute, 5 * time.Minute},
 		"it still does something every second": {hangingService{mounted: true, silent: true, share: 0.02}, 3 * time.Minute, 5 * time.Minute},
 		"a file is open":                       {hangingService{mounted: true, silent: true, open: "editor (process 7)"}, 10 * time.Minute, 12 * time.Minute},
 		"the system does not say what is open": {hangingService{mounted: true, silent: true, openErr: errors.New("no permission")}, 3 * time.Minute, 5 * time.Minute},
@@ -124,11 +127,11 @@ func TestAServiceThatAnswersLateIsNotEnded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &hangingService{mounted: true}
 		watch := s.watch(t)
-		watch.Ask = func() (<-chan struct{}, func(), error) {
-			answered := make(chan struct{})
+		watch.Ask = func() (<-chan bool, func(), error) {
+			answered := make(chan bool, 1)
 			go func() {
 				time.Sleep(150 * time.Second)
-				close(answered)
+				answered <- true
 			}()
 			return answered, func() {}, nil
 		}
@@ -210,7 +213,7 @@ func TestTheNextWatchKnowsWhatDidNotHelp(t *testing.T) {
 		// One that answers for a moment may hang again. One that goes on does not.
 		s.silent = false
 		for _, answered := range s.waiting {
-			close(answered)
+			answered <- true
 		}
 		run(second, 2*time.Minute)
 		if record := second.record(); record.Times != 3 {
@@ -268,9 +271,9 @@ func TestOneLostQuestionEndsNothing(t *testing.T) {
 		s := &hangingService{mounted: true}
 		watch := s.watch(t)
 		ask := watch.Ask
-		watch.Ask = func() (<-chan struct{}, func(), error) {
+		watch.Ask = func() (<-chan bool, func(), error) {
 			if s.questions++; s.questions == 2 {
-				return make(chan struct{}), func() {}, nil
+				return make(chan bool), func() {}, nil
 			}
 			return ask()
 		}

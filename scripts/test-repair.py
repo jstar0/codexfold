@@ -170,7 +170,8 @@ def mend():
 
 
 def again_and_again():
-    """Each time that did not help makes the next break longer."""
+    """Each time that did not help makes the next break longer. The later ones hang
+    as soon as they start, while the mount of the last one is still there."""
     times = []
     for _ in range(3):
         until("a service", lambda: service() and watches(service()) and mounted())

@@ -92,7 +92,7 @@ func addFSWatchServiceCommand(parent *cobra.Command) {
 			watch := &service.HangingWatch{
 				Limit:      limit,
 				Mounted:    func() (bool, error) { return service.MountPresent(mount) },
-				Ask:        func() (<-chan struct{}, func(), error) { return mountid.Ask(mount) },
+				Ask:        func() (<-chan bool, func(), error) { return mountid.AskService(mount) },
 				Progress:   func() string { return service.ProcessProgress(pid) },
 				Processor:  func() time.Duration { return service.ProcessorTime(pid) },
 				OpenFile:   func() (string, error) { return service.OpenFileInMount(mount) },
