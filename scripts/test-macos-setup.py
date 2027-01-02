@@ -91,9 +91,11 @@ def is_set_up():
     return json.loads(run(APP / "Contents/Helpers/codexfold", "setup", "status", "--json"))["active"]
 
 
-def folded():
-    numbers = CODEX / "fold-store/fs/status/storage.json"
-    return json.loads(numbers.read_text()).get("logical_bytes", 0) if numbers.exists() else 0
+def numbers():
+    """How large the folded sessions were, and what CodexFold takes up now."""
+    written = HOME / "Library/Group Containers/group.vip.jstar.codexfold/status/storage.json"
+    told = json.loads(written.read_text()) if written.exists() else {}
+    return told.get("logical_bytes", 0), told.get("physical_bytes", 0)
 
 
 def main():
@@ -122,7 +124,11 @@ def main():
     name = "sessions/2027/01/01/new.jsonl"
     files[name] = b"made-up and new\n" * 200
     (CODEX / name).write_bytes(files[name])
-    wait_for("the old sessions are folded", lambda: folded() > 0, 420)
+    wait_for("the old sessions are folded", lambda: numbers()[0] > 0, 420)
+    compare(files)
+    wait_for("that saves space", lambda: numbers()[1] < numbers()[0], 900)
+    print("   before and after, in bytes:", *numbers(), flush=True)
+    picture("4-folded")
     compare(files)
 
     step("update the App where it is")
