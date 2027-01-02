@@ -77,7 +77,9 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
-**Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
+**KDE, on January 2, 2027**, after v0.6.0-beta.5: on Fedora 45 with KDE Plasma 6.8 on Wayland, in a virtual machine with 300 generated files, by [a program that presses the keys, moves the mouse and takes pictures](https://github.com/jstar0/codexfold/actions/runs/53302355121). The window opens and turns CodexFold on. The tray icon appears, a click opens the window, and the right button opens the menu. It can be seen on light and dark panels and [changes with them](https://github.com/jstar0/codexfold/actions/runs/53300323213). After a restart it is there again by itself. Removing the app leaves nothing of it. Without WebKitGTK, which Fedora with KDE does not have, a notification says what to install. Until CodexFold is turned on, the window has the general icon of Wayland in its title bar.
+
+**Not tested**: everyday use over a long time, desktops other than GNOME and KDE, KDE on X11, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
 
 ## macOS
 

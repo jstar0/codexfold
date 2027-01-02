@@ -18,7 +18,7 @@ CodexFold 在本机运行一个小型文件系统，Codex 的会话文件夹由�
 
 2. 退出 Codex，点“启用 CodexFold”。还缺什么、什么时候可以重新打开 Codex，窗口里都会写。
 
-这样就装好了。两个程序已经放进 `~/.local/bin`，下载的文件夹可以删掉。托盘里能看省了多少，也能开关自动折叠。Debian 和 Fedora 的 GNOME 没有托盘，从应用列表里打开 CodexFold。窗口打不开的话，运行 `sudo apt install libwebkit2gtk-4.1-0`。
+这样就装好了。两个程序已经放进 `~/.local/bin`，下载的文件夹可以删掉。托盘里能看省了多少，也能开关自动折叠。Debian 和 Fedora 的 GNOME 没有托盘，从应用列表里打开 CodexFold。窗口打不开，是缺 WebKitGTK。运行 `sudo apt install libwebkit2gtk-4.1-0`；Fedora 上是 `sudo dnf install webkit2gtk4.1`，Arch 上是 `sudo pacman -S webkit2gtk-4.1`。
 
 窗口里还可以关掉 Codex 自带的压缩，两种一起用反而更占空间，原因见[设置](settings.zh-CN.md#codex-自带的压缩)。
 
