@@ -358,15 +358,22 @@ func TestMenu(t *testing.T) {
 	}
 }
 
-// Right after setting up there is nothing to save yet, and zero says nothing.
+// After setting up nothing is folded for a while, whether there are sessions or
+// not, and zero says nothing.
 func TestNothingFoldedYet(t *testing.T) {
 	english, state := Language{"en", "en"}, examples()["new"]
-	shown := english.view(state)
-	if shown.Sizes != nil || shown.Empty == nil || *shown.Empty != (emptyView{"No folded sessions yet", "Sessions fold automatically after 1 hour of inactivity."}) {
-		t.Errorf("%+v", shown.Empty)
+	for name, state := range map[string]snapshot{"no sessions": state, "sessions as they were": examples()["waiting"]} {
+		shown := english.view(state)
+		if shown.Sizes != nil || shown.Empty == nil || *shown.Empty != (emptyView{"No folded sessions yet", "Sessions fold automatically after 1 hour of inactivity."}) {
+			t.Errorf("%s: %+v", name, shown.Empty)
+		}
+		if english.menu(state)[0].Text != "No folded sessions yet" || english.tooltip(state) != "No folded sessions yet" {
+			t.Error(name, english.menu(state)[0].Text, english.tooltip(state))
+		}
 	}
-	if english.menu(state)[0].Text != "No folded sessions yet" || english.tooltip(state) != "No folded sessions yet" {
-		t.Error(english.menu(state)[0].Text, english.tooltip(state))
+	folded := examples()["waiting"]
+	if *folded.Sessions = 1; english.view(folded).Sizes == nil {
+		t.Error("one session is folded, and that is not said")
 	}
 	for _, settings := range []Settings{{Idle: "1h"}, {Enabled: true, Idle: "1h", ArchivedOnly: true}} {
 		if state.Settings = settings; english.view(state).Empty.Detail != "" {
