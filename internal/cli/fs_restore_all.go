@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -136,12 +137,18 @@ func newFSRestoreAllCommand() *cobra.Command {
 			}
 			result, err := restoreAll(command.Context(), home, store, mount, nativeRoot, apply)
 			// Said whatever became of the rest: the store may be deleted next.
-			// The files of such sessions are looked for in the mount too.
-			var stored []string
-			listErr := mountHealthProbe(mount)
-			if !errors.Is(listErr, mountid.ErrSilent) {
-				stored, listErr = storedOnly(command.Context(), home, store, nativeRoot)
-			}
+			silent := sync.OnceValue(func() error {
+				if err := mountHealthProbe(mount); errors.Is(err, mountid.ErrSilent) {
+					return err
+				}
+				return nil
+			})
+			stored, listErr := storedOnly(command.Context(), home, store, nativeRoot, func(path string) error {
+				if leadsInto(path, mount) {
+					return silent()
+				}
+				return nil
+			})
 			result.StoredOnly, err = stored, errors.Join(err, listErr)
 			if jsonOutput {
 				if writeErr := writeJSON(command, result); writeErr != nil {
@@ -525,8 +532,9 @@ func (o *otherService) mayBeAsked(lockPath string) (bool, error) {
 	}
 	silent := !o.silentSince.IsZero()
 	if stopped := now.Sub(o.stoppedSince); stopped <= mountPatience && !(silent && now.Sub(o.silentSince) > mountPatience) {
-		// One that works does something every second.
-		return !patient && !silent && stopped < 5*time.Second, nil
+		// One that works does something every second. One that has just stopped is
+		// not asked, but watched until its time is up.
+		return !patient && !silent && stopped < mountPatience/6, nil
 	}
 	if err := service.EndHanging(lockPath, o.pid); err != nil {
 		return false, err
@@ -583,7 +591,11 @@ func plainReason(reason string) string {
 // is listed as well. The record of a session that got its file back outside the
 // store stays, and is not listed: the file has a record of its own once it is
 // folded again.
-func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, error) {
+//
+// hangs says whether looking up a path would never return, because it leads
+// through a mount that does not answer. That only counts when nothing else says
+// where the content of a session is.
+func storedOnly(ctx context.Context, home, store, nativeRoot string, hangs func(path string) error) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Dir(fold.ManifestPath(store, "any")))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -623,8 +635,18 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 				continue
 			}
 		}
-		if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
-			continue
+		// While CodexFold is on, an ordinary file is under the native root, and
+		// its own path leads through the mount.
+		if native, err := canonicalNativeRoute(home, nativeRoot, manifest.Session.RolloutPath); err == nil {
+			if info, err := os.Lstat(native); err == nil && info.Mode().IsRegular() {
+				continue
+			}
+		}
+		unknown := hangs(manifest.Session.RolloutPath)
+		if unknown == nil {
+			if _, err := os.Stat(manifest.Session.RolloutPath); err == nil {
+				continue
+			}
 		}
 		if bySize == nil {
 			if bySize, err = sessionFilesBySize(home, nativeRoot); err != nil {
@@ -641,11 +663,61 @@ func storedOnly(ctx context.Context, home, store, nativeRoot string) ([]string, 
 				break
 			}
 		}
+		if !moved && unknown != nil {
+			return nil, fmt.Errorf("look for the file of session %s: %w", id, unknown)
+		}
 		if !moved {
 			found = append(found, id)
 		}
 	}
 	return found, nil
+}
+
+// leadsInto reports whether path leads to or through the mount, and follows the
+// links in it. It never touches the mount, which may not answer.
+func leadsInto(path, mount string) bool {
+	mounts := []string{filepath.Clean(mount)}
+	if parent, err := realFolder(filepath.Dir(mount)); err == nil {
+		mounts = append(mounts, filepath.Join(strings.TrimPrefix(parent, `\\?\`), filepath.Base(mount)))
+	}
+	path = filepath.Clean(path)
+	for range 40 { // as many links as Linux follows
+		root := filepath.VolumeName(path) + string(filepath.Separator)
+		if !strings.HasPrefix(path, root) {
+			return true // Nobody knows where it leads.
+		}
+		at, rest, linked := root, path[len(root):], false
+		for rest != "" && !linked {
+			var name string
+			name, rest, _ = strings.Cut(rest, string(filepath.Separator))
+			next := filepath.Join(at, name)
+			if slices.ContainsFunc(mounts, func(mount string) bool {
+				return next == mount || runtime.GOOS == "windows" && strings.EqualFold(next, mount)
+			}) {
+				return true
+			}
+			info, err := os.Lstat(next)
+			if err != nil {
+				return false // Nothing is there, so nothing is looked up behind it.
+			}
+			if info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+				at = next
+				continue
+			}
+			target, err := os.Readlink(next)
+			if err != nil {
+				return true
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(at, target)
+			}
+			path, linked = filepath.Join(target, rest), true
+		}
+		if !linked {
+			return false
+		}
+	}
+	return true
 }
 
 // writtenBack returns the hashes of the records whose sessions got an ordinary

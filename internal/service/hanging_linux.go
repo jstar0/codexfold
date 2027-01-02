@@ -11,18 +11,34 @@ import (
 // supervisor does that.
 const CanEndHanging = true
 
-// ProcessProgress changes whenever process pid runs, even for a moment. It is
-// empty when the system does not say.
-func ProcessProgress(pid int) string {
-	// How long each thread has run and waited for a processor, and how often.
-	threads, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/schedstat", pid))
+// ProcessProgress changes when process pid runs. It is empty when the system does
+// not say.
+func ProcessProgress(pid int) string { return processProgress(fmt.Sprintf("/proc/%d", pid)) }
+
+// processProgress uses what every kernel counts: how often each thread gave up
+// the processor, and the processor time for one that never does. schedstat would
+// be more exact, but some kernels have the file and leave it at zero.
+func processProgress(folder string) string {
 	var progress strings.Builder
+	threads, _ := filepath.Glob(filepath.Join(folder, "task", "*", "status"))
 	for _, thread := range threads {
-		value, err := os.ReadFile(thread)
-		if err != nil {
-			continue // The thread has just ended, which is progress too.
+		// One that is missing has just ended, which is progress too.
+		status, _ := os.ReadFile(thread)
+		for line := range strings.Lines(string(status)) {
+			if strings.Contains(line, "ctxt_switches:") {
+				progress.WriteString(line)
+			}
 		}
-		progress.Write(value)
 	}
-	return progress.String()
+	if progress.Len() == 0 {
+		return ""
+	}
+	// The name of the program stands in brackets and may hold anything. utime
+	// and stime are the 12th and 13th field after it.
+	stat, _ := os.ReadFile(filepath.Join(folder, "stat"))
+	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
+	if len(fields) < 13 {
+		return ""
+	}
+	return progress.String() + fields[11] + " " + fields[12]
 }
