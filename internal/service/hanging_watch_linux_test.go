@@ -145,3 +145,42 @@ func endStuckService(t *testing.T, open bool, atLeast, atMost time.Duration) {
 		t.Errorf("said last: %q", last)
 	}
 }
+
+// Go wakes its own threads with eight bytes. A service that waits does that all
+// the time, and the more often the busier the computer is.
+func TestThreadsThatWakeEachOtherAreNoWork(t *testing.T) {
+	out, in, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	defer in.Close()
+	transferred := func() uint64 {
+		bytes, known := ProcessTransferred(os.Getpid())
+		if !known {
+			t.Skip("the system does not say")
+		}
+		return bytes
+	}
+	const often = 20_000
+	before := transferred()
+	for range often {
+		if _, err := in.Write(make([]byte, wakeBytes)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Read(make([]byte, wakeBytes)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waited := transferred()
+	// Looking itself reads a little.
+	if waited-before > often/4 {
+		t.Errorf("waking %d times counts as %d bytes", often, waited-before)
+	}
+	if err := os.WriteFile(filepath.Join(t.TempDir(), "work"), make([]byte, 10*often), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if worked := transferred() - waited; worked < 9*often {
+		t.Errorf("writing %d bytes counts as %d", 10*often, worked)
+	}
+}
