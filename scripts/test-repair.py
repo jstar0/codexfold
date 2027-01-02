@@ -109,9 +109,10 @@ def process_runs(pid):
 
 
 def silent_pipe(name):
-    """Whoever reads from it waits. It has room for one, and lasts as long as this program."""
-    if kernel.CreateNamedPipeW(name, 2, 0, 1, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
-        raise ctypes.WinError(ctypes.get_last_error())
+    """Whoever reads from it waits. It lasts as long as this program. Following a link to it takes more than one."""
+    for _ in range(16):
+        if kernel.CreateNamedPipeW(name, 2, 0, 255, 256, 256, 0, None) in (None, wintypes.HANDLE(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def stop_process(pid):
