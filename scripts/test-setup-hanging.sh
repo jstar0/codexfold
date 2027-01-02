@@ -93,7 +93,7 @@ reg query "$winfsp" /v "$setting" | grep -q 0x1 || fail "WinFsp may not register
 step "the service hangs"
 for root in "$expected" "$CODEX_HOME"; do printf 'appended after folding\n' >> "$root/sessions/2026/01/02/rollout-1.jsonl"; done
 same
-powershell -NoProfile -Command 'Add-Type -Namespace N -Name T -MemberDefinition "[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr h);"; foreach ($p in Get-Process codexfold) { "$($p.Id) " + [N.T]::NtSuspendProcess($p.Handle) }'
+python scripts/release-tests/suspend.py
 sleep 3
 step "remove"
 began=$SECONDS
