@@ -1,0 +1,16 @@
+name: Bench browse
+on: { push: { branches: [bench/mac-browse] } }
+permissions: { contents: read }
+jobs:
+  browse:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: bash scripts/browse.sh
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "browse-${{ matrix.os }}", path: pictures, retention-days: 3 }
