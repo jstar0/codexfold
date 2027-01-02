@@ -19,15 +19,17 @@ def shot(name):
     time.sleep(3); subprocess.run(["screencapture", "-x", f"{shots}/{name}.png"])
 def again(*options):
     sh("umount", mount); time.sleep(1); return sh("mount", *options, resource, mount)
-print("== as now: -F -o nobrowse"); sh("mount", "-F", "-o", "nobrowse", "-t", "codexfoldnative", resource, mount); tell("now"); shot("1-now")
-for how in (["-t", "codexfoldnative", "-o", "nobrowse"], ["-F", "-t", "codexfoldnative", "-o", "nobrowse"], ["-F", "-t", "codexfoldnative", "-o", "nobrowse,nodev,nosuid"], ["-F", "-t", "codexfoldnative", "-o", "rdonly,nobrowse"]):
-    print("==", *how)
-    if again(*how) == 0: tell("after")
-print("== plain, then mount -u"); again("-F", "-t", "codexfoldnative"); tell("plain"); sh("mount", "-u", "-o", "nobrowse", mount); tell("after -u")
-for name in (stat().name.decode(), "lifs", "codexfold"):
-    flags = (stat().flags & 0x0fffffff) | UPDATE | DONTBROWSE
-    print(f"== the system call, type {name}, flags {flags:#x}")
-    r = libc.mount(name.encode(), mount.encode(), flags, None); print("   returns", r, os.strerror(ctypes.get_errno()) if r else ""); tell("after")
-shot("2-after-call")
-open(f"{mount}/made-up", "w").write("still writable\n"); print("   writes:", open(f"{mount}/made-up").read().strip())
-print("== hidden root"); print("   flags of the root:", oct(os.stat(mount).st_flags)); sh("chflags", "hidden", mount); print("   flags of the root:", oct(os.stat(mount).st_flags)); subprocess.run(["killall", "Finder"]); time.sleep(4); shot("3-hidden-root")
+
+def flags():
+    for name in ("", "sessions"):
+        try: print(f"   flags of /{name}:", hex(os.stat(f"{mount}/{name}").st_flags), flush=True)
+        except OSError as error: print(f"   /{name}:", error, flush=True)
+for name, options in (("1-hidden-plain", []), ("2-hidden-nobrowse", ["-o", "nobrowse"])):
+    print("==", name)
+    if os.path.ismount(mount): sh("umount", mount); time.sleep(1)
+    sh("mount", "-F", *options, "-t", "codexfoldnative", resource, mount); tell("now"); flags(); shot(name)
+    print("   files:", sorted(os.listdir(mount)))
+    # Is it in the sidebar or in an open panel?
+    script = 'use framework "Foundation"\nset u to current application\'s NSURL\'s fileURLWithPath:"%s"\nset {ok, v} to u\'s getResourceValue:(reference) forKey:(current application\'s NSURLVolumeIsBrowsableKey) |error|:(missing value)\nreturn v as text' % mount
+    sh("osascript", "-e", script)
+    sh("osascript", "-e", 'tell application "Finder" to get name of every disk')
