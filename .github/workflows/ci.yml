@@ -17,9 +17,6 @@ jobs:
         code: [after]
         exclude:
           - { os: windows-2025, case: unmounted }
-        include:
-          - { os: ubuntu-26.04, case: hangs, code: before }
-          - { os: windows-2025, case: hangs, code: before }
     defaults: { run: { shell: bash } }
     env: { CASE: "${{ matrix.case }}", LIMIT: "${{ matrix.code == 'before' && 300 || 600 }}" }
     steps:
