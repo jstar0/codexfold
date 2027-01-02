@@ -37,6 +37,10 @@ const (
 // answered. What comes later than this was not sent before.
 var repeatsEnd = 10 * time.Second
 
+// busyPatience is how long a request waits for a file that something else has,
+// before the program is told.
+var busyPatience = 5 * time.Second
+
 // Answers to a call as a whole (RFC 5531).
 const (
 	acceptSuccess         = 0
@@ -183,9 +187,8 @@ func (s *server) answer(record []byte, again bool) (reply []byte) {
 	case procedures[procedure] == nil && procedure != 0:
 		return header(acceptProcUnavailable).data
 	}
-	out := header(acceptSuccess)
 	if procedure == 0 { // are you there?
-		return out.data
+		return header(acceptSuccess).data
 	}
 	defer func() {
 		if fault := recover(); fault != nil {
@@ -193,9 +196,15 @@ func (s *server) answer(record []byte, again bool) (reply []byte) {
 			reply = header(acceptSystemError).data
 		}
 	}()
-	procedures[procedure](request, out)
-	if request.err != nil {
-		return header(acceptGarbage).data
+	for deadline := time.Now().Add(busyPatience); ; time.Sleep(20 * time.Millisecond) {
+		// Nothing has happened yet when the file is busy, and no lock is held here.
+		call, out := *request, header(acceptSuccess)
+		procedures[procedure](&call, out)
+		if call.err != nil {
+			return header(acceptGarbage).data
+		}
+		if !out.busy || time.Now().After(deadline) {
+			return out.data
+		}
 	}
-	return out.data
 }
