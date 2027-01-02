@@ -73,6 +73,8 @@ Every platform is still a preview. This page says what has been tested on each s
 | A file is where the mount belongs, for 12 seconds | 6 services. Back after 1.1 to 1.7 seconds | 1 service. Back after 3.1 to 3.3 seconds |
 | The mount is taken away | Back after 2.3 to 2.5 seconds | Back after 1.3 seconds |
 
+`fuse3` was also [removed for about a minute](https://github.com/jstar0/codexfold/actions/runs/53290172635) and installed again, on Ubuntu 22.04 and 26.04. The mount was back as soon as the package was. The window says after ten seconds that the package is missing; that was tested with made-up answers of the service.
+
 **The tray icon and window**: CI opens the real window on Ubuntu 22.04 and 26.04, and installs and removes the app. It was also used by hand on Ubuntu 26.04 with GNOME, in light and dark, with large text, in English and Chinese.
 
 **Not tested**: everyday use over a long time, KDE and other desktops, a power cut on a physical machine, the Codex desktop app and editor extensions, and distributions other than Ubuntu and Debian.
@@ -164,6 +166,7 @@ Not tested: a question or message that macOS itself may show about a network vol
 | Updating to a program that does not work | The old one is put back, files unchanged |
 | Less than 5 GB free | Folding does not start, and continues by itself once there is room |
 | A completely full disk | Every folded file can be read. A write fails, and what was there is unchanged. Turning off is refused, and nothing changes |
+| Deleting folded files on a completely full disk, with four programs that go on writing, for three minutes, on January 2, 2027 | [Before](https://github.com/jstar0/codexfold/actions/runs/53290076579), the first deletion seemed to work and the file stayed. [Now](https://github.com/jstar0/codexfold/actions/runs/53291966070), 980 deletions were refused for want of space, and the 165 files that programs were told are deleted were gone |
 | Killing or restarting the service on the full disk | Folded files can still be read. A file whose last writes could not be recorded yet is listed and reports an error, for a few seconds or until there is room, then it is complete |
 | Restarting the computer right after writing to folded files, once | The service starts by itself at sign-in, files unchanged. Turning off afterwards works |
 | Turning off right after folding, in 22 new homes | Works at the first try, files unchanged |
@@ -199,6 +202,8 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. A disk that stands still was only tested on Linux.
 
 The service also stays when the mount does not come up. With a file where the mount belongs, [for 12 seconds](https://github.com/jstar0/codexfold/actions/runs/53265666452), there was 1 service instead of 3, and the mount was back 3.7 seconds after the file was gone instead of 4.6. When a mount that was up is taken away, the service ends and the next one mounts: [back after 3.6 seconds](https://github.com/jstar0/codexfold/actions/runs/53284051480).
+
+When WinFsp is removed and [installed again](https://github.com/jstar0/codexfold/actions/runs/53290172635) while the service goes on trying, the mount is back after 7 seconds. Before, it took 251.
 
 **Tested on every change**: CI installs CodexFold with the setup on a Windows Server that has no WinFsp, turns it on by command, folds, updates and removes it, and does it again on one that has WinFsp and next to a made-up task of another user. It also runs the real Codex CLI through the same steps as on Linux, and opens the tray program on Windows 11 and Windows Server 2025.
 

@@ -27,8 +27,9 @@ const (
 	// CodexFold repairs the service and the mount by itself, and nobody can do
 	// anything meanwhile. It is a failure when that has not helped for this long.
 	blockedAfter = 5 * time.Minute
-	// Only a person can make room on a full disk, so that is said soon.
-	diskFailsAfter = 10 * time.Second
+	// Only a person can make room on a full disk or install a missing package, so
+	// that is said soon.
+	personNeededAfter = 10 * time.Second
 	// After a start or a wake every report is as old as the sleep.
 	settlesIn = 30 * time.Second
 
@@ -74,6 +75,7 @@ type snapshot struct {
 	Health    Health
 	Parts     []part
 	Problem   string // "", "disk", "service" or "sessions"
+	Missing   string // a package without which nothing can be mounted
 
 	Sizes    *sizes
 	Sessions *int
@@ -87,6 +89,12 @@ type snapshot struct {
 	Managed *fskitstatus.Snapshot
 	Check   *checkResult
 	Free    int64
+}
+
+// nothingFolded is also true when there are many sessions, all of them still as
+// they were. The sizes count those as well.
+func (s snapshot) nothingFolded() bool {
+	return s.Sizes != nil && s.Sizes.Saved() == 0 && (s.Sessions == nil || *s.Sessions == 0)
 }
 
 type part struct {
@@ -115,6 +123,7 @@ type monitor struct {
 	diskSince         time.Time
 	asked             time.Time
 	answer            *checkResult
+	missing           string
 	managed           *fskitstatus.Snapshot
 	diskFull          bool
 	totals            *totals
@@ -145,7 +154,7 @@ func (m *monitor) refresh(now time.Time) (state snapshot, notify bool) {
 	if readJSON(m.statusPath("managed"), &managed) {
 		m.managed = &managed
 	}
-	state = snapshot{Store: m.store, Managed: m.managed, Check: m.answer, Unsaved: m.unsaved}
+	state = snapshot{Store: m.store, Managed: m.managed, Check: m.answer, Missing: m.missing, Unsaved: m.unsaved}
 	if readJSON(m.statusPath("storage"), &storage) && storage.LogicalBytes != nil && storage.PhysicalBytes != nil {
 		state.Sizes = &sizes{Original: *storage.LogicalBytes, OnDisk: *storage.PhysicalBytes}
 	}
@@ -239,7 +248,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	}
 	since(&m.wrongSince, wrong && !settling, now)
 	since(&m.diskSince, m.diskFull && !settling, now)
-	blocked := lasts(m.wrongSince, now, blockedAfter)
+	blocked := lasts(m.wrongSince, now, blockedAfter) || m.missing != "" && lasts(m.wrongSince, now, personNeededAfter)
 
 	state.Parts = []part{access, sessions, daemon}
 	for index := range state.Parts {
@@ -261,7 +270,7 @@ func (m *monitor) judge(state *snapshot, now time.Time, fresh bool) {
 	switch {
 	case m.diskFull:
 		state.Problem, state.Health = "disk", max(state.Health, Recovering)
-		if lasts(m.diskSince, now, diskFailsAfter) {
+		if lasts(m.diskSince, now, personNeededAfter) {
 			state.Health = Failed
 		}
 	case state.Health >= Recovering && fresh && access.Health == Healthy:

@@ -31,7 +31,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   say so, that nothing is lost, and what helps.
 - On Linux and Windows, the window and the tray do the same. Before, they said after
   ten seconds that something needs attention, although CodexFold was still repairing
-  it. A full disk is still said at once, because only a person can make room.
+  it. A full disk is still said at once, because only a person can make room. So is
+  a missing `fuse3` or WinFsp: the window and the notification name it, instead of
+  asking for a restart that does not help.
 - A file that a program puts in the place of a folded one is folded after the same
   idle time as any other file, an hour by default. Before, it was folded within
   about ten seconds, so a program that replaces a file every minute caused a fold
@@ -49,6 +51,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   FSKit.
 - On macOS, an update that did not say where the App is put a second one into
   `~/Applications` when the first was elsewhere. It now replaces the one in use.
+- On Linux and Windows, the window said for the first hour that 0 KB were saved and
+  that the sessions take up more than before. It now says when folding begins, until
+  the first session is folded.
 - A round of folding failed when a deleted session was cleared away in the moment
   in which the list of sessions was read, and nothing was folded until the next one.
 - A round of folding also reported a failure, without one, when a deleted session was
@@ -75,6 +80,9 @@ pre-1.0, so a minor version may contain compatibility changes.
 - On Linux and Windows, a service that could not mount its file system ended and was
   started again every few seconds, and read the whole store each time. It now stays
   and tries again, with breaks of up to ten seconds, until the cause is gone.
+- When WinFsp was missing and then installed, a service that was already running
+  did not find it. `setup status` also took WinFsp for installed after it had been
+  removed, as long as the setting was there that CodexFold had changed.
 - Turning CodexFold off failed when its file system could not be mounted, for
   example without access to `/dev/fuse` or after WinFsp was removed, and the
   session folders went on leading nowhere. `fs restore-all --apply` now writes every
@@ -97,6 +105,9 @@ pre-1.0, so a minor version may contain compatibility changes.
   write to it until there was room again. This happened to files that had been folded
   shortly before. Nothing was lost. Reading now uses what was put in place when the
   file was folded, and needs no room any more.
+- On Windows, a program that deleted a folded file on a full disk heard that it
+  worked, but the file stayed. It is now told that there is no space, or the file
+  is really gone.
 
 ## [0.6.0-beta.5] - 2027-01-01
 

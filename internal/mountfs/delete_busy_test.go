@@ -145,6 +145,34 @@ func TestADeletionThatFailsLeavesTheFile(t *testing.T) {
 	}
 }
 
+// Windows asks before it deletes, and the answer is the last thing that the
+// program hears.
+func TestAskingWhetherAFileCanBeDeleted(t *testing.T) {
+	filesystem, _, _, route, source := namespaceFixture(t)
+	if errno := filesystem.CanUnlink(route); errno != syscall.EPERM {
+		t.Fatalf("without anything that records it: %v", errno)
+	}
+	filesystem.SetSessionDeletionPublisher(func(vfs.SessionState, string) error { return nil })
+	full := error(syscall.ENOSPC)
+	filesystem.SetSessionDeletionRoom(func(string) error { return full })
+	if errno := filesystem.CanUnlink(route); errno != syscall.ENOSPC {
+		t.Fatalf("on a full disk: %v", errno)
+	}
+	full = nil
+	if errno := filesystem.CanUnlink(route); errno != 0 {
+		t.Fatal(errno)
+	}
+	if got := namespaceRead(t, filesystem, route); string(got) != string(source) {
+		t.Fatal("asking has changed the file")
+	}
+	if errno := filesystem.CanUnlink(path.Dir(route)); errno != 0 {
+		t.Fatalf("a folder: %v", errno)
+	}
+	if errno := filesystem.CanUnlink(route + ".none"); errno != syscall.ENOENT {
+		t.Fatalf("a file that is not there: %v", errno)
+	}
+}
+
 // A name that was deleted and is used again must be there for the program that
 // creates it, whatever the background work does in between.
 func TestCreatingAFileWithADeletedNameNeverFails(t *testing.T) {

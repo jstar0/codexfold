@@ -154,6 +154,30 @@ func TestTroubleIsToldOnceAfterFiveMinutes(t *testing.T) {
 	}
 }
 
+// Nobody but a person can install a package, so that is not waited for.
+func TestAMissingPackageIsToldSoon(t *testing.T) {
+	b := newBench(t)
+	b.healthy()
+	b.answer(false)
+	busy := func() { b.sessions("healthy", 1) }
+	b.monitor.missing = "fuse3"
+	if state := b.pass(5*time.Second, busy); state.Health != Recovering || b.told != 0 {
+		t.Fatalf("%v, told %d times", state.Health, b.told)
+	}
+	if state := b.pass(10*time.Second, busy); state.Health != Failed || state.Missing != "fuse3" || b.told != 1 {
+		t.Fatalf("%v %q, told %d times", state.Health, state.Missing, b.told)
+	}
+	// It is there again, and the mount follows.
+	b.monitor.missing = ""
+	if state := b.pass(5*time.Second, busy); state.Health != Recovering || b.told != 1 {
+		t.Fatalf("%v, told %d times", state.Health, b.told)
+	}
+	b.answer(true)
+	if state := b.pass(time.Minute, busy); state.Health != Healthy || b.told != 1 {
+		t.Fatalf("%v, told %d times", state.Health, b.told)
+	}
+}
+
 // A repair that helps in time is never told.
 func TestARepairIsNotTold(t *testing.T) {
 	b := newBench(t)
@@ -182,6 +206,9 @@ func TestNeedsAttentionOnlyOnAFullDisk(t *testing.T) {
 		}
 	}
 	if title, text := language.notice(states["failed"]); title != "Sessions unavailable" || text != "Nothing is lost. Please restart your computer." {
+		t.Errorf("%q, %q", title, text)
+	}
+	if title, text := language.notice(states["no-package"]); title != "Sessions unavailable" || text != "Nothing is lost. Please install fuse3, and the sessions come back." {
 		t.Errorf("%q, %q", title, text)
 	}
 	if title, text := language.notice(states["disk"]); title != "CodexFold needs attention" || text != language.text("diskSpaceExhausted") {
@@ -331,15 +358,22 @@ func TestMenu(t *testing.T) {
 	}
 }
 
-// Right after setting up there is nothing to save yet, and zero says nothing.
+// After setting up nothing is folded for a while, whether there are sessions or
+// not, and zero says nothing.
 func TestNothingFoldedYet(t *testing.T) {
 	english, state := Language{"en", "en"}, examples()["new"]
-	shown := english.view(state)
-	if shown.Sizes != nil || shown.Empty == nil || *shown.Empty != (emptyView{"No folded sessions yet", "Sessions fold automatically after 1 hour of inactivity."}) {
-		t.Errorf("%+v", shown.Empty)
+	for name, state := range map[string]snapshot{"no sessions": state, "sessions as they were": examples()["waiting"]} {
+		shown := english.view(state)
+		if shown.Sizes != nil || shown.Empty == nil || *shown.Empty != (emptyView{"No folded sessions yet", "Sessions fold automatically after 1 hour of inactivity."}) {
+			t.Errorf("%s: %+v", name, shown.Empty)
+		}
+		if english.menu(state)[0].Text != "No folded sessions yet" || english.tooltip(state) != "No folded sessions yet" {
+			t.Error(name, english.menu(state)[0].Text, english.tooltip(state))
+		}
 	}
-	if english.menu(state)[0].Text != "No folded sessions yet" || english.tooltip(state) != "No folded sessions yet" {
-		t.Error(english.menu(state)[0].Text, english.tooltip(state))
+	folded := examples()["waiting"]
+	if *folded.Sessions = 1; english.view(folded).Sizes == nil {
+		t.Error("one session is folded, and that is not said")
 	}
 	for _, settings := range []Settings{{Idle: "1h"}, {Enabled: true, Idle: "1h", ArchivedOnly: true}} {
 		if state.Settings = settings; english.view(state).Empty.Detail != "" {
