@@ -58,6 +58,7 @@ type app struct {
 	setup       setup
 	asking      bool      // "setup status" has not answered yet
 	asked       time.Time // when it was asked last
+	lookedFor   time.Time // when a missing package was looked for last
 	compression *compressionView
 	turn        int    // counts the changes to it; only the latest one shows
 	turning     int    // changes that have not been answered
@@ -214,6 +215,7 @@ func (a *app) refresh() {
 	open := a.monitor.history.open()
 	state, notify := a.monitor.refresh(now)
 	a.last = state
+	a.lookForMissing(now)
 	if notify {
 		a.tray.notify(a.language.notice(state))
 		a.told = true
@@ -547,6 +549,25 @@ func (a *app) lookSetup(now time.Time) {
 		}
 		if a.setup.phase != setupUnknown {
 			a.refresh()
+		}
+	}, "setup", "status", "--json")
+}
+
+// lookForMissing asks whether a package is missing, for as long as sessions
+// cannot be opened. Then a restart does not help, and only a person can.
+func (a *app) lookForMissing(now time.Time) {
+	if !a.last.Connected || a.last.Health < Recovering {
+		a.monitor.missing = ""
+		return
+	}
+	if now.Sub(a.lookedFor) < 2*answersIn {
+		return
+	}
+	a.lookedFor = now
+	a.ask(answersIn, func(output []byte) {
+		var status setupStatus
+		if json.Unmarshal(output, &status) == nil {
+			a.monitor.missing = status.Missing
 		}
 	}, "setup", "status", "--json")
 }

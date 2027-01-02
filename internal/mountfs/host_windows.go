@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"path"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jstar0/codexfold/internal/buildid"
 	"github.com/jstar0/codexfold/internal/fskitproto"
+	"github.com/jstar0/codexfold/internal/junction"
 	"github.com/jstar0/codexfold/internal/mountid"
 	"github.com/winfsp/cgofuse/fuse"
 	"golang.org/x/sys/windows"
@@ -174,6 +176,25 @@ func mountHost(ctx context.Context, options HostOptions) (result error) {
 		made := os.Mkdir(probe, 0o700)
 		_ = os.Remove(probe)
 		fmt.Fprintln(os.Stderr, "BENCH mount point:", there, "another folder:", made)
+		_ = os.Mkdir(probe, 0o700)
+		linked := junction.Set(probe, `\??\`+filepath.Dir(options.MountPoint), "probe")
+		_ = os.Remove(probe)
+		made = os.Mkdir(probe, 0o700)
+		name := make([]uint16, 64)
+		volume, _ := windows.UTF16PtrFromString(`C:\`)
+		named := windows.GetVolumeNameForVolumeMountPoint(volume, &name[0], uint32(len(name)))
+		point, _ := windows.UTF16PtrFromString(probe + `\`)
+		mounted := windows.SetVolumeMountPoint(point, &name[0])
+		_ = windows.DeleteVolumeMountPoint(point)
+		_ = os.Remove(probe)
+		fmt.Fprintln(os.Stderr, "BENCH junction:", linked, "folder:", made, "volume:", named, "mount manager:", mounted)
+		big := filepath.Join(filepath.VolumeName(options.MountPoint)+`\`, "System Volume Information")
+		entries, err := os.ReadDir(big)
+		fmt.Fprintln(os.Stderr, "BENCH", err)
+		for _, entry := range entries {
+			info, _ := entry.Info()
+			fmt.Fprintln(os.Stderr, "BENCH", entry.Name(), info.Size())
+		}
 		return errors.New("WinFsp could not mount the filesystem; it needs administrator rights, or its MountUseMountmgrFromFSD setting, to register the mount with Windows")
 	}
 	// Ctrl+Break is how the service is asked to end. Once a mount was up, WinFsp

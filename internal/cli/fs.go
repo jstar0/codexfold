@@ -1228,6 +1228,7 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					}
 					reportRouteBackfill(command.ErrOrStderr(), plan)
 				}
+				var notForgotten error
 				if canonicalNamespace {
 					// Finish an interrupted retirement or purge: a named entry
 					// whose object no longer exists must not keep claiming its path.
@@ -1235,8 +1236,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 						_, registered := expectedManaged[id]
 						return managedObjectGone(store, id, hidden, registered)
 					}); err != nil {
-						observation.Fatal = errors.Join(observation.Fatal, fmt.Errorf("forget routes of retired managed sessions: %w", err))
-						return observation
+						// The disk may be full. The names wait, and the other files
+						// have to be served all the same.
+						notForgotten = fmt.Errorf("forget routes of retired managed sessions: %w", err)
 					}
 				}
 				profileStep("manifest-repair-and-route-backfill")
@@ -1411,6 +1413,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					known[state.SessionID] = managed.State().Generation
 					knownPacks[state.SessionID] = resolver.Generation()
 					delete(pendingRecovery, state.SessionID)
+				}
+				if notForgotten != nil {
+					notLoaded = append(notLoaded, notForgotten)
 				}
 				for _, err := range notLoaded {
 					_, _ = fmt.Fprintln(command.ErrOrStderr(), "BENCH not loaded:", err)
@@ -1604,6 +1609,11 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 			} else {
 				startEnrollment()
 				mountOnce := func(ctx context.Context, ready func()) error {
+					// A process that looked for WinFsp once and did not find it never
+					// finds it again, also when somebody installs it meanwhile.
+					if name := service.MissingDriver(); name != "" {
+						return fmt.Errorf("%s is not installed", name)
+					}
 					mounted := endUnlessMounted(command.ErrOrStderr(), silenceLimit)
 					defer mounted()
 					return mountfs.Mount(ctx, mountfs.HostOptions{MountPoint: mount, StorageRoot: store, Filesystem: filesystem, Foreground: foreground, OperationRecorder: operationRecorder, Activity: managedStatus.activity, Ready: func() {
