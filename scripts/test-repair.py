@@ -145,13 +145,15 @@ def watches(pid):
         return []
 
 
-def restart():
+def restart(between=lambda: None):
     """Without waiting until it has started."""
     if WINDOWS:
         run(PROGRAM, "fs", "service", "stop", "--apply")
+        between()
         subprocess.Popen([str(PROGRAM), "fs", "service", "start", "--apply"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         run("systemctl", "--user", "stop", UNIT)
+        between()
         run("systemctl", "--user", "start", "--no-block", UNIT)
 
 
@@ -233,6 +235,45 @@ def killed():
 def supervisor_killed():
     """The task scheduler starts it again within a minute."""
     run("taskkill", "/F", "/IM", "codexfold-service.exe")
+
+
+def services_during(name, seconds):
+    """Each one reads the whole store before it can mount."""
+    seen, end = set(), monotonic() + seconds
+    while monotonic() < end:
+        seen.add(service())
+        sleep(0.1)
+    if mounted():
+        raise AssertionError("there is a mount")
+    print(f"{name}: {len(seen - {0})} services in {seconds} s without a mount", flush=True)
+    return seen - {0}
+
+
+def something_in_the_way():
+    """A file is where the mount belongs, until somebody takes it away."""
+    def put():
+        MOUNT.mkdir(exist_ok=True)
+        MOUNT.chmod(0o700)
+        (MOUNT / "in the way").write_text("made up")
+    restart(put)
+    until("a service", service)
+    seen = services_during("something_in_the_way", 12)
+    MOUNT.chmod(0o700)
+    (MOUNT / "in the way").unlink()
+    if REPAIRS and len(seen) != 1:
+        raise AssertionError("the service did not stay")
+
+
+def mounting_is_forbidden():
+    """Nobody but the administrator may mount for a while."""
+    run("sudo", "chmod", "600", "/dev/fuse")
+    try:
+        taken_away()
+        seen = services_during("mounting_is_forbidden", 60)
+    finally:
+        run("sudo", "chmod", "666", "/dev/fuse")
+    if REPAIRS and len(seen) != 2:  # the second one begins after 25 seconds
+        raise AssertionError("the service did not stay")
 
 
 def taken_away_and_suspended():
@@ -491,7 +532,8 @@ def main():
         status = Path(f"/proc/{child}/status").read_text()
         print("the watch:", *[line.split(None, 1)[1] for line in status.splitlines() if line.startswith(("VmRSS", "RssAnon", "VmData"))], flush=True)
     cases = [killed, at_work, while_it_starts, while_it_folds]
-    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended]
+    cases += [supervisor_killed] if WINDOWS else [taken_away, taken_away_and_suspended, mounting_is_forbidden]
+    cases += [something_in_the_way]
     for case in cases if not failed else []:
         if CHOSEN and case.__name__ not in CHOSEN:
             continue
