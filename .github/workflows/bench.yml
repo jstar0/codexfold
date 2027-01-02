@@ -1,0 +1,28 @@
+name: Bench full disk on macOS
+on: { push: { branches: [bench/mac-full-disk] } }
+permissions: { contents: read }
+jobs:
+  full:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, xcode-27] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.0.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: |
+          df -h /
+          hdiutil create -size 9g -type SPARSE -fs APFS -volname small ~/small
+          hdiutil attach -owners on ~/small.sparseimage | tail -1
+          sudo chown "$(id -u):$(id -g)" /Volumes/small; sudo mdutil -i off /Volumes/small || true
+          go build -o codexfold ./cmd/codexfold
+          ./scripts/install-unsigned-macos-app.sh
+          df -h /Volumes/small
+          # Right after the installation macOS needs a moment until it mounts.
+          r="$HOME/Library/Group Containers/group.vip.jstar.codexfold/first"; w=$HOME/first; mkdir -p "$r" "$w/home/sessions" "$w/mount"
+          ./codexfold fs serve --apply --canonical-namespace --frontend native-fskit --codex-home "$w/home" --store "$w/store" --mount "$w/mount" --native-root "$w/native" --fskit-resource "$r" > first.log 2>&1 &
+          for i in $(seq 60); do perl -e 'alarm 20; exec @ARGV' mount -F -t codexfoldnative "$r" "$w/mount" && break; sleep 1; done
+          echo "mounted after $i attempts"; umount "$w/mount"; kill %1; wait || true
+          python3 -u scripts/release-tests/full_disk.py ./codexfold /Volumes/small
+      - if: always()
+        run: df -h / /Volumes/small; ls -la /Volumes/small/codex/fold-store/fs | head -30; mount | grep codexfold
