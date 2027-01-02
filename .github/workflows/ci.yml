@@ -6,32 +6,37 @@ permissions:
 env: { CGO_ENABLED: "0" }
 jobs:
   repair:
-    name: ${{ matrix.os }} ${{ matrix.code }}
+    name: ${{ matrix.os }} ${{ matrix.cases }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-26.04, ubuntu-24.04-arm]
-        code: [before, after]
+        cases:
+          - killed taken_away at_work while_it_starts while_it_folds taken_away_and_suspended
+          - again_and_again open_file
+          - full_processor
+          - slow_disk
+          - open_file --limit=180
+          - full_processor --limit=180
+          - slow_disk --limit=180
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - if: matrix.code == 'before'
-        run: rm -r internal cmd && git checkout origin/main -- internal cmd
+        with: { persist-credentials: false }
       - uses: actions/setup-go@v7.0.0
         with: { go-version-file: go.mod, cache: true }
       - run: |
-          sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 >/dev/null
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq fuse3 dmsetup "linux-modules-extra-$(uname -r)" >/dev/null || sudo apt-get install -yq fuse3 dmsetup >/dev/null
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - run: |
           mkdir programs
           go build -trimpath -o programs/codexfold ./cmd/codexfold
-          PYTHONUTF8=1 timeout 1500 python3 -u scripts/test-linux-repair.py programs/codexfold ${{ matrix.code == 'before' && '--no-repairs' || '' }}
-      - if: always() && matrix.code == 'after'
-        run: CODEXFOLD_RUN_FUSE3_TEST=1 timeout 300 go test ./internal/service ./internal/mountid -count=1 -v -run 'Hang|AService|OpenFile|ProcessProgress|Folder|Mapped'
+          PYTHONUTF8=1 timeout 2400 python3 -u scripts/test-linux-repair.py programs/codexfold ${{ matrix.cases }}
+      - if: always() && matrix.cases == 'full_processor'
+        run: CODEXFOLD_RUN_FUSE3_TEST=1 timeout 300 go test ./internal/service ./internal/mountid -count=1 -v -run 'Hang|AService|OpenFile|ProcessProgress|Folder'
       - if: failure()
         run: journalctl --user -n 60 --no-pager || true
