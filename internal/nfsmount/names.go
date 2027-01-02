@@ -48,7 +48,7 @@ type names struct {
 	moving []uint64 // the files that are being renamed or deleted
 
 	answers map[uint32]*answer
-	order   []uint32 // the requests in answers, the oldest first
+	order   []*answer // the same ones, the oldest first
 
 	kept   string // where the table is kept
 	record func(string)
@@ -60,9 +60,13 @@ type names struct {
 // maxAnswers is far more than are on their way at once.
 const maxAnswers = 256
 
+// answer belongs to one request. Its number alone would not do: macOS counts on,
+// and may come by it again after a restart of the computer.
 type answer struct {
-	reply []byte
-	done  chan struct{} // closed when there is a reply; nil if the service ended before
+	id      uint32
+	request uint64 // the checksum of what it asks for
+	reply   []byte
+	done    chan struct{} // closed when there is a reply; nil if the service ended before
 }
 
 // openNames goes on with the table at path, or begins a new one.
@@ -108,8 +112,8 @@ func (n *names) write(path string) (*os.File, error) {
 			_, _ = out.WriteString(nameLine(id, name))
 		}
 	}
-	for _, id := range n.order {
-		_, _ = out.WriteString(answerLine(id, n.answers[id].reply))
+	for _, request := range n.order {
+		_, _ = out.WriteString(request.line())
 	}
 	if err := out.Flush(); err != nil {
 		return nil, errors.Join(err, file.Close())
@@ -177,7 +181,7 @@ func nameLine(id uint64, name string) string {
 	return strconv.FormatUint(id, 10) + " " + strconv.Quote(name) + "\n"
 }
 
-func answerLine(id uint32, reply []byte) string { return fmt.Sprintf("reply %d %x\n", id, reply) }
+func (a *answer) line() string { return fmt.Sprintf("reply %d %d %x\n", a.id, a.request, a.reply) }
 
 // load reads the table. It returns where its last complete line ends.
 func (n *names) load() (complete int64, err error) {
@@ -197,13 +201,17 @@ func (n *names) load() (complete int64, err error) {
 	for line := range strings.Lines(rest) {
 		line = strings.TrimSuffix(line, "\n")
 		if reply, found := strings.CutPrefix(line, "reply "); found {
-			number, text, _ := strings.Cut(reply, " ")
-			id, idErr := strconv.ParseUint(number, 10, 32)
-			content, err := hex.DecodeString(text)
-			if idErr != nil || err != nil {
+			fields := strings.Split(reply, " ")
+			if len(fields) != 3 {
 				return 0, nil // as above
 			}
-			earlier := n.answer(uint32(id))
+			id, idErr := strconv.ParseUint(fields[0], 10, 32)
+			request, requestErr := strconv.ParseUint(fields[1], 10, 64)
+			content, err := hex.DecodeString(fields[2])
+			if idErr != nil || requestErr != nil || err != nil {
+				return 0, nil
+			}
+			earlier, _ := n.answer(uint32(id), request)
 			if len(content) != 0 {
 				earlier.reply, earlier.done = content, make(chan struct{})
 				close(earlier.done)
@@ -223,46 +231,56 @@ func (n *names) load() (complete int64, err error) {
 	return int64(len(data)), nil
 }
 
-// answer returns the entry of request id, a new one if it has none.
-func (n *names) answer(id uint32) *answer {
-	if earlier := n.answers[id]; earlier != nil {
-		return earlier
+// answer returns the entry of a request, a new one if it has none.
+func (n *names) answer(id uint32, request uint64) (entry *answer, earlier bool) {
+	entry = n.answers[id]
+	if entry != nil && entry.request == request {
+		return entry, true
 	}
-	if len(n.order) == maxAnswers {
-		delete(n.answers, n.order[0])
-		n.order = slices.Delete(n.order, 0, 1)
+	if entry != nil {
+		n.forget(slices.Index(n.order, entry))
+	} else if len(n.order) >= maxAnswers {
+		// One without a reply may still come again.
+		n.forget(slices.IndexFunc(n.order, func(a *answer) bool { return a.reply != nil || a.done == nil }))
 	}
-	n.order = append(n.order, id)
-	n.answers[id] = &answer{}
-	return n.answers[id]
+	entry = &answer{id: id, request: request}
+	n.answers[id] = entry
+	n.order = append(n.order, entry)
+	return entry, false
 }
 
-// begin comes before request id changes something. If the request was answered
+func (n *names) forget(at int) {
+	if at >= 0 {
+		delete(n.answers, n.order[at].id)
+		n.order = slices.Delete(n.order, at, at+1)
+	}
+}
+
+// begin comes before a request changes something. If the same request was answered
 // before, begin returns that reply and nothing may be changed. If the service ended
-// while it worked on the request, again is true.
-func (n *names) begin(id uint32) (reply []byte, again bool) {
+// while it worked on the request, again is true. end has to follow with the reply.
+func (n *names) begin(id uint32, request uint64) (entry *answer, reply []byte, again bool) {
 	n.mu.Lock()
-	_, again = n.answers[id]
-	request := n.answer(id)
-	if request.done != nil {
+	entry, again = n.answer(id, request)
+	if entry.done != nil {
 		n.mu.Unlock()
-		<-request.done
-		return bytes.Clone(request.reply), false
+		<-entry.done
+		return entry, bytes.Clone(entry.reply), false
 	}
 	defer n.mu.Unlock()
-	request.done = make(chan struct{})
-	n.add(answerLine(id, nil))
-	return nil, again
+	entry.done = make(chan struct{})
+	n.add(entry.line())
+	return entry, nil, again
 }
 
-// end keeps the reply to request id.
-func (n *names) end(id uint32, reply []byte) {
+// end keeps the reply to a request.
+func (n *names) end(entry *answer, reply []byte) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if request := n.answers[id]; request != nil {
-		request.reply = bytes.Clone(reply)
-		close(request.done)
-		n.add(answerLine(id, reply))
+	entry.reply = bytes.Clone(reply)
+	close(entry.done)
+	if n.answers[entry.id] == entry {
+		n.add(entry.line())
 	}
 }
 

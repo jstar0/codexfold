@@ -83,9 +83,6 @@ type server struct {
 	// changing makes changes to one file follow each other. What a reply says
 	// about before and after then belongs to that change alone.
 	changing [64]sync.Mutex
-	// verifier tells macOS that the service was restarted. It then sends again
-	// what was not confirmed yet.
-	verifier uint64
 	started  time.Time
 
 	creatingMu sync.Mutex
@@ -101,7 +98,6 @@ func newServer(files Files, names *names, options Options) (*server, error) {
 		files: files, names: names, options: options, started: time.Now(),
 		opened: &openFiles{files: files, open: make(map[openKey]*openFile)}, creating: make(map[uint64]uint64),
 	}
-	s.verifier = uint64(s.started.UnixNano())
 	s.procedures = map[uint32]map[uint32]procedure{
 		programMount: {1: s.mount, 3: s.unmount, 4: s.unmount},
 		programNFS: {
@@ -523,11 +519,21 @@ func (s *server) read(request *decoder, reply *encoder) {
 	reply.opaque(data[:n])
 }
 
+const (
+	// onDisk says that the data would survive a loss of power.
+	onDisk = 2
+	// verifier would change if a new service could lack something that was written.
+	// It never does, as every write is on the disk before the reply, also when macOS
+	// asks for less. It has to be so: when the service ends after a write that is not
+	// yet on the disk, macOS 27 may go on writing nothing for ever, in the kernel.
+	verifier = 1
+)
+
 func (s *server) write(request *decoder, reply *encoder) {
 	s.moving.RLock()
 	defer s.moving.RUnlock()
 	f, errno := s.file(request)
-	offset, count, stable := request.uint64(), request.uint32(), request.uint32()
+	offset, count, _ := request.uint64(), request.uint32(), request.uint32()
 	data := request.opaque(maxTransfer)
 	if errno == 0 && request.err == nil && (int(count) > len(data) || offset > 1<<62) {
 		errno = syscall.EINVAL
@@ -552,10 +558,7 @@ func (s *server) write(request *decoder, reply *encoder) {
 				}
 				written += n
 			}
-			if stable != 0 {
-				return s.files.Fsync(handle)
-			}
-			return 0
+			return s.files.Fsync(handle)
 		})
 	})
 	if errno != 0 {
@@ -563,11 +566,8 @@ func (s *server) write(request *decoder, reply *encoder) {
 	}
 	s.options.Activity.RecordWrite(len(data))
 	reply.uint32(count)
-	if stable != 0 {
-		stable = 2 // all of it is on the disk
-	}
-	reply.uint32(stable)
-	reply.uint64(s.verifier)
+	reply.uint32(onDisk)
+	reply.uint64(verifier)
 }
 
 func (s *server) commit(request *decoder, reply *encoder) {
@@ -587,7 +587,7 @@ func (s *server) commit(request *decoder, reply *encoder) {
 		return s.opened.use(f.id, f.path, false, s.files.Fsync)
 	})
 	if errno == 0 {
-		reply.uint64(s.verifier)
+		reply.uint64(verifier)
 	}
 }
 

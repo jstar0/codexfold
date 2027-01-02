@@ -178,7 +178,7 @@ func (c *client) write(handle []byte, offset uint64, data []byte, stable uint32)
 		c.done(reply)
 		return 0, status
 	}
-	if n, kept := reply.uint32(), reply.uint32(); int(n) != len(data) || kept < stable {
+	if n, kept := reply.uint32(), reply.uint32(); int(n) != len(data) || kept != onDisk {
 		c.t.Fatalf("wrote %d of %d, kept %d for %d", n, len(data), kept, stable)
 	}
 	verifier := reply.uint64()
@@ -459,8 +459,8 @@ func TestAFileStaysTheSameWhenItIsRenamedAndWhenTheServiceRestarts(t *testing.T)
 	m.stop()
 	m.run(t)
 	again, status := m.write(handle, 6, []byte("world"), 0)
-	if status != 0 || again == verifier {
-		t.Fatalf("status %d; macOS has to see that the service is a new one: %d and %d", status, verifier, again)
+	if status != 0 || again != verifier {
+		t.Fatalf("status %d; nothing has to be written again: %d and %d", status, verifier, again)
 	}
 	if status := m.commit(handle); status != 0 {
 		t.Fatal(status)
@@ -693,20 +693,87 @@ func TestARequestThatComesAgainIsNotDoneTwice(t *testing.T) {
 	}
 
 	// The service ended in the middle: nobody knows whether it was done.
+	if _, status := m.mkdir(sessions, "half"); status != 0 {
+		t.Fatal(status)
+	}
+	id := m.id
 	m.stop()
 	n, err := openNames(m.options.NamesPath, m.options.record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := lastID.Add(1)
-	if reply, again := n.begin(id); reply != nil || again {
-		t.Fatal(reply, again)
+	last := n.order[len(n.order)-1]
+	last.reply, last.done = nil, nil
+	if err := n.rewrite(); err != nil {
+		t.Fatal(err)
 	}
 	n.close()
 	m.run(t)
 	m.id, m.repeat = id, true
-	if _, status := m.mkdir(sessions, "lock"); status != 17 {
+	if _, status := m.mkdir(sessions, "half"); status != 17 {
 		t.Errorf("macOS has to take it for its own: %d", status)
+	}
+}
+
+// The number of a request comes again with another one, as it can after the
+// computer was restarted.
+func TestTheSameNumberForAnotherRequest(t *testing.T) {
+	m := start(t)
+	first, _ := m.create(m.sessions(), "first", createNew, 0)
+	m.write(first, 0, []byte("first"), 2)
+	for range 2 {
+		id := m.id - 1 // the creation
+		m.stop()
+		m.run(t)
+		sessions := m.sessions()
+		m.id, m.repeat = id, true
+		second, status := m.create(sessions, "second", createAny, 0)
+		if status != 0 {
+			t.Fatal(status)
+		}
+		m.write(second, 0, []byte("SECOND"), 2)
+	}
+	if data, _ := m.read(first, 0, 100); string(data) != "first" {
+		t.Errorf("the first file has %q now", data)
+	}
+}
+
+func TestARequestInWorkIsNotForgotten(t *testing.T) {
+	n, err := openNames(filepath.Join(t.TempDir(), "names"), func(message string) { t.Error(message) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	first, _, _ := n.begin(1, 1)
+	for id := range uint32(2 * maxAnswers) {
+		other, _, _ := n.begin(1000+id, 1)
+		n.end(other, []byte("other"))
+	}
+	if len(n.order) != maxAnswers || len(n.answers) != maxAnswers {
+		t.Errorf("%d and %d requests are kept", len(n.order), len(n.answers))
+	}
+	repeated, replaced := make(chan string), make(chan string)
+	ask := func(to chan string, request uint64) {
+		entry, reply, _ := n.begin(1, request)
+		if reply == nil {
+			n.end(entry, []byte("done again"))
+		}
+		to <- string(reply)
+	}
+	go ask(repeated, 1)
+	select {
+	case reply := <-repeated:
+		t.Fatalf("it was not waited for: %q", reply)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Another request of the same number does not wait, and leaves the first one alone.
+	go ask(replaced, 2)
+	if reply := <-replaced; reply != "" {
+		t.Errorf("another request got %q", reply)
+	}
+	n.end(first, []byte("reply"))
+	if reply := <-repeated; reply != "reply" {
+		t.Errorf("the repeated request got %q", reply)
 	}
 }
 
@@ -721,8 +788,8 @@ func TestTheTableStaysShort(t *testing.T) {
 		settled := n.uncertain(fmt.Sprintf("/a%d", i))
 		n.renamed(fmt.Sprintf("/a%d", i), fmt.Sprintf("/a%d", i+1))
 		settled()
-		n.begin(uint32(i))
-		n.end(uint32(i), []byte("0123456789"))
+		request, _, _ := n.begin(uint32(i), 1)
+		n.end(request, []byte("0123456789"))
 	}
 	n.close()
 	data, err := os.ReadFile(path)
@@ -736,10 +803,10 @@ func TestTheTableStaysShort(t *testing.T) {
 	if _, name, _ := n.find(a); name != "/a4000" {
 		t.Errorf("the file is at %q", name)
 	}
-	if reply, _ := n.begin(3999); string(reply) != "0123456789" {
+	if _, reply, _ := n.begin(3999, 1); string(reply) != "0123456789" {
 		t.Errorf("the reply is %q", reply)
 	}
-	if reply, again := n.begin(1); reply != nil || again {
+	if _, reply, again := n.begin(1, 1); reply != nil || again {
 		t.Errorf("an old request: %q, %t", reply, again)
 	}
 }

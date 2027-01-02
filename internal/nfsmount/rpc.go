@@ -9,6 +9,7 @@ package nfsmount
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -185,10 +186,12 @@ func (s *server) answer(record []byte) (reply []byte) {
 		return header(acceptSuccess).data
 	}
 	if program == programNFS && changesFolder[procedure] {
-		if reply, request.again = s.names.begin(id); reply != nil {
+		sum := sha256.Sum256(append([]byte{byte(procedure)}, request.data...))
+		var entry *answer
+		if entry, reply, request.again = s.names.begin(id, binary.BigEndian.Uint64(sum[:])); reply != nil {
 			return reply
 		}
-		defer func() { s.names.end(id, reply) }()
+		defer func() { s.names.end(entry, reply) }()
 	}
 	defer func() {
 		if fault := recover(); fault != nil {
