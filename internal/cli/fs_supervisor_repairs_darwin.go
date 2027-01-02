@@ -27,12 +27,21 @@ var runFSKitOtherCopiesCommand = func(ctx context.Context, launcher string) ([]b
 
 type fsKitRepairs struct {
 	resourcePath string
+	fsKitType    string
 	event        func(string)
 	lookupSlot   chan struct{}
 }
 
-func newFSKitRepairs(resourcePath string, event func(string)) service.NativeFSKitRepairs {
-	return &fsKitRepairs{resourcePath: resourcePath, event: event, lookupSlot: make(chan struct{}, 1)}
+func newFSKitRepairs(resourcePath, fsKitType string, event func(string)) service.NativeFSKitRepairs {
+	return &fsKitRepairs{resourcePath: resourcePath, fsKitType: fsKitType, event: event, lookupSlot: make(chan struct{}, 1)}
+}
+
+func (r *fsKitRepairs) MountReadOnly(ctx context.Context, folder string) error {
+	return service.MountFSKitReadOnly(ctx, r.fsKitType, r.resourcePath, folder)
+}
+
+func (r *fsKitRepairs) MountSpare(ctx context.Context, mountPoint string) error {
+	return service.MountSpare(ctx, r.resourcePath, mountPoint)
 }
 
 // installedFSKitApp is the App that launchd started this supervisor from. It

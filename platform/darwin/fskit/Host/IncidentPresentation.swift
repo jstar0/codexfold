@@ -118,7 +118,7 @@ struct IncidentAcknowledgement: Codable, Equatable {
 }
 
 struct IncidentAcknowledgementStore {
-    let url: URL
+    private(set) var url: URL
 
     init(appGroupURL: URL) {
         url = appGroupURL.appendingPathComponent("incident-acknowledgement.json", isDirectory: false)
@@ -130,6 +130,13 @@ struct IncidentAcknowledgementStore {
             return false
         }
         return acknowledgement.matches(incident)
+    }
+
+    /// The switch to the spare way is told once, also when the App is started again.
+    static func spare(appGroupURL: URL) -> IncidentAcknowledgementStore {
+        var store = IncidentAcknowledgementStore(appGroupURL: appGroupURL)
+        store.url = appGroupURL.appendingPathComponent("spare-acknowledgement.json", isDirectory: false)
+        return store
     }
 
     var incidentID: String? {
@@ -206,19 +213,26 @@ final class IncidentWindowPresenter: NSObject, NSWindowDelegate {
     private let notifications: IncidentNotificationSending?
     private var lastNotified: IncidentAcknowledgement?
     private var latestIncident: FrontendIncident?
+    private let spareAcknowledgements: IncidentAcknowledgementStore
+    private var spareNotified: FrontendIncident?
+    private let openDashboard: () -> Void
 
     init(
         appGroupURL: URL,
         diagnosticPayload: @escaping (FrontendIncident) -> Data?,
         presentWindow: ((NSWindowController) -> Void)? = nil,
-        notifications: IncidentNotificationSending? = nil
+        notifications: IncidentNotificationSending? = nil,
+        openDashboard: @escaping () -> Void = {}
     ) {
         acknowledgementStore = IncidentAcknowledgementStore(appGroupURL: appGroupURL)
+        spareAcknowledgements = .spare(appGroupURL: appGroupURL)
+        self.openDashboard = openDashboard
         self.diagnosticPayload = diagnosticPayload
         self.presentWindow = presentWindow
         self.notifications = notifications ?? (presentWindow == nil ? SystemIncidentNotificationSender() : nil)
         super.init()
         self.notifications?.onOpen = { [weak self] id in
+            if id.hasPrefix(Self.sparePrefix) { self?.openDashboard(); return }
             guard let self, let incident = self.latestIncident, incident.id == id else { return }
             self.present(self.incidentForPresentation(incident), isNew: true, allowAcknowledged: true)
         }
@@ -246,6 +260,34 @@ final class IncidentWindowPresenter: NSObject, NSWindowDelegate {
             presentedIncident = presented
             incidentController?.close()
         }
+    }
+
+    private static let sparePrefix = "spare-"
+
+    /// Says once that the sessions are mounted without the extension, and takes that
+    /// back when they no longer are.
+    func handle(_ spare: SpareUse?) {
+        guard let notifications else { return }
+        guard let spare else {
+            if let id = spareNotified?.id ?? spareAcknowledgements.incidentID {
+                notifications.remove(id)
+                spareAcknowledgements.clearAll()
+            }
+            spareNotified = nil
+            return
+        }
+        let notice = FrontendIncident(
+            id: Self.sparePrefix + String(Int64(spare.since.timeIntervalSince1970)),
+            since: spare.since,
+            reason: L10n.text(.spareNotification),
+            impact: L10n.text(spare.extensionIsOff ? .spareExtensionOff : .spareBody),
+            recommendations: [],
+            technicalDetails: spare.reason
+        )
+        guard spareNotified?.id != notice.id, !spareAcknowledgements.contains(notice) else { return }
+        spareNotified = notice
+        try? spareAcknowledgements.acknowledge(notice)
+        notifications.post(notice)
     }
 
     func presentCurrent(_ incident: FrontendIncident) {
@@ -381,7 +423,7 @@ final class IncidentPresentationCoordinator {
     private let isNotificationHost: Bool
     private var timer: Timer?
 
-    init(appGroupURL: URL, statusStore: StatusStore, isNotificationHost: Bool = true) {
+    init(appGroupURL: URL, statusStore: StatusStore, isNotificationHost: Bool = true, openDashboard: @escaping () -> Void = {}) {
         self.statusStore = statusStore
         lease = IncidentPresentationLease(appGroupURL: appGroupURL)
         self.isNotificationHost = isNotificationHost
@@ -389,7 +431,8 @@ final class IncidentPresentationCoordinator {
             appGroupURL: appGroupURL,
             diagnosticPayload: { [weak statusStore] incident in
                 statusStore?.diagnosticPayload(incident: incident)
-            }
+            },
+            openDashboard: openDashboard
         ) : nil
     }
 
@@ -397,15 +440,19 @@ final class IncidentPresentationCoordinator {
         statusStore.onIncident = { [weak self] update in
             guard let self else { return }
             if !self.isNotificationHost {
-                guard case .active(_, let isNew) = update, isNew,
-                      let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "vip.jstar.codexfold.fskitprofileprobe") else { return }
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = false
-                NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, _ in }
+                if case .active(_, let isNew) = update, isNew { self.openApp() }
                 return
             }
             guard self.lease.isHeld else { return }
             self.presenter?.handle(update)
+        }
+        statusStore.onSpare = { [weak self] spare in
+            guard let self else { return }
+            if !self.isNotificationHost {
+                if spare != nil { self.openApp() }
+            } else if self.lease.isHeld {
+                self.presenter?.handle(spare)
+            }
         }
         attemptLease()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -419,7 +466,16 @@ final class IncidentPresentationCoordinator {
         timer?.invalidate()
         timer = nil
         statusStore.onIncident = nil
+        statusStore.onSpare = nil
         lease.release()
+    }
+
+    /// The App shows the notification; it may not be running.
+    private func openApp() {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "vip.jstar.codexfold.fskitprofileprobe") else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, _ in }
     }
 
     private func attemptLease() {
@@ -432,5 +488,6 @@ final class IncidentPresentationCoordinator {
         if let incident = statusStore.currentIncident {
             presenter?.handle(.active(incident, isNew: true))
         }
+        if let spare = statusStore.spare { presenter?.handle(spare) }
     }
 }

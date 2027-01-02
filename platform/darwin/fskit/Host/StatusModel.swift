@@ -115,6 +115,21 @@ struct ComponentStatus: Identifiable, Equatable {
     // not an outage the user can act on. Incident escalation treats it apart
     // from a channel that is missing, invalid, or reporting a real failure.
     var isStaleHeartbeat: Bool = false
+    var spare: SpareUse? = nil
+}
+
+/// The sessions are mounted without the extension, as a last resort.
+struct SpareUse: Equatable {
+    let since: Date
+    let reason: String
+
+    /// Whether the person turned the extension off, or a system update did.
+    var extensionIsOff: Bool { CodexFoldFSKitModule.isOff(reason) }
+}
+
+enum CodexFoldFSKitModule {
+    /// The services report it in these words; see nativeFSKitMountError in internal/service.
+    static func isOff(_ report: String) -> Bool { report.contains("FSKit module is disabled") }
 }
 
 struct StorageMetrics: Equatable {
@@ -609,6 +624,10 @@ struct IncidentTracker {
     // seconds under load recovers on its own and has no action attached to it;
     // only a sustained silence means the publisher is really gone.
     let staleHeartbeatTimeout: TimeInterval
+    // CodexFold repairs itself first, which takes up to about four minutes when
+    // something hangs. There is nothing to do for a person meanwhile.
+    let repairTimeout: TimeInterval
+    private var lastRepair: Date?
 
     private var incidents: [Source: ActiveState] = [:]
     private var selectedSource: Source?
@@ -620,12 +639,17 @@ struct IncidentTracker {
     init(
         timeout: TimeInterval = 10,
         supervisorFreshness: TimeInterval = 8,
-        staleHeartbeatTimeout: TimeInterval = 120
+        staleHeartbeatTimeout: TimeInterval = 120,
+        repairTimeout: TimeInterval? = nil
     ) {
         self.timeout = max(0, timeout)
         self.supervisorFreshness = max(1, supervisorFreshness)
         self.staleHeartbeatTimeout = max(self.timeout, staleHeartbeatTimeout)
+        self.repairTimeout = max(self.timeout, repairTimeout ?? self.timeout)
     }
+
+    /// The sessions cannot be opened, and every repair was tried.
+    var isBlocked: Bool { selectedSource == .supervisor }
 
     var currentIncident: FrontendIncident? {
         guard let selectedSource else { return nil }
@@ -644,6 +668,14 @@ struct IncidentTracker {
     ) -> IncidentUpdate? {
         let previousSource = selectedSource
         let previousState = previousSource.flatMap { incidents[$0] }
+        if let supervisor, isReliableSupervisor(supervisor, at: now) {
+            if supervisor.health == .recovering { lastRepair = now }
+            if supervisor.health == .healthy, supervisor.spare != nil {
+                // The extension is not in use, so what it reported last means nothing.
+                incidents[.frontend] = nil
+                criticalObservations[.frontend] = nil
+            }
+        }
 
         updateCriticalIncident(source: .storagePressure, status: storagePressure, at: now)
         updateCriticalIncident(source: .frontend, status: frontend, at: now)
@@ -756,7 +788,7 @@ struct IncidentTracker {
         let observation = observeCriticalFailure(source: source, status: status, at: now)
         let escalationTimeout = status.isStaleHeartbeat ? staleHeartbeatTimeout : timeout
         guard incidents[source] != nil
-                || now.timeIntervalSince(observation.since) >= escalationTimeout else {
+                || lasts(since: observation.since, source: source, timeout: escalationTimeout, at: now) else {
             return
         }
 
@@ -775,7 +807,7 @@ struct IncidentTracker {
         guard source == .managed,
               incidents[source] == nil,
               let observation = criticalObservations[source],
-              now.timeIntervalSince(observation.since) >= timeout else {
+              lasts(since: observation.since, source: source, timeout: timeout, at: now) else {
             return
         }
         incidents[source] = criticalState(
@@ -783,6 +815,14 @@ struct IncidentTracker {
             status: observation.status,
             observation: observation
         )
+    }
+
+    /// Whatever else fails during a repair is part of the same failure, which the
+    /// supervisor reports. It counts when it is still there some time after the repair.
+    private func lasts(since: Date, source: Source, timeout: TimeInterval, at now: Date) -> Bool {
+        var since = since
+        if source != .storagePressure, repairTimeout > self.timeout, let lastRepair { since = max(since, lastRepair) }
+        return now.timeIntervalSince(since) >= timeout
     }
 
     private mutating func observeCriticalFailure(
@@ -890,7 +930,7 @@ struct IncidentTracker {
             supervisorObservedSince = declaredSince
         }
         supervisorLastReliableAt = now
-        guard now.timeIntervalSince(supervisorObservedSince ?? now) >= timeout else { return }
+        guard now.timeIntervalSince(supervisorObservedSince ?? now) >= repairTimeout else { return }
 
         let since = supervisorObservedSince ?? now
         let identity = supervisor.recoveryEpochID == nil
@@ -903,9 +943,9 @@ struct IncidentTracker {
         let incident = FrontendIncident(
             id: identity,
             since: since,
-            reason: L10n.text(.supervisorRecoveryReason),
-            impact: L10n.text(.supervisorFailureImpact),
-            recommendations: [L10n.text(.retryRecommendation), L10n.text(.openDashboardRecommendation)],
+            reason: L10n.text(.blockedTitle),
+            impact: L10n.text(CodexFoldFSKitModule.isOff(supervisor.detail) ? .blockedExtensionOff : .blockedBody),
+            recommendations: [],
             technicalDetails: supervisor.detail.nonEmpty ?? supervisor.summary,
             recoveredAt: nil
         )
@@ -2266,6 +2306,8 @@ final class StatusStore: ObservableObject {
 
     var onChange: (() -> Void)?
     var onIncident: ((IncidentUpdate) -> Void)?
+    /// Called when the sessions go over to the spare way or back.
+    var onSpare: ((SpareUse?) -> Void)?
 
     private let appGroupURL: URL?
     private let now: () -> Date
@@ -2277,6 +2319,9 @@ final class StatusStore: ObservableObject {
     private let recordsHistory: Bool
     private let runtimeFreshness: TimeInterval
     private(set) var hasTrustedHealthyBaseline = false
+    /// Set while the sessions are mounted without the extension.
+    private(set) var spare: SpareUse?
+    private var knowsSpare = false
     private let enrollmentStoreOverride: URL?
     private var timer: Timer?
     private var historyArchive: StatusHistoryArchive
@@ -2293,6 +2338,7 @@ final class StatusStore: ObservableObject {
         appGroupURL: URL?,
         incidentTimeout: TimeInterval = 10,
         staleHeartbeatIncidentTimeout: TimeInterval = 120,
+        repairIncidentTimeout: TimeInterval = 300,
         managedStatusFreshness: TimeInterval = 10,
         monitorDaemonStatus: Bool = false,
         alertsBeforeRuntimeObserved: Bool = true,
@@ -2320,7 +2366,8 @@ final class StatusStore: ObservableObject {
         localAuthorizationCapability = .current()
         incidentTracker = IncidentTracker(
             timeout: incidentTimeout,
-            staleHeartbeatTimeout: staleHeartbeatIncidentTimeout
+            staleHeartbeatTimeout: staleHeartbeatIncidentTimeout,
+            repairTimeout: repairIncidentTimeout
         )
         daemonStatusChannel = DaemonStatusChannelMonitor(freshness: managedStatusFreshness)
         managedStatusChannel = ManagedStatusChannelMonitor(freshness: managedStatusFreshness)
@@ -2338,11 +2385,21 @@ final class StatusStore: ObservableObject {
                 "supervisor", "daemon", "service", "backend", "storage-pressure",
             ].contains(id)
         }
-        return critical.map(\.health).max() ?? .unknown
+        // What has just failed is being repaired. It is a failure once it is an incident.
+        let worst = critical.map(\.health).max() ?? .unknown
+        return worst == .failed ? .recovering : worst
     }
 
     var currentIncident: FrontendIncident? {
         incidentTracker.currentIncident
+    }
+
+    /// The sessions cannot be opened, and CodexFold did not manage to change that.
+    var isBlocked: Bool { incidentTracker.isBlocked }
+
+    /// The extension is turned off in System Settings, which only the person can change.
+    var extensionIsOff: Bool {
+        isBlocked ? CodexFoldFSKitModule.isOff(currentIncident?.technicalDetails ?? "") : spare?.extensionIsOff == true
     }
 
     var isRuntimeUnconnected: Bool {
@@ -2369,9 +2426,9 @@ final class StatusStore: ObservableObject {
 
     var summary: String {
         switch overallHealth {
-        case .healthy: return L10n.text(.statusSummaryHealthy)
+        case .healthy: return L10n.text(spare == nil ? .statusSummaryHealthy : .spareTitle)
         case .recovering: return L10n.text(.statusSummaryRecovering)
-        case .failed: return L10n.text(.statusSummaryAttention)
+        case .failed: return L10n.text(isBlocked ? .blockedTitle : .statusSummaryAttention)
         case .unknown: return L10n.text(.statusSummaryUnavailable)
         }
     }
@@ -2402,7 +2459,14 @@ final class StatusStore: ObservableObject {
         hasObservedRuntime = hasObservedRuntime || loaded.hasRuntimeEvidence
         let settling = isSettlingAfterWake(at: observedAt)
         let monitorsRuntime = (alertsBeforeRuntimeObserved || hasObservedRuntime) && !settling
-        components = loaded.components
+        // Without a report nothing is known, so what the last one said stays.
+        var spareChanged = false
+        if let report = loaded.supervisorStatus.status {
+            spareChanged = !knowsSpare || report.spare?.since != spare?.since
+            (knowsSpare, spare) = (true, report.spare)
+        }
+        // The extension is not in use then, so what it reported last means nothing.
+        components = spare == nil ? loaded.components : loaded.components.filter { !Self.frontendAliases.contains($0.id.lowercased()) }
         lastReadAt = observedAt
         currentActivity = updateIOActivity()
         enrollmentProgress = loaded.enrollmentProgress
@@ -2411,7 +2475,7 @@ final class StatusStore: ObservableObject {
         let freeBytes = capacityPaths.compactMap { availableDiskBytes($0) }.min()
         let pressure = monitorsRuntime ? diskSpaceMonitor.evaluate(availableBytes: freeBytes, at: observedAt) : nil
         if let pressure { components.append(pressure) }
-        let frontend = componentStatus(aliases: ["frontend", "native-fskit", "fskit-frontend"])
+        let frontend = componentStatus(aliases: Self.frontendAliases)
         let daemonChannel = monitorDaemonStatus && monitorsRuntime
             ? daemonStatusChannel.evaluate(
                 loaded.daemonStatus,
@@ -2445,7 +2509,7 @@ final class StatusStore: ObservableObject {
             supervisor: supervisor,
             at: observedAt
         )
-        let requiredStatuses = [frontend, loaded.daemonStatus.status, managed, supervisor]
+        let requiredStatuses = (spare == nil ? [frontend] : []) + [loaded.daemonStatus.status, managed, supervisor]
         let channels = [daemonChannel, managedChannel, supervisorChannel]
         hasTrustedHealthyBaseline = monitorsRuntime && incidentTracker.currentIncident == nil
             && requiredStatuses.allSatisfy { status in
@@ -2475,8 +2539,11 @@ final class StatusStore: ObservableObject {
         if let incidentUpdate {
             onIncident?(incidentUpdate)
         }
+        if spareChanged { onSpare?(spare) }
         onChange?()
     }
+
+    private static let frontendAliases: Set<String> = ["frontend", "native-fskit", "fskit-frontend"]
 
     /// Every report is as old as the sleep when the Mac wakes. The services
     /// need a moment to publish new ones before silence means anything.
@@ -2588,6 +2655,10 @@ final class StatusStore: ObservableObject {
                 }
                 if let sessions = component.managedSessions {
                     value["managed_sessions"] = sessions
+                }
+                if let spare = component.spare {
+                    value["spare_since"] = formatter.string(from: spare.since)
+                    value["spare_reason"] = redactDiagnosticText(spare.reason)
                 }
                 if let sequence = component.observationSequence {
                     value["observation_sequence"] = NSNumber(value: sequence)
@@ -3048,7 +3119,8 @@ final class StatusStore: ObservableObject {
             logicalBytes: int64(root, keys: ["logical_bytes"]),
             physicalBytes: int64(root, keys: ["physical_bytes", "store_bytes"]),
             readBytesTotal: uint64(root, keys: ["read_bytes_total"]),
-            writtenBytesTotal: uint64(root, keys: ["written_bytes_total"])
+            writtenBytesTotal: uint64(root, keys: ["written_bytes_total"]),
+            spare: date(root, keys: ["spareSince"]).map { SpareUse(since: $0, reason: string(root, keys: ["spareReason"]) ?? "") }
         )
     }
 

@@ -1588,6 +1588,9 @@ func newFSServeCommandWith(withoutMount func()) *cobra.Command {
 					Recorder:            operationRecorder,
 					StallDiagnosticPath: filepath.Join(store, "service", "logs", "blocked-io.txt"),
 					Activity:            activityCounter,
+					AlsoServe: func(ctx context.Context, identity []byte) {
+						serveSpareMount(ctx, filesystem, nativeFSKitSocket, nativeFSKitResource, identity, activityCounter, command.ErrOrStderr())
+					},
 					OnReady: func() {
 						startEnrollment()
 						startClearing()

@@ -85,6 +85,9 @@ func MountPresent(path string) (bool, error) {
 }
 
 func validDarwinMountProvider(filesystem string, mountedFrom string) bool {
+	if mountid.IsSpare(filesystem, mountedFrom) {
+		return true
+	}
 	filesystem = strings.ToLower(strings.TrimSpace(filesystem))
 	mountedFrom = strings.ToLower(strings.TrimSpace(mountedFrom))
 	return filesystem == "codexfold" || filesystem == "nfs" && strings.HasPrefix(mountedFrom, "fuse-t:")
