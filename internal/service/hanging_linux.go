@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // CanEndHanging says whether a service that hangs is ended here. On macOS its
@@ -33,12 +35,31 @@ func processProgress(folder string) string {
 	if progress.Len() == 0 {
 		return ""
 	}
-	// The name of the program stands in brackets and may hold anything. utime
-	// and stime are the 12th and 13th field after it.
+	stat := processorTicks(folder)
+	if stat == nil {
+		return ""
+	}
+	return progress.String() + stat[0] + " " + stat[1]
+}
+
+// ProcessorTime is how much processor time process pid has used, as far as the
+// system says.
+func ProcessorTime(pid int) time.Duration {
+	var ticks int64
+	for _, field := range processorTicks(fmt.Sprintf("/proc/%d", pid)) {
+		value, _ := strconv.ParseInt(field, 10, 64)
+		ticks += value
+	}
+	return time.Duration(ticks) * time.Second / 100 // The same on every processor we build for.
+}
+
+// processorTicks returns utime and stime. The name of the program stands in
+// brackets and may hold anything. They are the 12th and 13th field after it.
+func processorTicks(folder string) []string {
 	stat, _ := os.ReadFile(filepath.Join(folder, "stat"))
 	fields := strings.Fields(string(stat[strings.LastIndexByte(string(stat), ')')+1:]))
 	if len(fields) < 13 {
-		return ""
+		return nil
 	}
-	return progress.String() + fields[11] + " " + fields[12]
+	return fields[11:13]
 }

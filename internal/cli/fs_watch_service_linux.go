@@ -84,6 +84,7 @@ func addFSWatchServiceCommand(parent *cobra.Command) {
 				Mounted:    func() (bool, error) { return service.MountPresent(mount) },
 				Ask:        func() (<-chan struct{}, func(), error) { return mountid.Ask(mount) },
 				Progress:   func() string { return service.ProcessProgress(pid) },
+				Processor: func() time.Duration { return service.ProcessorTime(pid) },
 				OpenFile:   func() (string, error) { return service.OpenFileInMount(mount) },
 				End:        func() error { return service.EndHanging(filepath.Join(store, "fs", "service.lock"), pid) },
 				RecordPath: filepath.Join(store, "fs", "service-hangs.json"),
