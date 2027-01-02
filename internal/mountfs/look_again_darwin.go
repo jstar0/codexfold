@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/jstar0/codexfold/internal/mountid"
 	"golang.org/x/sys/unix"
 )
 
@@ -62,7 +63,8 @@ func requireMounted(folder *os.Root) error {
 			break
 		}
 	}
-	if err == nil && unix.ByteSliceToString(stat.Fstypename[:]) != "codexfold" {
+	if filesystem := unix.ByteSliceToString(stat.Fstypename[:]); err == nil && filesystem != "codexfold" &&
+		!mountid.IsSpare(filesystem, unix.ByteSliceToString(stat.Mntfromname[:])) {
 		err = errors.New("not in a mount of CodexFold")
 	}
 	if err != nil {

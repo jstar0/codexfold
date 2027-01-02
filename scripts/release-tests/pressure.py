@@ -18,6 +18,8 @@ from time import monotonic, perf_counter_ns, sleep, time_ns
 
 WINDOWS = os.name == "nt"
 MACOS = sys.platform == "darwin"
+# The way that CodexFold mounts when macOS cannot start its extension.
+SPARE = "--spare" in sys.argv
 
 if WINDOWS:
     import windows_stop
@@ -141,8 +143,15 @@ class Service:
         self.ready.set()
 
     def mount_app(self):
-        wait_for("socket", (self.resource / "daemon.sock").exists)
-        run("mount", "-F", "-t", "codexfoldnative", self.resource, self.mount)
+        socket = self.resource / ("spare.sock" if SPARE else "daemon.sock")
+        wait_for("socket", socket.exists)
+        if SPARE:
+            # As MountSpare in internal/service does.
+            options = (f"port={socket},mountport={socket},proto=ticotsord,vers=3,locallocks,nobrowse,noatime,nodev,"
+                       "nosuid,intr,mutejukebox,rdirplus,rsize=1048576,wsize=1048576,actimeo=1,sync")
+            run("/sbin/mount_nfs", "-o", options, f"<{socket}>:/", self.mount)
+        else:
+            run("mount", "-F", "-t", "codexfoldnative", self.resource, self.mount)
         self.mounted = True
 
     def show_errors(self, process):

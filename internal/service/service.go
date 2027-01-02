@@ -61,15 +61,19 @@ type Manager struct {
 }
 
 type Status struct {
-	DaemonRunning     bool        `json:"daemon_running"`
-	DaemonPID         int         `json:"daemon_pid,omitempty"`
-	SupervisorRunning bool        `json:"supervisor_running,omitempty"`
-	SupervisorPID     int         `json:"supervisor_pid,omitempty"`
-	MountHealthy      bool        `json:"mount_healthy"`
-	DaemonError       string      `json:"daemon_error,omitempty"`
-	SupervisorError   string      `json:"supervisor_error,omitempty"`
-	MountError        string      `json:"mount_error,omitempty"`
-	Build             BuildStatus `json:"build"`
+	DaemonRunning     bool   `json:"daemon_running"`
+	DaemonPID         int    `json:"daemon_pid,omitempty"`
+	SupervisorRunning bool   `json:"supervisor_running,omitempty"`
+	SupervisorPID     int    `json:"supervisor_pid,omitempty"`
+	MountHealthy      bool   `json:"mount_healthy"`
+	DaemonError       string `json:"daemon_error,omitempty"`
+	SupervisorError   string `json:"supervisor_error,omitempty"`
+	MountError        string `json:"mount_error,omitempty"`
+	// SpareSince is set on macOS while the mount does without the extension, and
+	// SpareReason says what was wrong with that last.
+	SpareSince  string      `json:"spare_since,omitempty"`
+	SpareReason string      `json:"spare_reason,omitempty"`
+	Build       BuildStatus `json:"build"`
 }
 
 type UpdateInput struct {

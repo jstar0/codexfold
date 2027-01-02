@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -338,6 +339,9 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 		})
 	}
 	group.Wait()
+	if err := forgetClearedSessions(sessionsRoot, entries, problems); err != nil {
+		return nil, nil, fmt.Errorf("read managed session states again: %w", err)
+	}
 	states := make([]SessionState, 0, len(entries))
 	issues := make([]SessionStateIssue, 0)
 	for index := range entries {
@@ -350,6 +354,35 @@ func discoverSessionStatesDetailed(root string, load func(string) (SessionState,
 	sort.Slice(states, func(i, j int) bool { return states[i].SessionID < states[j].SessionID })
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Path < issues[j].Path })
 	return states, issues, nil
+}
+
+// forgetClearedSessions drops the problems of sessions that were cleared away
+// after the directory was read. Whatever is still listed stays a problem, also if
+// it cannot be found.
+func forgetClearedSessions(sessionsRoot *os.Root, entries []os.DirEntry, problems []*SessionStateIssue) error {
+	if !slices.ContainsFunc(problems, func(problem *SessionStateIssue) bool {
+		return problem != nil && errors.Is(problem.Err, os.ErrNotExist)
+	}) {
+		return nil
+	}
+	directory, err := sessionsRoot.Open(".")
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	names, err := directory.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	slices.Sort(names)
+	for index, problem := range problems {
+		if problem != nil && errors.Is(problem.Err, os.ErrNotExist) {
+			if _, listed := slices.BinarySearch(names, entries[index].Name()); !listed {
+				problems[index] = nil
+			}
+		}
+	}
+	return nil
 }
 
 func writeSessionState(path string, state SessionState) error {

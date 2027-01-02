@@ -115,6 +115,8 @@ Every change of more than one file is written to a journal first. At start the d
 
 An unmounted `fold-fs` stays empty and read-only until a mount that identifies itself as CodexFold is there. When the daemon is killed on Linux, its mount stays behind and answers every request with an error until the next daemon replaces it, so nothing can be written into the empty folder. systemd or launchd restarts the daemon, and on macOS a supervisor puts the mount back. When the mount does not come up on Linux or Windows, the daemon stays and tries again after 1, 2, 4, 8 and then every 10 seconds. After 6 attempts a new process takes over, and after that one every 30. CodexFold restarts only its own parts, never Codex.
 
+**When macOS does not start the extension**, the supervisor first uses every remedy it has. After nine failed attempts and at least a minute it mounts without the extension, through the NFS client of macOS. The daemon answers that client on `spare.sock` in its own folder (`internal/nfsmount`), and nothing goes over the network. This is the last resort and never a choice: every write waits for the disk, a rename that must not overwrite is refused, and a daemon that does not answer makes programs wait instead of giving them an error. It is reported for as long as it lasts. The extension is tried again after 1, 2, 4, 8, 16 and then every 30 minutes, read-only and in another folder. Once it works and no program uses the mount, the supervisor goes back to it.
+
 A failure that heals within ten seconds is recorded and not shown. After that there is one window with the reason, the effect and what to do.
 
 ## Space
@@ -132,7 +134,8 @@ Report a saving only for space that is really free again. Originals, loose piece
 | Restoring a session when it is opened | The opened session takes its full size again, and opening a large one takes long |
 | macFUSE or another kernel extension | People would have to lower their Mac's security |
 | libfuse on Linux | It names files only by path, so a deleted file that a program still has open needs hidden stand-ins. Its two versions also need a separate build each. The Linux mount speaks the FUSE protocol itself |
-| FUSE-T over NFS, and FUSE-T's own FSKit backend | The first puts a network filesystem in between; the second lost bytes in tests |
+| NFS as the usual way on macOS, by ourselves or with FUSE-T | It puts a network filesystem in between, which hides some failures and cannot do every kind of rename. It is only the last resort when macOS does not start the extension |
+| FUSE-T's own FSKit backend | It lost bytes in tests |
 | FSKit from Go alone | Could not keep the extension and its open files alive reliably |
 | Two compressed copies of everything | Costs space and adds states, without a failure it would cover |
 | Keeping originals for a fixed number of days | Waiting is not a proof. A full rebuild is |

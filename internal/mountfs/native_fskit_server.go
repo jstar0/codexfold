@@ -42,6 +42,8 @@ type NativeFSKitServerOptions struct {
 	StallDiagnosticPath string
 	Activity            *IOActivityCounter
 	OnReady             func()
+	// AlsoServe runs next to the service, with its identity, until ctx ends.
+	AlsoServe func(ctx context.Context, identity []byte)
 }
 
 type IOActivityTotals struct {
@@ -64,13 +66,13 @@ func (c *IOActivityCounter) Snapshot() IOActivityTotals {
 	}
 }
 
-func (c *IOActivityCounter) recordRead(bytes int) {
+func (c *IOActivityCounter) RecordRead(bytes int) {
 	if c != nil && bytes > 0 {
 		c.readBytes.Add(uint64(bytes))
 	}
 }
 
-func (c *IOActivityCounter) recordWrite(bytes int) {
+func (c *IOActivityCounter) RecordWrite(bytes int) {
 	if c != nil && bytes > 0 {
 		c.writtenBytes.Add(uint64(bytes))
 	}
@@ -458,6 +460,13 @@ func ServeNativeFSKit(ctx context.Context, filesystem *Filesystem, options Nativ
 	if err := writeNativeFSKitResource(options.ResourcePath, descriptor); err != nil {
 		return err
 	}
+	if options.AlsoServe != nil {
+		var other sync.WaitGroup
+		otherCtx, end := context.WithCancel(ctx)
+		defer other.Wait()
+		defer end()
+		other.Go(func() { options.AlsoServe(otherCtx, []byte(health)) })
+	}
 	writeStatus("healthy", "File service backend is available", "")
 	if options.OnReady != nil {
 		options.OnReady()
@@ -685,7 +694,7 @@ func (c *nativeFSKitConnection) streamRead(request fskitproto.Frame) (handled bo
 	delivered := 0
 	defer func() {
 		if handled && responseWritten && err == nil {
-			c.server.activity.recordRead(delivered)
+			c.server.activity.RecordRead(delivered)
 		}
 	}()
 	response := fskitproto.Frame{
@@ -803,6 +812,9 @@ func (c *nativeFSKitConnection) recordReadRequest(payload []byte, operation fski
 		c.server.record(fmt.Sprintf("io=read handle=%d offset=%d bytes=%d", handle, offset, length))
 	}
 }
+
+// StatFS says how much room there is where the ordinary files are.
+func (f *Filesystem) StatFS() (fskitproto.StatFS, error) { return nativeFSKitStat(f.nativeRoot) }
 
 func (c *nativeFSKitConnection) hello(payload []byte) ([]byte, int32) {
 	decoder := fskitproto.NewDecoder(payload)
@@ -974,7 +986,7 @@ func (c *nativeFSKitConnection) dispatch(operation fskitproto.Op, payload []byte
 		if errno != 0 {
 			return nil, int32(errno)
 		}
-		c.server.activity.recordRead(n)
+		c.server.activity.RecordRead(n)
 		encoder := fskitproto.NewEncoder(4 + n)
 		encoder.Bytes(buffer[:n])
 		return encoder.Data(), 0
@@ -995,7 +1007,7 @@ func (c *nativeFSKitConnection) dispatch(operation fskitproto.Op, payload []byte
 		if errno != 0 {
 			return nil, int32(errno)
 		}
-		c.server.activity.recordWrite(n)
+		c.server.activity.RecordWrite(n)
 		c.server.record(fmt.Sprintf("write_result handle=%d reported=%d", handle, n))
 		encoder := fskitproto.NewEncoder(4)
 		encoder.Uint32(uint32(n))
@@ -1080,7 +1092,7 @@ func (c *nativeFSKitConnection) dispatch(operation fskitproto.Op, payload []byte
 		if err := decoder.Done(); err != nil {
 			return nil, int32(syscall.EINVAL)
 		}
-		stat, err := nativeFSKitStat(c.server.filesystem.nativeRoot)
+		stat, err := c.server.filesystem.StatFS()
 		if err != nil {
 			return nil, int32(errnoFor(err))
 		}

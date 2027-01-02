@@ -47,7 +47,7 @@ struct DashboardView: View {
     // MARK: Overview
 
     @ViewBuilder private var overview: some View {
-        if store.overallHealth == .recovering || store.overallHealth == .failed { Section { trouble } }
+        if store.overallHealth == .recovering || store.overallHealth == .failed { Section { trouble } } else if store.spare != nil { Section { spare } }
         if store.storageMetrics == nil {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
@@ -80,14 +80,14 @@ struct DashboardView: View {
                 Button { showsParts.toggle() } label: {
                     LabeledContent(L10n.text(.components)) {
                         HStack(spacing: 6) {
-                            Text(healthText(store.overallHealth))
+                            Text(status)
                             if store.overallHealth == .healthy { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true) }
                         }.foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityValue(healthText(store.overallHealth))
+                }.buttonStyle(.plain).accessibilityValue(status)
                 if open {
                     ForEach(parts) { part in
-                        LabeledContent(componentDisplayName(part.id)) { Text(healthText(part.health)).foregroundStyle(part.health == .healthy ? Color.secondary : .primary) }.padding(.leading, 12).help(componentTechnicalStatus(part))
+                        LabeledContent(componentDisplayName(part.id)) { Text(status(of: part)).foregroundStyle(part.health == .healthy ? Color.secondary : .primary) }.padding(.leading, 12).help(componentTechnicalStatus(part))
                     }
                 }
             }
@@ -107,17 +107,49 @@ struct DashboardView: View {
         Text(s).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var trouble: some View {
+    private func title(_ mark: StateMark, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: mark.symbol).foregroundStyle(mark.color).accessibilityHidden(true)
+            Text(text).fontWeight(.medium)
+        }
+    }
+
+    /// A state with the one thing to do about it: turn the extension on, or send the reason.
+    private func state(_ mark: StateMark, _ text: L10nKey, _ lines: [L10nKey]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                title(mark, L10n.text(text))
+                Spacer()
+                if store.extensionIsOff { Button(L10n.text(.openSettings), action: openLoginItems) } else { Button(L10n.text(.exportDiagnostics), action: exportDiagnostics) }
+            }
+            ForEach(lines, id: \.self) { detail(L10n.text($0)) }
+        }.padding(.vertical, 4)
+    }
+
+    private var status: String {
+        if store.isBlocked { return L10n.text(.blockedTitle) }
+        return store.overallHealth == .healthy && store.spare != nil ? L10n.text(.spareTitle) : healthText(store.overallHealth)
+    }
+
+    /// Nothing that is being repaired needs attention, and nobody can do anything about one part.
+    private func status(of part: ComponentStatus) -> String {
+        guard part.health == .failed else { return healthText(part.health) }
+        return store.isBlocked ? L10n.text(.blockedPart) : healthText(store.overallHealth == .failed ? .failed : .recovering)
+    }
+
+    private var spare: some View { state(.spare, .spareTitle, store.extensionIsOff ? [.spareExtensionOff] : [.spareBody, .spareDetail]) }
+    private var blocked: some View { state(.failed, .blockedTitle, store.extensionIsOff ? [.blockedExtensionOff] : [.blockedBody, .blockedDetail]) }
+
+    @ViewBuilder private var trouble: some View { if store.isBlocked { blocked } else { failure } }
+
+    private var failure: some View {
         let failed = store.overallHealth == .failed
         let part = parts.filter { $0.health == store.overallHealth }.first
         let incident = store.currentIncident
         let advice = incident?.recommendations.first ?? part?.recommendations.first
         let why = [incident?.reason ?? part?.reason, incident?.impact ?? part?.impact].compactMap { $0 }.joined(separator: "\n\n")
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath").foregroundStyle(failed ? Color.red : .orange).accessibilityHidden(true)
-                Text(store.summary).fontWeight(.medium)
-            }
+            title(failed ? .failed : .recovering, store.summary)
             if let advice { detail(advice) }
             if !why.isEmpty { DisclosureGroup(L10n.text(.technicalDetails)) { detail(why).textSelection(.enabled).padding(.top, 4) }.font(.callout).foregroundStyle(.secondary) }
         }.padding(.vertical, 4)

@@ -3,6 +3,7 @@
 
 Only for GitHub's machines, see install-unsigned-macos-app.sh. launchd runs the
 two services of a made-up home the way an installation does."""
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -185,6 +186,71 @@ def open_file_keeps_the_mount():
     return waited
 
 
+def mount_type():
+    return next((line.split("(")[-1].split(",")[0] for line in run("mount", timeout=10).splitlines()
+                 if f" on {MOUNT} (" in line), None)
+
+
+def status():
+    return json.loads((RESOURCE / "status/supervisor.json").read_text())
+
+
+def wait_for_mount(kind, limit):
+    begin = monotonic()
+    while monotonic() - begin < limit:
+        if mount_type() == kind and readable():
+            return monotonic() - begin
+        sleep(0.5)
+    raise AssertionError(f"no {kind} mount after {limit} s: {run('mount', timeout=10)}")
+
+
+def without_extension():
+    """macOS has no extension to start. The sessions stay usable, this is reported, and the
+    extension is used again once it is back and no program has a file open."""
+    module = APP / f"Contents/Extensions/{MODULE}.appex"
+    module.rename(WORK / module.name)
+    run(LSREGISTER, "-f", "-R", "-trusted", APP)
+    take_mount_away()
+    forget_extensions()
+    print(f"  without the extension after {wait_for_mount('nfs', 200):.1f} s", flush=True)
+    sleep(3)
+    reported = status()
+    if reported["state"] != "healthy" or not reported.get("spareSince") or not reported.get("spareReason"):
+        raise AssertionError(f"not reported: {reported}")
+    print("  reason:", reported["spareReason"], flush=True)
+    path = MOUNT / "sessions/spare.txt"
+    with path.open("ab", buffering=0) as writer:
+        writer.write(b"before\n")
+        os.kill(backend(), signal.SIGKILL)
+        writer.write(b"while nobody answers\n")
+        os.fsync(writer.fileno())
+        if (NATIVE / "sessions/spare.txt").read_bytes() != b"before\nwhile nobody answers\n":
+            raise AssertionError("a synced write is not there")
+        os.kill(run_supervisor(), signal.SIGKILL)  # the next one goes on
+        (WORK / module.name).rename(module)
+        # Until the next try finds the extension, and the file is still open.
+        begin = monotonic()
+        while "works again" not in (WORK / "supervisor.log").read_text():
+            if monotonic() - begin > 400:
+                raise AssertionError("the extension was not found again")
+            sleep(1)
+        print(f"  the extension is found again after {monotonic() - begin:.1f} s", flush=True)
+        sleep(70)
+        if mount_type() != "nfs":
+            raise AssertionError("the mount was changed under an open file")
+        writer.write(b"after\n")
+    print(f"  with the extension after {wait_for_mount('codexfold', 90):.1f} s", flush=True)
+    sleep(7)
+    if status().get("spareSince"):
+        raise AssertionError(f"still reported: {status()}")
+    if path.read_bytes() != b"before\nwhile nobody answers\nafter\n":
+        raise AssertionError(path.read_bytes())
+
+
+def run_supervisor():
+    return int(run("lsof", "-t", RESOURCE / "supervisor.lock").split()[0])
+
+
 def main():
     for folder in (WORK / "home/sessions", NATIVE / "sessions", MOUNT, RESOURCE):
         folder.mkdir(parents=True, exist_ok=True)
@@ -219,6 +285,12 @@ def main():
             print(f"open_file: kept, back after {open_file_keeps_the_mount():.1f} s", flush=True)
         except AssertionError as error:
             print("open_file:", error)
+            failed = True
+    if REPAIRS and first is not None and (not chosen or "without_extension" in chosen):
+        try:
+            without_extension()
+        except (AssertionError, OSError, RuntimeError) as error:
+            print("without_extension:", repr(error))
             failed = True
     print("--- supervisor")
     print((WORK / "supervisor.log").read_text()[-60000 if failed else -9000:])

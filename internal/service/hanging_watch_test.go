@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -298,44 +299,70 @@ func TestOneLostQuestionEndsNothing(t *testing.T) {
 // clock can be set forward, as when the computer sleeps.
 type clock struct{ slept atomic.Int64 }
 
-func (c *clock) now() time.Time             { return time.Now().Add(time.Duration(c.slept.Load())) }
-func (c *clock) sleeps(hours time.Duration) { c.slept.Add(int64(hours * time.Hour)) }
+func (c *clock) now() time.Time         { return time.Now().Add(time.Duration(c.slept.Load())) }
+func (c *clock) sleeps(d time.Duration) { c.slept.Add(int64(d)) }
 
 // The clock goes on while the computer sleeps. Whoever wakes up with it cannot
 // have answered in time.
 func TestNothingIsEndedBecauseTheComputerSlept(t *testing.T) {
-	for name, open := range map[string]string{"no file is open": "", "a file is open": "editor (process 7)"} {
+	const editor = "editor (process 7)"
+	for name, test := range map[string]struct {
+		service hangingService
+		slept   time.Duration
+		// The service was ended five times before, and may be ended again this long
+		// after the computer wakes up.
+		again time.Duration
+		// The search for open files takes this long.
+		search time.Duration
+	}{
+		"no file is open":     {slept: 8 * time.Hour},
+		"a file is open":      {service: hangingService{open: editor}, slept: 8 * time.Hour},
+		"the search is slow":  {service: hangingService{open: editor}, slept: 8 * time.Hour, search: 15 * time.Second},
+		"busy":                {service: hangingService{share: 0.5}, slept: busyPatience*DefaultSilenceLimit - 40*time.Second},
+		"busy, and a file":    {service: hangingService{share: 0.5, open: editor}, slept: busyPatience*DefaultSilenceLimit - 40*time.Second},
+		"was ended before":    {slept: 40 * time.Minute, again: 30 * time.Second},
+		"was ended long ago":  {slept: 8 * time.Hour, again: -time.Hour},
+		"before, and is busy": {service: hangingService{share: 0.5}, slept: 40 * time.Minute, again: 30 * time.Second},
+	} {
 		// At any moment of a look and of the break after it.
-		for after := time.Duration(0); after <= 2*time.Minute; after += 5 * time.Second {
-			synctest.Test(t, func(t *testing.T) {
-				var clock clock
-				s := &hangingService{mounted: true, open: open}
-				watch := s.watch(t)
-				watch.now = clock.now
-				begun := time.Now()
-				watch.Ask = func() (<-chan bool, func(), error) {
-					answered := make(chan bool, 1)
+		for after := time.Duration(0); after <= 4*time.Minute; after += 5 * time.Second {
+			t.Run(fmt.Sprintf("%s, slept after %s", name, after), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					var clock clock
+					s := test.service
+					s.mounted = true
+					watch := s.watch(t)
+					watch.now = clock.now
+					begun := time.Now()
+					if test.again != 0 {
+						watch.remember(hangingRecord{Times: 5, Last: begun.Add(after + test.slept + test.again - 16*DefaultSilenceLimit)})
+					}
+					openFile := watch.OpenFile
+					watch.OpenFile = func() (string, error) { time.Sleep(test.search); return openFile() }
+					watch.Ask = func() (<-chan bool, func(), error) {
+						answered := make(chan bool, 1)
+						go func() {
+							// It answers fast, and for 90 seconds after the computer wakes up it
+							// does not get to it.
+							if passed := time.Since(begun); passed+15*time.Second > after && passed < after+90*time.Second {
+								time.Sleep(after + 90*time.Second - passed)
+							}
+							answered <- true
+						}()
+						return answered, func() {}, nil
+					}
 					go func() {
-						// It answers fast, and for a minute after the computer wakes up it
-						// does not get to it.
-						if passed := time.Since(begun); passed+15*time.Second > after && passed < after+time.Minute {
-							time.Sleep(after + time.Minute - passed)
-						}
-						answered <- true
+						time.Sleep(after)
+						clock.sleeps(test.slept)
 					}()
-					return answered, func() {}, nil
-				}
-				go func() {
-					time.Sleep(after)
-					clock.sleeps(8)
-				}()
-				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
-				defer cancel()
-				watch.Run(ctx)
-				if len(s.ended) != 0 {
-					t.Errorf("%s, slept after %s: ended after %v, said %q", name, after, s.ended, s.events)
-				}
-				time.Sleep(time.Hour)
+					ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+					defer cancel()
+					watch.Run(ctx)
+					if len(s.ended) != 0 {
+						t.Errorf("ended after %v, said %q", s.ended, s.events)
+					}
+					time.Sleep(time.Hour)
+				})
 			})
 		}
 	}
@@ -350,7 +377,7 @@ func TestAServiceThatHangsIsEndedAfterTheComputerSlept(t *testing.T) {
 		watch.now = clock.now
 		go func() {
 			time.Sleep(2 * time.Minute)
-			clock.sleeps(8)
+			clock.sleeps(8 * time.Hour)
 		}()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 		defer cancel()
@@ -359,6 +386,34 @@ func TestAServiceThatHangsIsEndedAfterTheComputerSlept(t *testing.T) {
 			t.Errorf("ended after %v, said %q", s.ended, s.events)
 		}
 	})
+}
+
+// The ten minutes for an open file do not get shorter either, at whatever moment
+// the computer slept.
+func TestAServiceWithAnOpenFileHasItsTimeAfterTheComputerSlept(t *testing.T) {
+	for after := time.Duration(0); after <= 9*time.Minute; after += 5 * time.Second {
+		t.Run(after.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var clock clock
+				s := &hangingService{mounted: true, silent: true, open: "editor (process 7)"}
+				watch := s.watch(t)
+				watch.now = clock.now
+				openFile := watch.OpenFile
+				watch.OpenFile = func() (string, error) { time.Sleep(15 * time.Second); return openFile() }
+				go func() {
+					time.Sleep(after)
+					clock.sleeps(8 * time.Hour)
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
+				watch.Run(ctx)
+				if len(s.ended) != 1 || s.ended[0] < after+10*time.Minute || s.ended[0] > after+13*time.Minute {
+					t.Errorf("ended after %v, said %q", s.ended, s.events)
+				}
+				time.Sleep(time.Hour)
+			})
+		})
+	}
 }
 
 // This process may not get a turn for minutes either.

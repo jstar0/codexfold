@@ -50,19 +50,20 @@ Every platform is still a preview. This page says what has been tested on each s
 
 **Killed again and again on December 28, 2026**: v0.6.0-beta.3 on GitHub's machines with Ubuntu 24.04, 11 times on x86-64 and twice on arm64, 8 minutes each. While programs wrote, overwrote, renamed, replaced and deleted generated files, and CodexFold folded them, the service was killed 561 times. Every confirmed write was there, no program hung, and turning off at the end left every file complete. Builds of the day before found several rare faults, which are fixed and listed in the [changelog](../CHANGELOG.md).
 
-**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold by itself had to repair a service that hangs. CI does the first five again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
+**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Ubuntu 22.04, 24.04 (arm64) and 26.04, with the installed service and 300 generated files, CodexFold by itself had to repair a service that hangs. CI does all but the last two again on every change, and keeps the processors busy for a minute. Each was measured once on each system [before](https://github.com/jstar0/codexfold/actions/runs/53258377745) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53262603906).
 
 | | Before | Now |
 |---|---|---|
 | The service is killed, or the mount is taken away | Back after 2.4 to 2.6 seconds | The same |
 | The service hangs: at work, while it starts, or while it folds | Gone for good | Back after 25 to 33 seconds |
 | The mount is taken away and the service hangs, both at once | Ubuntu 22.04: gone for good. The others: back after 2.5 seconds | Back after 3 to 29 seconds |
+| The service waits for ever while it starts, and the rest of it goes on | | Back after about 33 seconds, and [after 5 minutes with the times of everyday use](https://github.com/jstar0/codexfold/actions/runs/53268331752) |
 | The service hangs three times in a row, twice as soon as it starts | | Ended each time, with a longer break after each |
 | The service hangs while a program writes to an open file | | Ended later, after 68 to 70 seconds. Every confirmed write is there. The write that waited got an error, and nothing of it is there |
 | Every processor is busy for ten minutes | | The service goes on. The slowest answer took 0.2 seconds |
-| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 93 seconds |
+| A disk where everything takes 0.1 seconds longer, and which stands still for 90 seconds again and again, for ten minutes | | The service goes on. The slowest answer took 93 seconds. It also [starts on such a disk](https://github.com/jstar0/codexfold/actions/runs/53268331752), in 46 to 52 seconds |
 
-"Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
+"Gone for good" means that nothing had changed after a minute. In this test, a service that hangs was noticed after 18 seconds, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. That [was measured as well](https://github.com/jstar0/codexfold/actions/runs/53262603906): with a file open, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. Linux may pass on a long write in pieces. What a program was told is right, but the beginning of such a write can be there although the rest failed.
 
 **A mount that does not come up, on January 2, 2027**, on the same systems, once [before and after the change](https://github.com/jstar0/codexfold/actions/runs/53265666452). The service now stays and tries again. Before, it ended and was started again every two seconds, and read the whole store each time. CI does this on every change.
 
@@ -105,6 +106,17 @@ Every platform is still a preview. This page says what has been tested on each s
 "Gone for good" means that nothing had changed after a minute. In this test, a part that hangs was noticed after 18 seconds. In everyday use that takes three minutes, and a hanging extension about six.
 
 **The way out on macOS, on January 1, 2027**, on the same machines, with 145 generated files that had been folded and partly changed. `fs restore-all --apply` had to write all of them back without the mount, and every file was the same afterwards. The App [had lost its extension, so that nothing could be mounted](https://github.com/jstar0/codexfold/actions/runs/53161468934): 105 and 116 seconds while the service was running, 17 and 21 seconds after it was stopped. Killed 4 and 5 times, it went on where it was. [The mount was there, but its extension hung](https://github.com/jstar0/codexfold/actions/runs/53164618635): 104 and 107 seconds. Not tested: an App with a paid signature, and updating CodexFold while the mount hangs.
+
+**Without the extension, on January 2, 2027**, on the same kind of machines with macOS 26 and 27. macOS could not start the extension, and CodexFold mounted the sessions through the NFS client of macOS instead, which it only does when nothing else helped:
+
+- **There and back** ([run](https://github.com/jstar0/codexfold/actions/runs/53258813612)): sessions could be used again after 70 seconds on macOS 26, of which 60 are for trying everything else first. Once the extension worked again, it was noticed on the next try, and CodexFold went back to it when no program had a file open.
+- **In daily use** ([same run](https://github.com/jstar0/codexfold/actions/runs/53258813612)): a killed service was replaced within 40 seconds, an update took 0.5 to 3.1 seconds without a new mount, and turning off left all 146 generated files complete.
+- **A full disk** ([run](https://github.com/jstar0/codexfold/actions/runs/53262543546)): programs were told at once, what was confirmed was there, and everything could still be read.
+- **No service comes back** ([run](https://github.com/jstar0/codexfold/actions/runs/53258461934)): programs got an error instead of waiting for ever.
+- **Killed 27 times in ten minutes on each system** ([run](https://github.com/jstar0/codexfold/actions/runs/53266364063)) while four programs made 12,588 and 12,660 changes to generated files: no program hung.
+- **The real Codex CLI 0.177.3** went on with sessions, also with compressed ones. It cannot compress old sessions during that time, and leaves them as they are.
+
+Not tested: a question or message that macOS itself may show about a network volume, sleep and waking up, switching the Mac off while the service is gone, and an App with a paid signature.
 
 **Compressed sessions, on December 30, 2026**, on the same kind of machines: the real Codex CLI 0.177.3 compressed a session itself, with a local program standing in for the model, and CodexFold stored the file about ten minutes later. Folding ran every two seconds instead of every five minutes. [Before the fix](https://github.com/jstar0/codexfold/actions/runs/52784406390), the stored file was folded a second time within seconds and its content was gone. [With the fix](https://github.com/jstar0/codexfold/actions/runs/52784367543), the file was still the same 90 seconds later, and Codex went on with the session. The service was not killed or restarted in this test.
 
@@ -170,19 +182,20 @@ Idle means the default settings and 40 minutes in which nothing changed, while a
 
 **Killed while files are deleted, on December 31, 2026**: the code for v0.6.0-beta.5 on [nine of GitHub's machines with Windows Server](https://github.com/jstar0/codexfold/actions/runs/53029727366), 45 minutes each. Sixteen threads created and deleted files while the service was killed 5,287 times, every 2 to 6 seconds. It ended every time, after 5 seconds at most, and all 200 files on each machine were right at the end. Without the change it stayed behind at the 107th stop.
 
-**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Windows Server 2025, the installed service with 300 generated files went through nearly the same test as on [Linux](#linux), once [before and after the change](https://github.com/jstar0/codexfold/actions/runs/53263574012). CI does this again on every change, with a minute of busy processors and without the busy disk.
+**Broken on purpose, on January 2, 2027**, after v0.6.0-beta.5: on GitHub's machines with Windows Server 2025, the installed service with 300 generated files went through nearly the same test as on [Linux](#linux), [before](https://github.com/jstar0/codexfold/actions/runs/53263574012) and [after the change](https://github.com/jstar0/codexfold/actions/runs/53268659174). CI does all but the last two again on every change, and keeps the processors busy for a minute.
 
 | | Before | Now |
 |---|---|---|
 | The service is killed | Back after 3.5 seconds | The same |
-| The service hangs: at work, while it starts, or while it folds | Gone for good | Back after 30 to 34 seconds |
-| The program that keeps the mount running is killed | Back after 37 seconds | Back after 17 seconds. Both depend on when the Task Scheduler looks |
+| The service hangs: at work, while it starts, or while it folds | Gone for good | Back after 27 to 34 seconds |
+| The service waits for ever while it starts, and the rest of it goes on | | Back after about 34 seconds, and [after 5 minutes with the times of everyday use](https://github.com/jstar0/codexfold/actions/runs/53269675560) |
+| The program that keeps the mount running is killed | Back within a minute, when the Task Scheduler looks | The same |
 | The service hangs three times in a row, twice as soon as it starts | | Ended each time, with a longer break after each |
 | The service hangs while a program writes to an open file | | Ended later, after about 70 seconds. Every confirmed write is there. The write that waited got an error, and nothing of it is there. In [another run](https://github.com/jstar0/codexfold/actions/runs/53261349991) one of 870 KB was there in full, although the program got an error |
-| Every processor is busy for ten minutes | | The service goes on. The slowest answer took 7.5 seconds |
-| Sixteen programs write as much as the disk takes, for ten minutes | | The service goes on. The slowest answer took 4.8 seconds |
+| Every processor is busy for ten minutes | | The service goes on. The slowest answer took 9.7 seconds |
+| Sixteen programs write as much as the disk takes, for ten minutes | | The service goes on. The slowest answer took 7.9 seconds |
 
-A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. A disk that stands still was only tested on Linux.
+A service that hangs was noticed after 18 seconds in this test, except in the last two lines. In everyday use that takes three minutes, and ten while a program has a file open. With a file open and the times of everyday use, the service was ended after 11 minutes, with the same result. The hangs were made by stopping the process from outside, and where the service waits for ever, by a pipe that nobody writes to. One that hangs by itself was not tested. A disk that stands still was only tested on Linux.
 
 The service also stays when the mount does not come up. With a file where the mount belongs, [for 12 seconds](https://github.com/jstar0/codexfold/actions/runs/53265666452), there was 1 service instead of 3, and the mount was back 3.7 seconds after the file was gone instead of 4.6.
 
